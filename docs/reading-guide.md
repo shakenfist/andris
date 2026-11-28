@@ -79,7 +79,7 @@ shape to hang on.
 The pitch: a SPICE server for a Linux desktop that is already running,
 attached as an ordinary X client, and served to ryll directly or through
 kerbside. Note what it refuses to be: it does not start a desktop, does
-not support Wayland, and serves one client at a time. The status
+not support Wayland, and serves a bounded number of clients. The status
 paragraph lists what works today.
 
 ### `ARCHITECTURE.md`

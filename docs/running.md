@@ -63,6 +63,7 @@ andris --ticket-file PATH [options]
 | `--tls-cert PATH` | none | The TLS certificate chain, as PEM, leaf first |
 | `--tls-key PATH` | none | The TLS private key, as PEM |
 | `--frame-interval-ms MS` | `33` | The shortest time between two frames, a cap on the frame rate (33 is about 30 frames a second); at least 20. It is a cap, not a timer: see [What a client gets](#what-a-client-gets) |
+| `--max-clients CLIENTS` | `3` | How many clients may hold the desktop at once, 1 or more; at that many, a new client evicts the longest-quiet one (see [Listeners, TLS and the loopback rule](#listeners-tls-and-the-loopback-rule)) |
 | `--jpeg-quality QUALITY` | `85` | The JPEG quality, 1 to 100, for areas that look photographic; `0` never sends JPEG (see [What a client gets](#what-a-client-gets)) |
 | `--no-audio` | off | Capture no sound, and offer clients no playback channel (see [Audio](#audio)) |
 | `--audio-source NAME` | `@DEFAULT_MONITOR@` | The PulseAudio source to capture the desktop's sound from; used by `--platform x11`, and refused with `--no-audio` and with `--platform synthetic` |
@@ -399,8 +400,12 @@ second limit: on the TLS listener the TLS handshake and then the
 SPICE link message each get 3 seconds, and on the plain listener the
 link message does. Every later step has a 10 second limit.
 
-Andris serves one client at a time. A client that authenticates
-replaces the one before it. The replaced client is told why on its
+Andris serves up to `--max-clients` clients at once, three by
+default. When that many already hold the desktop, a client that
+authenticates evicts the one that has been quiet longest, meaning
+longest since andris last received any message on any of its
+channels, a `PONG` included. With a limit of 1 each new client
+replaces the one before it. The evicted client is told why on its
 main channel: first a `NOTIFY` (severity warn, visibility high)
 whose text gives the IP address that took the session over, then
 `DISCONNECTING` with reason `SPICE_LINK_ERR_OK`. spice-server never
@@ -409,7 +414,7 @@ session on purpose; do not reconnect by yourself". Otherwise an
 auto-reconnecting client takes the desktop straight back from the
 client that has just taken it, and the two fight over it.
 
-From the moment of the replacement, the old client's input no longer
+From the moment of the eviction, the old client's input no longer
 reaches the desktop. Its other channels close as soon as the two
 messages are written, so the client hears why before it sees any
 channel go. Its main channel closes once the client closes it, or 2
@@ -689,7 +694,6 @@ on the desktop. Treat the ticket as granting unattended access.
   at a time.
 - The desktop's volume and mute (see [Audio](#audio)), the client's
   volume, and a microphone.
-- One client at a time.
 
 ### Known client gaps
 

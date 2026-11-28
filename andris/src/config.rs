@@ -3,6 +3,7 @@
 use std::fs::File;
 use std::io::Read;
 use std::net::SocketAddr;
+use std::num::NonZeroUsize;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -34,6 +35,13 @@ pub const DEFAULT_FRAME_INTERVAL_MS: u64 = 33;
 
 /// `--jpeg-quality`'s default, spice-server's.
 pub const DEFAULT_JPEG_QUALITY: u8 = JpegQuality::DEFAULT.get();
+
+/// `--max-clients`'s default: enough for a second machine to take a look
+/// at a desktop someone is already working on, and one slot spare for a
+/// client that reconnects before the server has noticed the old
+/// connection go. Typed as the parser's own integer, so the default and
+/// the values it accepts cannot drift apart.
+pub const DEFAULT_MAX_CLIENTS: u16 = 3;
 
 /// Which display system andris exports.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -168,6 +176,18 @@ pub struct Args {
     )]
     pub jpeg_quality: u8,
 
+    /// How many clients may hold the desktop at once, each seeing it and
+    /// able to work on it. When that many already do, the client that
+    /// has been quiet longest is told why and dropped to make room for
+    /// the one arriving.
+    #[arg(
+        long,
+        value_name = "CLIENTS",
+        default_value_t = DEFAULT_MAX_CLIENTS,
+        value_parser = clap::value_parser!(u16).range(1..),
+    )]
+    pub max_clients: u16,
+
     /// Capture no sound from the desktop.
     #[arg(long)]
     pub no_audio: bool,
@@ -254,6 +274,8 @@ pub struct Config {
     pub frame_interval: Duration,
     /// The quality to send JPEG at, or `None` for `--jpeg-quality 0`.
     pub jpeg_quality: Option<JpegQuality>,
+    /// How many clients may hold the desktop at once.
+    pub max_clients: NonZeroUsize,
     pub audio: AudioConfig,
     /// Whether to share the desktop's clipboard with clients. False for
     /// `--no-clipboard`.
@@ -360,6 +382,9 @@ impl Args {
             frame_interval: Duration::from_millis(self.frame_interval_ms),
             // The parser allows 0 to 100, and 0 means none.
             jpeg_quality: JpegQuality::new(self.jpeg_quality),
+            // The parser refuses 0, so there is always room for a client.
+            max_clients: NonZeroUsize::new(usize::from(self.max_clients))
+                .expect("--max-clients is one or more"),
             audio,
             clipboard: !self.no_clipboard,
         })
@@ -956,6 +981,38 @@ mod tests {
                     .unwrap_err()
                     .to_string();
             assert!(message.contains("--jpeg-quality"), "{bad}: {message}");
+        }
+    }
+
+    /// The shipped default is three clients. The integration tests pin
+    /// it to one, so that the suite written when andris served one
+    /// client still asserts what it always did; this is what keeps that
+    /// pin from quietly becoming what the binary does.
+    #[test]
+    fn max_clients_defaults_to_three() {
+        let ticket = ticket_file(b"secret", 0o600);
+        let config = parse(&ticket, &[]).validate().unwrap();
+        assert_eq!(config.max_clients.get(), 3);
+    }
+
+    #[test]
+    fn max_clients_is_one_or_more() {
+        let ticket = ticket_file(b"secret", 0o600);
+        for (given, expected) in [("1", 1), ("2", 2), ("64", 64)] {
+            let config = parse(&ticket, &["--max-clients", given])
+                .validate()
+                .unwrap();
+            assert_eq!(config.max_clients.get(), expected, "--max-clients {given}");
+        }
+        // A desktop no client may hold is a server that serves nothing,
+        // so the parser refuses it rather than validate having to.
+        let path = ticket.path().to_str().unwrap();
+        for bad in ["0", "70000", "lots"] {
+            let message =
+                Args::try_parse_from(["andris", "--ticket-file", path, "--max-clients", bad])
+                    .unwrap_err()
+                    .to_string();
+            assert!(message.contains("--max-clients"), "{bad}: {message}");
         }
     }
 

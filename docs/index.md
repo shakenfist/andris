@@ -10,8 +10,8 @@ or through the [kerbside](https://github.com/shakenfist/kerbside)
 SPICE proxy.
 
 Andris serves the main, display, inputs, cursor and playback
-channels to one client at a time, and shares text clipboards and
-resizes the desktop through the main channel. Areas of the desktop
+channels to several clients at once, and shares text clipboards
+and resizes the desktop through the main channel. Areas of the desktop
 that play video go to clients that support it as H.264 streams, and
 the desktop's sound goes over the playback channel. This documentation covers how to run
 andris, how to build and test it, and the plans that describe what it

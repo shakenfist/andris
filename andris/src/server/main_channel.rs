@@ -303,6 +303,8 @@ async fn send_ping(
 
 #[cfg(test)]
 mod tests {
+    use std::num::NonZeroUsize;
+
     use shakenfist_spice_protocol::messages::{ReceivedMessage, make_message};
     use tokio::io::{AsyncWriteExt, DuplexStream};
     use tokio::task::JoinHandle;
@@ -341,7 +343,7 @@ mod tests {
             height: 16,
         })
         .unwrap();
-        let session = SessionRegistry::new()
+        let session = SessionRegistry::new(NonZeroUsize::new(1).unwrap())
             .begin("192.0.2.1:5900".parse().unwrap())
             .unwrap();
         let ctx = ChannelContext {
@@ -376,7 +378,6 @@ mod tests {
     /// A main channel served over a pipe that holds `capacity` bytes.
     struct Served {
         _platform: Arc<SyntheticPlatform>,
-        registry: SessionRegistry,
         session: Arc<Session>,
         client: DuplexStream,
         wire: WireReader,
@@ -390,7 +391,7 @@ mod tests {
                 height: 16,
             })
             .unwrap();
-            let registry = SessionRegistry::new();
+            let registry = SessionRegistry::new(NonZeroUsize::new(1).unwrap());
             let session = registry.begin("192.0.2.1:5900".parse().unwrap()).unwrap();
             let ctx = ChannelContext {
                 session: session.clone(),
@@ -404,7 +405,6 @@ mod tests {
             let task = tokio::spawn(serve(ctx, conn, Duration::from_secs(3600)));
             Self {
                 _platform: platform,
-                registry,
                 session,
                 client,
                 wire: WireReader::new(WAIT),
@@ -428,10 +428,12 @@ mod tests {
             );
         }
 
+        /// Mark the session replaced by another client, which is what
+        /// sets the main channel writing its farewell. Beginning a second
+        /// session would not do it: the registry holds sessions side by
+        /// side and displaces none of them.
         fn replace(&self) {
-            self.registry
-                .begin("192.0.2.2:5900".parse().unwrap())
-                .unwrap();
+            self.session.replace("192.0.2.2:5900".parse().unwrap());
         }
 
         async fn secondary_closed_within(&self, wait: Duration) -> bool {

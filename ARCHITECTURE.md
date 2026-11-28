@@ -21,7 +21,7 @@ SPICE.
 |-----------|-------|--------------|
 | Configuration | `config.rs` | Command-line options and the checks across them: the TLS options go together, a plain listener must be loopback, the ticket file and TLS key must be private to andris's user, and the ticket at most 60 bytes |
 | Listener and link | `server/mod.rs`, `link.rs`, `tls.rs` | One accept task per listener. A connection holds a handshake permit and a slot for its source address while it links and authenticates with the ticket, with a time limit on every step and a delay before a wrong ticket is refused. How many slots one address may hold shrinks as the permit pool fills, so holding the pool closed costs an attacker many addresses rather than two; `docs/running.md` has the numbers. With TLS configured the plain listener only redirects clients to the TLS listener, under its own permits |
-| Session registry | `server/session.rs` | Holds the one session served at a time. A main-channel link that authenticates begins a session and replaces the previous one, whose main channel tells its client why before the session ends; secondary channels must name the session's id. The session carries the mouse mode and a cancel signal every channel task races against, and holds one channel of each type: a new link of a type replaces the old channel |
+| Session registry | `server/session.rs` | Holds the sessions being served, up to `--max-clients`. A main-channel link that authenticates begins a session; at the cap it evicts the one quiet longest, whose main channel tells its client why before the session ends; secondary channels must name the session's id. The session carries the mouse mode and a cancel signal every channel task races against, and holds one channel of each type: a new link of a type replaces the old channel |
 | Channel framing | `server/channel.rs`, `opcodes.rs` | Mini-header message framing, the messages every channel shares, and the ack window. Each channel sends only variants of its own opcode enum |
 | Main channel | `server/main_channel.rs`, `server/agent.rs` | `INIT`, the channel list, mouse mode and pings. `agent.rs` plays the guest agent on the main channel, since andris runs inside the desktop it exports: agent flow control, the clipboard (`CLIPBOARD` as UTF-8 text, both ways) and monitors config, which becomes a resize request to the platform |
 | Display channel | `server/display.rs`, `stats.rs` | The primary surface; the loop that turns damage into frames under the frame-rate cap and the ack window; the scrub; the lossless refresh of JPEG areas; the video stream's lifecycle; the client's compression preference; and the per-session metrics |
@@ -192,5 +192,6 @@ built.
 - **Ryll is the reference client.** Images are JPEG, LZ4 or
   uncompressed, and video streams are H.264; other SPICE clients work
   only where they support those encodings.
-- **One client at a time.** A new connection replaces the old one.
+- **A bounded number of clients.** At most `--max-clients` hold the
+  desktop; past that, the longest-quiet is evicted for the new one.
 - **Linux only.** A single binary crate with a module per backend.

@@ -61,6 +61,7 @@ pub mod updates;
 
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv6Addr, SocketAddr};
+use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -155,6 +156,10 @@ pub struct ServerOptions {
     pub display: DisplayOptions,
     /// The handshake's time limits; tests shorten them.
     pub timeouts: HandshakeTimeouts,
+    /// How many clients may hold the desktop at once. Once that many do,
+    /// a client that links takes the slot of the one that has been quiet
+    /// longest.
+    pub max_clients: NonZeroUsize,
 }
 
 /// Lets an event that a peer can repeat at will be logged at most once
@@ -356,7 +361,7 @@ impl Server {
                 platform,
                 display: options.display,
                 timeouts: options.timeouts,
-                registry: SessionRegistry::new(),
+                registry: SessionRegistry::new(options.max_clients),
                 handshakes: Arc::new(Semaphore::new(MAX_HANDSHAKES)),
                 redirects: Arc::new(Semaphore::new(MAX_REDIRECTS)),
                 peers: Arc::new(PeerSlots::default()),
@@ -433,16 +438,24 @@ impl ServerHandle {
         self.tls_addr
     }
 
-    /// The current session's id, if a client is connected.
+    /// The id of the only session, if a client is connected. Panics if
+    /// more than one is; see [`Self::session`].
     pub fn session_id(&self) -> Option<u32> {
-        self.shared.registry.current_id()
+        self.session().map(|session| session.id())
     }
 
-    /// The current session, if a client is connected. Tests use it to
-    /// watch session state such as the mouse mode.
+    /// The only session, if a client is connected. Tests use it to watch
+    /// session state such as the mouse mode. It panics rather than pick
+    /// when the registry holds more than one session, so that a test
+    /// which has unexpectedly grown a second client fails loudly instead
+    /// of quietly inspecting whichever began first.
     pub fn session(&self) -> Option<Arc<session::Session>> {
-        let id = self.shared.registry.current_id()?;
-        self.shared.registry.lookup(id)
+        only_session(self.sessions())
+    }
+
+    /// Every live session, in the order they began.
+    pub fn sessions(&self) -> Vec<Arc<session::Session>> {
+        self.shared.registry.sessions()
     }
 
     /// How many of the [`MAX_HANDSHAKES`] permits are free. Tests poll
@@ -759,9 +772,44 @@ async fn serve_channel(stream: SpiceStream, linked: Linked, shared: &Shared) {
     }
 }
 
+/// The one session in `sessions`, or `None` if there is none. Panics if
+/// there is more than one, with the message a test author needs to
+/// switch to [`ServerHandle::sessions`].
+fn only_session(mut sessions: Vec<Arc<Session>>) -> Option<Arc<Session>> {
+    assert!(
+        sessions.len() <= 1,
+        "there is more than one session ({} are live), so there is no single session to return; \
+         use sessions() to choose among them",
+        sessions.len()
+    );
+    sessions.pop()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn peer(n: u8) -> SocketAddr {
+        SocketAddr::from(([192, 0, 2, n], 5900))
+    }
+
+    #[test]
+    fn the_only_session_is_returned() {
+        let registry = SessionRegistry::new(NonZeroUsize::new(2).unwrap());
+        assert!(only_session(registry.sessions()).is_none());
+        let session = registry.begin(peer(1)).unwrap();
+        let only = only_session(registry.sessions()).expect("one session is live");
+        assert_eq!(only.id(), session.id());
+    }
+
+    #[test]
+    #[should_panic(expected = "there is more than one session (2 are live)")]
+    fn asking_for_the_session_panics_when_two_are_live() {
+        let registry = SessionRegistry::new(NonZeroUsize::new(2).unwrap());
+        let _one = registry.begin(peer(1)).unwrap();
+        let _two = registry.begin(peer(2)).unwrap();
+        only_session(registry.sessions());
+    }
 
     #[test]
     fn peer_slots_cap_each_address() {

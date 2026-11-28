@@ -15,7 +15,9 @@ use andris::server::opcodes::{
 use andris::server::{HandshakeTimeouts, MAX_HANDSHAKES, MAX_HANDSHAKES_PER_PEER};
 use shakenfist_spice_protocol::link::SpiceLinkMess;
 use shakenfist_spice_protocol::messages::{Disconnecting, MessageHeader, SetAck, WireType};
-use shakenfist_spice_protocol::{ChannelType, SpiceError, capabilities, main_client};
+use shakenfist_spice_protocol::{
+    ChannelType, SpiceError, capabilities, inputs_server, main_client,
+};
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpStream;
 
@@ -196,6 +198,74 @@ async fn an_unauthenticated_peer_cannot_probe_connection_ids() {
 
     assert_eq!(for_guess.error, for_real.error, "the same verdict");
     assert_eq!(for_real.error, SpiceError::Ok);
+}
+
+/// With two sessions live, a secondary channel is served by the session
+/// its link names, not by whichever began first or last. The id is the
+/// only thing telling the sessions apart, so a channel attached to the
+/// wrong one would show one client's desktop to another and feed its
+/// input to the wrong place.
+#[tokio::test]
+async fn a_secondary_channel_attaches_to_the_session_it_names() {
+    let server = TestServer::start_with_max_clients(2).await;
+    let (_first_main, first) = server.open_new_main().await;
+    let (_second_main, second) = server.open_new_main().await;
+    assert_ne!(first, second);
+
+    let mut inputs = server.open(first, ChannelType::Inputs).await;
+    assert_eq!(inputs.recv().await.header.message_type, inputs_server::INIT);
+    let mut cursor = server.open(second, ChannelType::Cursor).await;
+    expect_set_ack(&mut cursor).await;
+
+    // Each session counts what its own channels write, so the counters
+    // say which session served each channel.
+    let first_session = server.live_session(first);
+    let second_session = server.live_session(second);
+    wait_until("both channels' writes are counted", || {
+        first_session.stats().inputs_bytes > 0 && second_session.stats().cursor_bytes > 0
+    })
+    .await;
+    assert_eq!(
+        first_session.stats().cursor_bytes,
+        0,
+        "the cursor channel joined the session it did not name"
+    );
+    assert_eq!(
+        second_session.stats().inputs_bytes,
+        0,
+        "the inputs channel joined the session it did not name"
+    );
+}
+
+/// A secondary channel naming a session that has ended is refused even
+/// while other sessions are live: the id is gone, and the client is told
+/// what a wrong ticket is told, because by then the link reply has gone
+/// and an auth result is all there is left to answer with.
+#[tokio::test]
+async fn a_secondary_channel_for_an_ended_session_is_refused_while_another_lives() {
+    let server = TestServer::start_with_max_clients(2).await;
+    let (_first_main, first) = server.open_new_main().await;
+    let (second_main, second) = server.open_new_main().await;
+
+    drop(second_main);
+    wait_until("the second session ends", || {
+        server.live_ids() == vec![first]
+    })
+    .await;
+
+    let mut client = TestClient::connect(server.addr()).await;
+    let reply = client.link(second, ChannelType::Display).await;
+    assert_eq!(reply.error, SpiceError::Ok, "the link itself is answered");
+    let error = client.auth(ticket()).await.unwrap_err();
+    assert!(
+        format!("{error:#}").contains("PermissionDenied"),
+        "{error:#}"
+    );
+    client.expect_closed().await;
+
+    // The session that is still live is untouched by the refusal.
+    let mut display = server.open(first, ChannelType::Display).await;
+    expect_set_ack(&mut display).await;
 }
 
 #[tokio::test]

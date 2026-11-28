@@ -493,6 +493,8 @@ impl Inputs {
 
 #[cfg(test)]
 mod tests {
+    use std::num::NonZeroUsize;
+
     use shakenfist_spice_protocol::messages::make_message;
     use tokio::io::AsyncWriteExt;
 
@@ -515,7 +517,7 @@ mod tests {
             height: 64,
         })
         .unwrap();
-        let registry = SessionRegistry::new();
+        let registry = SessionRegistry::new(NonZeroUsize::new(1).unwrap());
         let session = registry.begin("192.0.2.1:5900".parse().unwrap()).unwrap();
         let ctx = ChannelContext {
             session: session.clone(),
@@ -525,7 +527,7 @@ mod tests {
             display: DisplayOptions::default(),
         };
         let (server_end, mut client) = tokio::io::duplex(64 * 1024);
-        let task = tokio::spawn(run(ctx, ChannelConn::new(server_end, session)));
+        let task = tokio::spawn(run(ctx, ChannelConn::new(server_end, session.clone())));
 
         // Wait out INIT, which this test does not look at.
         WireReader::new(WAIT).recv(&mut client).await;
@@ -544,7 +546,9 @@ mod tests {
         .await
         .unwrap();
 
-        registry.begin("192.0.2.2:5900".parse().unwrap()).unwrap();
+        // The registry holds sessions side by side and displaces none of
+        // them, so mark this one replaced by another client directly.
+        session.replace("192.0.2.2:5900".parse().unwrap());
         // Released input is queued, so it lands a moment later.
         tokio::time::timeout(WAIT, async {
             while platform.input_events().unwrap().len() < 2 {

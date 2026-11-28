@@ -446,6 +446,14 @@ impl<O: ServerOpcode> ChannelConn<O> {
                 .take_message(O::MAX_CLIENT_BODY)
                 .with_context(|| format!("reading the {} channel", O::CHANNEL.name()))?
             {
+                // Every message on every channel of the session passes
+                // here, so this is the one place that sees a client
+                // still talking. It is stamped before the message is
+                // classified because the common ones are handled below
+                // and never returned: stamping where a handler receives
+                // a message would miss every `PONG`, which is all an
+                // idle client sends.
+                self.session.heard();
                 return Ok(match self.handle_common(&message)? {
                     Common::Handled => Event::Common,
                     Common::Close => {
@@ -587,6 +595,8 @@ impl<O: AckedOpcode> ChannelConn<O> {
 
 #[cfg(test)]
 mod tests {
+    use std::num::NonZeroUsize;
+
     use super::*;
     use crate::server::opcodes::{CursorOpcode, DisplayOpcode, InputsOpcode, MainOpcode};
     use crate::server::session::SessionRegistry;
@@ -597,7 +607,7 @@ mod tests {
     const WAIT: Duration = Duration::from_secs(5);
 
     fn session() -> Arc<Session> {
-        SessionRegistry::new()
+        SessionRegistry::new(NonZeroUsize::new(1).unwrap())
             .begin("192.0.2.1:5900".parse().unwrap())
             .unwrap()
     }
@@ -697,6 +707,43 @@ mod tests {
         assert_eq!(message.header.message_type, display_client::INIT);
         // Only the second: the session began moments ago.
         assert_eq!(conn.session().stats().ping.count, 1);
+    }
+
+    /// Anything the client sends says it is still there, so a message
+    /// received stamps the session -- including a `PONG`, which is
+    /// handled here and never reaches a handler, and is all a client
+    /// watching an unchanging desktop sends.
+    #[tokio::test(start_paused = true)]
+    async fn a_message_received_stamps_the_session() {
+        let quiet = Duration::from_secs(30);
+        let (mut conn, mut client) = pair::<DisplayOpcode>();
+        tokio::time::advance(quiet).await;
+        assert_eq!(conn.session().quiet_for(), quiet, "nothing heard yet");
+
+        let pong = Pong {
+            id: 1,
+            timestamp: 0,
+        };
+        client_send_msg(&mut client, main_client::PONG, &pong).await;
+        let event = tokio::time::timeout(WAIT, conn.next_event())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            matches!(event, Event::Common),
+            "a PONG is handled here, not returned"
+        );
+        assert_eq!(conn.session().quiet_for(), Duration::ZERO);
+
+        tokio::time::advance(quiet).await;
+        client_send(&mut client, display_client::INIT, &[0; 14]).await;
+        let message = tokio::time::timeout(WAIT, conn.recv())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(message.header.message_type, display_client::INIT);
+        assert_eq!(conn.session().quiet_for(), Duration::ZERO);
     }
 
     #[test]

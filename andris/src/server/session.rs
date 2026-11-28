@@ -2,14 +2,16 @@
 //! the sessions andris is serving.
 //!
 //! A main-channel link that authenticates begins a new session, which the
-//! registry holds beside the sessions already live. Every channel task of
-//! a session races its handler against [`Session::cancelled`], so
-//! cancelling a session drops each of its channels' sockets without a
-//! message. A session that has to make way for another is not cancelled
-//! straight away, though: spice-server drops the old client without a
-//! word, and an auto-reconnecting client takes that for a network fault
-//! and takes the session straight back. So such a session is only marked
-//! replaced, its main channel tells the client why (see
+//! registry holds beside the sessions already live, up to the number of
+//! clients it was built to hold. Once that many are live, the session
+//! whose client has been quiet longest makes way for the new one. Every
+//! channel task of a session races its handler against
+//! [`Session::cancelled`], so cancelling a session drops each of its
+//! channels' sockets without a message. A session that makes way is not
+//! cancelled straight away, though: spice-server drops the old client
+//! without a word, and an auto-reconnecting client takes that for a
+//! network fault and takes the session straight back. So such a session
+//! is only marked replaced, its main channel tells the client why (see
 //! [`Session::replaced`]), and the session ends when that channel does.
 //! Its other channels close as soon as the goodbye is written, and its
 //! inputs reach the desktop no more from the moment it is replaced.
@@ -21,6 +23,7 @@
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 use std::time::{Duration, Instant};
@@ -305,12 +308,11 @@ impl Session {
     /// Mark the session replaced by a client from `by`. Only the first
     /// replacement is recorded; there can be no other.
     ///
-    /// Nothing in a shipped build marks a session replaced: the registry
-    /// holds its sessions side by side and displaces none of them. The
-    /// farewell this starts is driven by the tests of the main and inputs
-    /// channels, so the method is built only for them, and the compiler
-    /// says so if a channel starts to depend on it.
-    #[cfg(test)]
+    /// [`SessionRegistry::begin`] calls this on the session it evicts
+    /// when a client arrives and every slot is taken. It starts the
+    /// farewell rather than ending the session: the main channel tells
+    /// the client why it is going, the other channels close, and the
+    /// session ends when the main channel does.
     pub(crate) fn replace(&self, by: SocketAddr) {
         let _ = self.replaced_by.set(by);
         self.replaced.cancel();
@@ -434,17 +436,48 @@ impl RegistryState {
                 .filter_map(Weak::upgrade)
                 .any(|session| session.id() == id)
     }
+
+    /// Where in the live set the session that has been quiet longest is,
+    /// and for how long, or `None` if no session is live.
+    ///
+    /// Each session is measured once rather than compared as it is read:
+    /// every channel of every session stamps its own measure, so reading
+    /// one twice could give two answers and make the comparison no
+    /// comparison at all. Equally quiet sessions resolve to the one that
+    /// began first, which keeps the newest client from being turned away
+    /// the moment it arrives, before it has had a chance to say anything.
+    fn longest_quiet(&self) -> Option<(usize, Duration)> {
+        self.live
+            .iter()
+            .enumerate()
+            .map(|(index, session)| (index, session.quiet_for()))
+            .reduce(|quietest, session| {
+                if session.1 > quietest.1 {
+                    session
+                } else {
+                    quietest
+                }
+            })
+    }
 }
 
 /// Holds the sessions andris is serving.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct SessionRegistry {
     state: Mutex<RegistryState>,
+    /// How many sessions may be live at once. It lives here, beside the
+    /// code that enforces it, so that two callers of
+    /// [`SessionRegistry::begin`] cannot disagree about it.
+    max_clients: NonZeroUsize,
 }
 
 impl SessionRegistry {
-    pub fn new() -> Self {
-        Self::default()
+    /// A registry holding `max_clients` sessions at once.
+    pub fn new(max_clients: NonZeroUsize) -> Self {
+        Self {
+            state: Mutex::new(RegistryState::default()),
+            max_clients,
+        }
     }
 
     fn state(&self) -> MutexGuard<'_, RegistryState> {
@@ -457,7 +490,9 @@ impl SessionRegistry {
 
     /// Begin a new session for a client from `peer`, with a random id
     /// that no session the registry knows is using. The sessions already
-    /// live carry on. Fails once the registry is closed.
+    /// live carry on, unless every slot is taken: then the session whose
+    /// client has been quiet longest makes way for the new one (see
+    /// [`Session::replaced`]). Fails once the registry is closed.
     pub fn begin(&self, peer: SocketAddr) -> Result<Arc<Session>> {
         self.begin_with_ids(peer, std::iter::repeat_with(rand::random))
     }
@@ -482,11 +517,34 @@ impl SessionRegistry {
             .find(|&id| id != 0 && !state.id_taken(id))
             .expect("the source of session ids ran dry");
         let session = Arc::new(Session::new(id, peer));
-        state.live.push(session.clone());
         // A session saying goodbye is held weakly, so drop the holds on
         // those that have ended rather than keeping one for every client
         // the process has ever served.
         state.replaced.retain(|s| s.strong_count() > 0);
+        if state.live.len() >= self.max_clients.get() {
+            // Every slot is taken, so the client that has said nothing
+            // for longest gives up its own. It goes the way a client
+            // replaced has always gone: marked replaced rather than
+            // cancelled, out of the live set but held weakly while its
+            // main channel tells it why, and ended when that channel
+            // closes. With one slot there is only ever one session to
+            // choose, so one client at a time needs no rule of its own.
+            let (quietest, quiet_for) = state
+                .longest_quiet()
+                .expect("a live session, since at least one slot is taken");
+            let old = state.live.remove(quietest);
+            info!(
+                old = old.id(),
+                old_peer = %old.peer(),
+                old_quiet_for_ms = quiet_for.as_millis(),
+                new = id,
+                new_peer = %peer,
+                "a new client replaces the session that has been quiet longest"
+            );
+            old.replace(peer);
+            state.replaced.push(Arc::downgrade(&old));
+        }
+        state.live.push(session.clone());
         info!(session = id, %peer, live = state.live.len(), "session begins");
         Ok(session)
     }
@@ -574,6 +632,13 @@ mod tests {
         SocketAddr::from(([192, 0, 2, n], 5900))
     }
 
+    /// A registry holding `max_clients` sessions at once. Each test asks
+    /// for as many slots as the clients it brings, so that only the tests
+    /// about capacity ever reach it.
+    fn registry_holding(max_clients: usize) -> SessionRegistry {
+        SessionRegistry::new(NonZeroUsize::new(max_clients).unwrap())
+    }
+
     /// The ids of the live sessions, in the order they began.
     fn ids(registry: &SessionRegistry) -> Vec<u32> {
         registry
@@ -586,9 +651,10 @@ mod tests {
     /// Put `session` where the registry keeps a session that is saying
     /// goodbye: out of the live set, held only weakly while its main
     /// channel writes the farewell, and marked replaced by a client from
-    /// `to`. Nothing in the registry puts a session there yet, since no
-    /// client is turned away while there is room for it, so a test that
-    /// needs one builds the state by hand.
+    /// `to`. The registry puts a session there when it evicts one, which
+    /// needs a client turned away to do it; a test that wants a session
+    /// saying goodbye without filling the registry builds the state here
+    /// instead.
     fn say_goodbye(registry: &SessionRegistry, session: &Arc<Session>, to: SocketAddr) {
         let mut state = registry.state();
         state.live.retain(|s| s.id() != session.id());
@@ -601,7 +667,7 @@ mod tests {
     /// the registry reports them in the order they began.
     #[test]
     fn two_sessions_live_at_once() {
-        let registry = SessionRegistry::new();
+        let registry = registry_holding(2);
         let first = registry.begin(peer(1)).unwrap();
         assert_ne!(first.id(), 0);
         assert_eq!(first.peer(), peer(1));
@@ -626,7 +692,7 @@ mod tests {
     /// the live set: its channels are already closing.
     #[test]
     fn lookup_finds_each_session_by_id() {
-        let registry = SessionRegistry::new();
+        let registry = registry_holding(2);
         let first = registry.begin(peer(1)).unwrap();
         let second = registry.begin(peer(2)).unwrap();
         assert_eq!(registry.lookup(first.id()).map(|s| s.peer()), Some(peer(1)));
@@ -643,7 +709,7 @@ mod tests {
 
     #[tokio::test]
     async fn replaced_returns_once_replaced() {
-        let registry = SessionRegistry::new();
+        let registry = registry_holding(1);
         let first = registry.begin(peer(1)).unwrap();
         let waiter = {
             let first = first.clone();
@@ -665,7 +731,7 @@ mod tests {
     /// message heard resets the measure.
     #[tokio::test(start_paused = true)]
     async fn quiet_for_grows_until_the_session_is_heard_from() {
-        let session = SessionRegistry::new().begin(peer(1)).unwrap();
+        let session = registry_holding(1).begin(peer(1)).unwrap();
         assert_eq!(session.quiet_for(), Duration::ZERO, "it just began");
 
         tokio::time::advance(Duration::from_secs(60)).await;
@@ -678,7 +744,7 @@ mod tests {
 
         // The quieter of two sessions is the one with the older stamp,
         // which is what chooses between them.
-        let other = SessionRegistry::new().begin(peer(2)).unwrap();
+        let other = registry_holding(1).begin(peer(2)).unwrap();
         other.heard();
         assert!(session.quiet_for() > other.quiet_for());
     }
@@ -686,7 +752,7 @@ mod tests {
     /// One client's channels closing ends that session alone.
     #[test]
     fn ending_one_session_leaves_the_other() {
-        let registry = SessionRegistry::new();
+        let registry = registry_holding(2);
         let first = registry.begin(peer(1)).unwrap();
         let second = registry.begin(peer(2)).unwrap();
 
@@ -707,7 +773,7 @@ mod tests {
 
     #[test]
     fn close_cancels_and_refuses() {
-        let registry = SessionRegistry::new();
+        let registry = registry_holding(1);
         let session = registry.begin(peer(1)).unwrap();
         registry.close();
         assert!(session.is_cancelled());
@@ -720,7 +786,7 @@ mod tests {
     /// both at once.
     #[test]
     fn close_cancels_live_and_replaced_sessions() {
-        let registry = SessionRegistry::new();
+        let registry = registry_holding(3);
         let leaving = registry.begin(peer(1)).unwrap();
         let first = registry.begin(peer(2)).unwrap();
         let second = registry.begin(peer(3)).unwrap();
@@ -740,7 +806,7 @@ mod tests {
     /// growing a list for the life of the process.
     #[test]
     fn ended_replaced_sessions_are_forgotten() {
-        let registry = SessionRegistry::new();
+        let registry = registry_holding(2);
         let first = registry.begin(peer(1)).unwrap();
         let second = registry.begin(peer(2)).unwrap();
         say_goodbye(&registry, &first, peer(3));
@@ -760,7 +826,9 @@ mod tests {
     /// would offer one about once in 2^32 sessions.
     #[test]
     fn ids_are_unique_across_live_and_replaced_sessions() {
-        let registry = SessionRegistry::new();
+        // Room for every client this test brings, so no eviction can
+        // free an id and make the check look stricter than it is.
+        let registry = registry_holding(4);
         // Zero, which is never a session id, and four usable candidates,
         // offered over and over: each session takes the first candidate
         // no other session holds.
@@ -787,9 +855,97 @@ mod tests {
         assert_eq!(fifth.id(), freed);
     }
 
+    /// With one slot, the client in it is the only one there is to
+    /// choose, so a second client takes the desktop and the first is
+    /// told why: the behaviour andris had before it could hold more
+    /// than one client, falling out of the same rule rather than being
+    /// written again for this case.
+    #[test]
+    fn one_slot_replaces_the_session_in_it() {
+        let registry = registry_holding(1);
+        let first = registry.begin(peer(1)).unwrap();
+        assert_ne!(first.id(), 0);
+        assert_eq!(first.peer(), peer(1));
+        assert_eq!(ids(&registry), vec![first.id()]);
+        assert!(registry.lookup(first.id()).is_some());
+        assert_eq!(first.replaced_by(), None);
+
+        let second = registry.begin(peer(2)).unwrap();
+        assert_ne!(second.id(), first.id());
+        assert_eq!(ids(&registry), vec![second.id()]);
+        assert_eq!(first.replaced_by(), Some(peer(2)));
+        assert!(first.is_replaced());
+        assert!(!first.is_cancelled(), "it has a goodbye to write first");
+        assert_eq!(second.replaced_by(), None);
+        assert!(!second.is_replaced());
+        assert!(!second.is_cancelled());
+        assert!(registry.lookup(first.id()).is_none());
+        assert!(registry.lookup(second.id()).is_some());
+        // Held weakly while it says goodbye, so a shutdown can still
+        // reach it.
+        assert_eq!(registry.state().replaced.len(), 1);
+
+        registry.end(&first);
+        assert!(first.is_cancelled());
+        assert_eq!(ids(&registry), vec![second.id()]);
+    }
+
+    /// At capacity the client that has said nothing for longest gives up
+    /// its slot, whenever it arrived: the choice is made on the stamp
+    /// each message leaves, not on the order the clients connected in.
+    #[tokio::test(start_paused = true)]
+    async fn at_capacity_the_quietest_session_is_evicted() {
+        let registry = registry_holding(2);
+        let first = registry.begin(peer(1)).unwrap();
+        let second = registry.begin(peer(2)).unwrap();
+
+        // The client that connected first is the one still talking, so
+        // the one that connected after it is the quieter.
+        tokio::time::advance(Duration::from_secs(10)).await;
+        first.heard();
+        tokio::time::advance(Duration::from_secs(10)).await;
+        assert!(first.quiet_for() < second.quiet_for());
+
+        let third = registry.begin(peer(3)).unwrap();
+        assert_eq!(ids(&registry), vec![first.id(), third.id()]);
+        assert!(second.is_replaced());
+        assert_eq!(second.replaced_by(), Some(peer(3)));
+        assert!(!second.is_cancelled(), "it has a goodbye to write first");
+        assert!(registry.lookup(second.id()).is_none());
+        assert_eq!(registry.state().replaced.len(), 1);
+
+        assert!(!first.is_replaced(), "the client still talking stays");
+        assert!(!third.is_replaced());
+        assert!(registry.lookup(first.id()).is_some());
+        assert!(registry.lookup(third.id()).is_some());
+    }
+
+    /// A client that has only just arrived has had no chance to say
+    /// anything, so it is never the one turned away: neither the client
+    /// arriving, which is not yet a session to choose from, nor the
+    /// newest of those already live when every session is equally quiet.
+    #[tokio::test(start_paused = true)]
+    async fn at_capacity_the_newest_session_is_not_evicted() {
+        let registry = registry_holding(2);
+        let first = registry.begin(peer(1)).unwrap();
+        let second = registry.begin(peer(2)).unwrap();
+        assert_eq!(
+            first.quiet_for(),
+            second.quiet_for(),
+            "neither has been heard from, and no time has passed"
+        );
+
+        let third = registry.begin(peer(3)).unwrap();
+        assert_eq!(ids(&registry), vec![second.id(), third.id()]);
+        assert!(first.is_replaced(), "the session that began first goes");
+        assert!(!second.is_replaced());
+        assert!(!third.is_replaced());
+        assert_eq!(third.quiet_for(), Duration::ZERO);
+    }
+
     #[test]
     fn a_second_claim_replaces_the_first() {
-        let session = SessionRegistry::new().begin(peer(1)).unwrap();
+        let session = registry_holding(1).begin(peer(1)).unwrap();
         let first = session.claim_channel(ServedChannel::Display);
         let inputs = session.claim_channel(ServedChannel::Inputs);
         assert!(!first.is_replaced());

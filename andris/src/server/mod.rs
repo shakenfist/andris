@@ -61,6 +61,7 @@ pub mod updates;
 
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv6Addr, SocketAddr};
+use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -155,6 +156,10 @@ pub struct ServerOptions {
     pub display: DisplayOptions,
     /// The handshake's time limits; tests shorten them.
     pub timeouts: HandshakeTimeouts,
+    /// How many clients may hold the desktop at once. Once that many do,
+    /// a client that links takes the slot of the one that has been quiet
+    /// longest.
+    pub max_clients: NonZeroUsize,
 }
 
 /// Lets an event that a peer can repeat at will be logged at most once
@@ -356,7 +361,7 @@ impl Server {
                 platform,
                 display: options.display,
                 timeouts: options.timeouts,
-                registry: SessionRegistry::new(),
+                registry: SessionRegistry::new(options.max_clients),
                 handshakes: Arc::new(Semaphore::new(MAX_HANDSHAKES)),
                 redirects: Arc::new(Semaphore::new(MAX_REDIRECTS)),
                 peers: Arc::new(PeerSlots::default()),

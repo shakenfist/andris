@@ -14,6 +14,7 @@ pub mod display;
 
 use std::io::Write;
 use std::net::{IpAddr, SocketAddr};
+use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -229,6 +230,11 @@ impl TestServer {
             ticket: Ticket::new(ticket()).unwrap(),
             display,
             timeouts,
+            // One client at a time, which is what andris served when
+            // these tests were written: they assert that a second client
+            // takes the desktop from the first, which the shipped
+            // default of three would not do.
+            max_clients: NonZeroUsize::new(1).unwrap(),
         };
         // With the tone, so the playback channel is offered: these
         // tests link every channel the server serves.

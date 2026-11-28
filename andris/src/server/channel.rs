@@ -595,6 +595,8 @@ impl<O: AckedOpcode> ChannelConn<O> {
 
 #[cfg(test)]
 mod tests {
+    use std::num::NonZeroUsize;
+
     use super::*;
     use crate::server::opcodes::{CursorOpcode, DisplayOpcode, InputsOpcode, MainOpcode};
     use crate::server::session::SessionRegistry;
@@ -605,7 +607,7 @@ mod tests {
     const WAIT: Duration = Duration::from_secs(5);
 
     fn session() -> Arc<Session> {
-        SessionRegistry::new()
+        SessionRegistry::new(NonZeroUsize::new(1).unwrap())
             .begin("192.0.2.1:5900".parse().unwrap())
             .unwrap()
     }

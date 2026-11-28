@@ -493,6 +493,8 @@ impl Inputs {
 
 #[cfg(test)]
 mod tests {
+    use std::num::NonZeroUsize;
+
     use shakenfist_spice_protocol::messages::make_message;
     use tokio::io::AsyncWriteExt;
 
@@ -515,7 +517,7 @@ mod tests {
             height: 64,
         })
         .unwrap();
-        let registry = SessionRegistry::new();
+        let registry = SessionRegistry::new(NonZeroUsize::new(1).unwrap());
         let session = registry.begin("192.0.2.1:5900".parse().unwrap()).unwrap();
         let ctx = ChannelContext {
             session: session.clone(),

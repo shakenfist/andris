@@ -21,6 +21,7 @@ use std::time::Duration;
 use andris::config::Ticket;
 use andris::platform::synthetic::SyntheticPlatform;
 use andris::platform::{AudioSource, Platform, Size};
+use andris::server::session::Session;
 use andris::server::{
     DisplayOptions, HandshakeTimeouts, Server, ServerHandle, ServerOptions, TlsOptions,
 };
@@ -359,6 +360,53 @@ impl TestServer {
     pub async fn open_main(&self) -> (TestClient, u32) {
         let client = self.open(0, ChannelType::Main).await;
         (client, self.session_id())
+    }
+
+    /// A main channel, and the session it began, with any number of
+    /// sessions live: the new session is the one the registry did not
+    /// hold before. [`Self::open_main`] reads the only session, so it
+    /// panics once a second client is being served.
+    pub async fn open_new_main(&self) -> (TestClient, u32) {
+        self.open_new_main_from(loopback(1)).await
+    }
+
+    /// [`Self::open_new_main`] from `source`, so that a test can tell
+    /// its clients apart by address as the server's logs and its
+    /// farewell do.
+    pub async fn open_new_main_from(&self, source: IpAddr) -> (TestClient, u32) {
+        let before: Vec<u32> = self.handle.sessions().iter().map(|s| s.id()).collect();
+        let mut client = TestClient::connect_from(self.addr(), source).await;
+        let reply = client.link(0, ChannelType::Main).await;
+        assert_eq!(reply.error, SpiceError::Ok, "linking the main channel");
+        client.auth(ticket()).await.unwrap();
+        let session = self
+            .handle
+            .sessions()
+            .into_iter()
+            .map(|s| s.id())
+            .find(|id| !before.contains(id))
+            .expect("the main channel began no session");
+        (client, session)
+    }
+
+    /// The live session whose id is `id`. A test with more than one
+    /// client reads this where a test with one reads
+    /// [`ServerHandle::session`], which panics rather than pick.
+    pub fn live_session(&self, id: u32) -> Arc<Session> {
+        self.handle
+            .sessions()
+            .into_iter()
+            .find(|session| session.id() == id)
+            .unwrap_or_else(|| panic!("session {id} is not live"))
+    }
+
+    /// The ids of the live sessions, in the order they began.
+    pub fn live_ids(&self) -> Vec<u32> {
+        self.handle
+            .sessions()
+            .iter()
+            .map(|session| session.id())
+            .collect()
     }
 }
 

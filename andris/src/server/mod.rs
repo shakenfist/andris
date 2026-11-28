@@ -433,16 +433,16 @@ impl ServerHandle {
         self.tls_addr
     }
 
-    /// The current session's id, if a client is connected.
+    /// The session's id, if a client is connected.
     pub fn session_id(&self) -> Option<u32> {
-        self.shared.registry.current_id()
+        self.session().map(|session| session.id())
     }
 
-    /// The current session, if a client is connected. Tests use it to
-    /// watch session state such as the mouse mode.
+    /// The session, if a client is connected. Tests use it to watch
+    /// session state such as the mouse mode. The registry can hold more
+    /// than one session, and this answers with the one that began first.
     pub fn session(&self) -> Option<Arc<session::Session>> {
-        let id = self.shared.registry.current_id()?;
-        self.shared.registry.lookup(id)
+        self.shared.registry.sessions().into_iter().next()
     }
 
     /// How many of the [`MAX_HANDSHAKES`] permits are free. Tests poll

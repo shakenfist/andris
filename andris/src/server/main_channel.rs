@@ -376,7 +376,6 @@ mod tests {
     /// A main channel served over a pipe that holds `capacity` bytes.
     struct Served {
         _platform: Arc<SyntheticPlatform>,
-        registry: SessionRegistry,
         session: Arc<Session>,
         client: DuplexStream,
         wire: WireReader,
@@ -404,7 +403,6 @@ mod tests {
             let task = tokio::spawn(serve(ctx, conn, Duration::from_secs(3600)));
             Self {
                 _platform: platform,
-                registry,
                 session,
                 client,
                 wire: WireReader::new(WAIT),
@@ -428,10 +426,12 @@ mod tests {
             );
         }
 
+        /// Mark the session replaced by another client, which is what
+        /// sets the main channel writing its farewell. Beginning a second
+        /// session would not do it: the registry holds sessions side by
+        /// side and displaces none of them.
         fn replace(&self) {
-            self.registry
-                .begin("192.0.2.2:5900".parse().unwrap())
-                .unwrap();
+            self.session.replace("192.0.2.2:5900".parse().unwrap());
         }
 
         async fn secondary_closed_within(&self, wait: Duration) -> bool {

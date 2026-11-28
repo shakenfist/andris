@@ -84,6 +84,11 @@ pub struct TestServer {
     pub certificate: Option<CertificateDer<'static>>,
 }
 
+/// One client at a time, which is what andris served when these tests
+/// were written: they assert that a second client takes the desktop from
+/// the first, which the shipped default of three would not do.
+const ONE_CLIENT: NonZeroUsize = NonZeroUsize::MIN;
+
 impl TestServer {
     /// A server with only a plain listener.
     pub async fn start() -> Self {
@@ -126,6 +131,28 @@ impl TestServer {
         Self::start_with(false, FRAME_INTERVAL, timeouts).await
     }
 
+    /// A server with only a plain listener that holds up to `max_clients`
+    /// sessions at once. Every other constructor holds one, so a test
+    /// about several clients at a time has to ask. With more than one
+    /// live session, [`ServerHandle::session`] and [`Self::session_id`]
+    /// panic: such a test reads [`ServerHandle::sessions`] instead.
+    pub async fn start_with_max_clients(max_clients: u16) -> Self {
+        let size = Size {
+            width: 256,
+            height: 192,
+        };
+        Self::start_custom(
+            false,
+            size,
+            display_options(),
+            HandshakeTimeouts::default(),
+            NonZeroUsize::new(usize::from(max_clients))
+                .expect("a server holds at least one client"),
+            |_| {},
+        )
+        .await
+    }
+
     /// A server with a TLS listener, whose plain listener redirects.
     pub async fn start_tls() -> Self {
         Self::start_with(true, FRAME_INTERVAL, HandshakeTimeouts::default()).await
@@ -166,6 +193,7 @@ impl TestServer {
             size,
             display_options(),
             HandshakeTimeouts::default(),
+            ONE_CLIENT,
             move |platform| platform.audio = audio,
         )
         .await
@@ -183,6 +211,7 @@ impl TestServer {
             size,
             display_options(),
             HandshakeTimeouts::default(),
+            ONE_CLIENT,
             |platform| platform.clipboard = None,
         )
         .await
@@ -194,7 +223,7 @@ impl TestServer {
         display: DisplayOptions,
         timeouts: HandshakeTimeouts,
     ) -> Self {
-        Self::start_custom(tls, size, display, timeouts, |_| {}).await
+        Self::start_custom(tls, size, display, timeouts, ONE_CLIENT, |_| {}).await
     }
 
     /// A server whose synthetic platform `customise` adjusts before the
@@ -204,6 +233,7 @@ impl TestServer {
         size: Size,
         display: DisplayOptions,
         timeouts: HandshakeTimeouts,
+        max_clients: NonZeroUsize,
         customise: impl FnOnce(&mut Platform),
     ) -> Self {
         init_logging();
@@ -230,11 +260,7 @@ impl TestServer {
             ticket: Ticket::new(ticket()).unwrap(),
             display,
             timeouts,
-            // One client at a time, which is what andris served when
-            // these tests were written: they assert that a second client
-            // takes the desktop from the first, which the shipped
-            // default of three would not do.
-            max_clients: NonZeroUsize::new(1).unwrap(),
+            max_clients,
         };
         // With the tone, so the playback channel is offered: these
         // tests link every channel the server serves.

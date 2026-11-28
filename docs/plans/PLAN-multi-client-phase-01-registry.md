@@ -61,7 +61,7 @@ Correct as written:
 | `begin` swaps the current session | `session.rs:391-418` |
 | `lookup`, `end`, `close` are written around one `current` | `session.rs:421`, `:436`, `:451` |
 | The replacement machinery to reuse: `replaced`, `replaced_by`, `secondary_closed`, `FAREWELL_TIMEOUT` | `session.rs:152-158`, `mod.rs:727-740` |
-| A secondary channel must name the session or be refused | `server/link.rs:267` |
+| A secondary channel must name the session or be refused | `server/link.rs:326-350` (the plan first cited `:267`, which is the unrelated `ChannelUnavailable` for a non-zero channel id) |
 | `--max-clients` does not exist | absent from `src/` and `docs/` |
 | The farewell commit | `42ef302`, 2026-10-25 |
 
@@ -220,8 +220,8 @@ an andris backend.
 | 1b | high | opus | none | Turn `RegistryState.current: Option<Arc<Session>>` into a collection of live sessions in `andris/src/server/session.rs:360-367`. Use `live: Vec<Arc<Session>>`, in the order sessions began, leaving `replaced: Vec<Weak<Session>>` as it is. Settled at this plan's gate on 2026-11-28 (see *Execution notes*); the `HashMap` this row first asked for was rejected because `lookup` runs once per secondary-channel link rather than per message and so is not a hot path, at most `max_clients` sessions are ever live, and a `Vec` keeps `sessions()` in a deterministic order for tests and logs. Leave `SessionRegistry::new()` alone in this step: the cap and its constructor argument arrive in 1c. Note in a comment that the uniqueness check against `replaced` is best-effort, because a `Weak` whose session has dropped cannot yield its id. Rewrite `begin` (`:391`), `lookup` (`:421`), `end` (`:436`) and `close` (`:451`) over the set: `lookup` searches all live sessions and keeps its `!is_cancelled()` filter; `end` removes by id; `close` cancels every live session as well as the `replaced` ones it already cancels. `current_id` (`:429`) has no meaning with N sessions -- remove it and give `SessionRegistry` `sessions() -> Vec<Arc<Session>>` and `len()`. The id loop at `:392-400` must reject a candidate matching **any** session the registry knows, live or in `replaced` (decision 2). This step does not add the cap: `begin` still accepts every client, so the suite's replacement tests will fail at the end of this step and pass again after 1c -- say so in the commit message. Commit: "Hold more than one session in the registry." |
 | 1c | high | opus | none | Add the cap and the eviction. `SessionRegistry::new` gains a `max_clients: NonZeroUsize` argument and stores it, so the cap lives with the code enforcing it and cannot vary between calls (settled at the gate). That touches nine construction sites: `server/mod.rs:359` and eight in-src unit tests, which pass 1 and so keep asserting what they assert today. In `andris/src/server/mod.rs:148`, `ServerOptions` gains `max_clients: NonZeroUsize`; `andris/src/config.rs` gains a `--max-clients` arg following the `--jpeg-quality` pattern at `:158-169` (a `DEFAULT_MAX_CLIENTS: usize = 3` const, `default_value_t`, `value_parser = clap::value_parser!(u16).range(1..)`), documented in its doc comment as the number of clients that may hold the desktop at once; wire it through `andris/src/lib.rs:153`. In `SessionRegistry::begin`, when the live set is already at the cap, choose the session with the largest `quiet_for()` and put it through the existing farewell: `old.replace(peer)`, push it into `state.replaced`, remove it from the live set -- exactly what `:406-416` does today, so read that first and reuse it rather than writing a second path. Log the eviction with the victim's id, peer and quiet time. Unit-test: at a cap of 1 the behaviour is bit-for-bit today's; at 2, a third client evicts the quieter of the two, proven by stamping one of them; and at capacity the evicted session is not the newest. Commit: "Evict the longest-quiet client at capacity." |
 | 1d | medium | sonnet | none | Test-facing API. In `andris/src/server/mod.rs`, replace `ServerHandle::session_id` (`:436-439`) and `session` (`:441-447`) with implementations over the new registry: `sessions() -> Vec<Arc<Session>>`, and `session()`/`session_id()` that return the only session and panic with a clear message if `sessions().len() > 1` (decision 3) -- keep their signatures (`Option<...>`) so the 32 existing call sites in `andris/tests/` do not change. In `andris/tests/support/mod.rs`, set `max_clients: 1` in the single `ServerOptions` literal at `:225-232`, and add `start_with_max_clients(n)` beside the other constructors at `:88-158`. `TestServer::session_id` (`:254`) and `wait_for_no_session` (`:259`) keep working unchanged. Do not modify any existing test file. Commit: "Give the tests a handle on several sessions." |
-| 1e | high | opus | none | The new tests, in `andris/tests/link.rs` for the registry semantics and a new `andris/tests/multi_client.rs` for the rest (follow `andris/tests/display.rs` for how a display channel is opened and damage awaited). Cover: two clients at `--max-clients 2`, each with its own main and display channel, each receiving its own damage from one desktop change -- the per-subscriber pending region in `platform/damage.rs` should make this work without server changes, and if it does not, that is a finding to report rather than to fix here; a secondary channel naming session B while session A is live attaches to B, and one naming an ended id is still refused with `BadConnectionId` (`server/link.rs:267`); at capacity the quietest session is the one evicted, and it receives the farewell `NOTIFY` naming the new peer before `DISCONNECTING`, as `tests/main_channel.rs` already asserts for replacement; and at `--max-clients 1` a second client replaces the first with the existing behaviour. Commit: "Test two clients on one desktop." |
-| 1f | medium | sonnet | none | Make the documentation true, in as few words as each place allows (decision 5): `README.md:34`, `AGENTS.md:12`, `docs/index.md:13`, `docs/reading-guide.md:82`, `docs/running.md:402-403` (its connection-limits section, which also documents the new `--max-clients` option beside the other options), `ARCHITECTURE.md:24` (the session-registry row) and `ARCHITECTURE.md:195` (the design commitment). Each becomes a bounded number of clients, three by default, evicting the longest-quiet at capacity. Do **not** write the arbitration rules for resize, lock keys or the clipboard -- they do not exist until phase 3, and claiming them now is the drift this plan exists to end. Leave `docs/plans/` alone. Verify with the script in this plan's definition of done. Commit: "Say that andris serves more than one client." |
+| 1e | high | opus | none | The new tests, in `andris/tests/link.rs` for the registry semantics and a new `andris/tests/multi_client.rs` for the rest (follow `andris/tests/display.rs` for how a display channel is opened and damage awaited). Cover: two clients at `--max-clients 2`, each with its own main and display channel, each receiving its own damage from one desktop change -- the per-subscriber pending region in `platform/damage.rs` should make this work without server changes, and if it does not, that is a finding to report rather than to fix here; a secondary channel naming session B while session A is live attaches to B, and one naming an ended id is still refused with **`PermissionDenied`** (`server/link.rs:343-350`), not `BadConnectionId`: by the time a secondary channel's session is checked the link reply has gone, carrying the ticket key, so what reaches the client is an auth result and `PermissionDenied` is the code expected there. `link.rs:326-342` explains this at length, and names `BadConnectionId` only as the earlier behaviour it deliberately replaced; at capacity the quietest session is the one evicted, and it receives the farewell `NOTIFY` naming the new peer before `DISCONNECTING`, as `tests/main_channel.rs` already asserts for replacement; and at `--max-clients 1` a second client replaces the first with the existing behaviour. Commit: "Test two clients on one desktop." |
+| 1f | medium | sonnet | none | Make the documentation true, in as few words as each place allows (decision 5): `README.md:34`, `AGENTS.md:12`, `docs/index.md:13`, `docs/reading-guide.md:82`, `docs/running.md:402-403` (its connection-limits section, which also documents the new `--max-clients` option beside the other options), `docs/running.md:692` (the bullet listing one client at a time among what andris does not do -- omitted from this list when the plan was written), `ARCHITECTURE.md:24` (the session-registry row) and `ARCHITECTURE.md:195` (the design commitment). Each becomes a bounded number of clients, three by default, evicting the longest-quiet at capacity. Do **not** write the arbitration rules for resize, lock keys or the clipboard -- they do not exist until phase 3, and claiming them now is the drift this plan exists to end. Leave `docs/plans/` alone. Verify with the script in this plan's definition of done. Commit: "Say that andris serves more than one client." |
 
 ## Execution notes
 
@@ -259,6 +259,37 @@ session that only answers pings is still quieter than one also
 carrying input and acks, so the ryll#810 mitigation holds; it degrades
 to a coin toss only when the operator's own session is idle too, which
 phase 2 owns.
+
+**2026-11-28 (AEDT), two more step briefs were wrong, found by
+checking their premises before running them.**
+
+- **Step 1e and a definition-of-done item named the wrong refusal.**
+  Both said a secondary channel naming an ended session is refused
+  with `BadConnectionId`, citing `server/link.rs:267`. That line is
+  the unrelated `ChannelUnavailable` for a non-zero channel id. The
+  real check is at `:343-350` and the refusal is `PermissionDenied`,
+  because by then the link reply has gone carrying the ticket key, so
+  what reaches the client is an auth result; `:326-342` reasons this
+  out and names `BadConnectionId` only as the behaviour it replaced.
+  The brief would have asked for a test that cannot pass, and the
+  definition-of-done item was false against the code.
+- **Step 1f's list of documentation to correct was one short, and its
+  check could not see three of the eight sentences.** The list omitted
+  `docs/running.md:692`, where one client at a time is a bullet in
+  what andris does not do. The `grep -rn` in the definition of done
+  missed `README.md` (the phrase wraps across lines 34 and 35, and
+  `grep` is line-based), `ARCHITECTURE.md:195` and
+  `docs/running.md:692` (both capitalise it), so that item could have
+  passed with the claim still on the front page. It now normalises
+  newlines per file and matches without case.
+
+Two premises that were checked and held, recorded so a later step does
+not re-check them: every message on every channel does reach the
+stamping site, since `recv` and `wait_for_room` both go through
+`next_event` and nothing else in the server calls `take_message`; and
+the per-subscriber pending region in `platform/damage.rs:487` is real,
+with the hub adding each rectangle to every subscription, so step 1e's
+two-client damage test should need no server change.
 
 ## Risks and mitigations
 
@@ -318,19 +349,27 @@ Falsifiable items only.
   stamping rather than by connection order.
 - A secondary channel naming a live session that is not the newest
   attaches to that session; one naming an ended id is refused with
-  `BadConnectionId`.
+  `PermissionDenied`, which is what the code returns there.
 - Session ids are unique across live and replaced sessions, proven
   by a test over a narrowed id space.
 - No page outside `docs/plans/` says andris serves one client at a
   time:
 
   ```
-  grep -rn 'one client at a time\|one session served at a time' \
-      README.md AGENTS.md ARCHITECTURE.md docs/ --include=*.md \
-      | grep -v '^docs/plans/'
+  for f in README.md AGENTS.md ARCHITECTURE.md \
+           $(find docs -name '*.md' -not -path 'docs/plans/*' | sort); do
+      tr '\n' ' ' <"$f" | tr -s ' ' \
+          | grep -oi 'one client at a time\|one session served at a time' \
+          | sed "s|^|$f: |"
+  done
   ```
 
-  prints nothing.
+  prints nothing. The `grep -rn` this item first used missed three of
+  the eight sentences, so it could have passed with the claim still on
+  the front page: `README.md` wraps the phrase across lines 34 and 35
+  and `grep` is line-based, while `ARCHITECTURE.md:195` and
+  `docs/running.md:692` capitalise it. Hence normalising newlines per
+  file and matching without case.
 - `docs/running.md` documents `--max-clients` beside the other
   options, and its connection-limits section states the eviction
   rule.

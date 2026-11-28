@@ -291,6 +291,48 @@ the per-subscriber pending region in `platform/damage.rs:487` is real,
 with the hub adding each rectangle to every subscription, so step 1e's
 two-client damage test should need no server change.
 
+**2026-11-28 (AEDT), how the steps actually ran.** All six in order,
+1a to 1f, each by a sub-agent at the row's model and effort, each
+reviewed and committed by the management session. Departures:
+
+- **The test rig's cap was pinned in 1c, not 1d.** Step 1c adds
+  `max_clients` to `ServerOptions`, which breaks the struct literal in
+  `tests/support/mod.rs`, so leaving the pin to 1d would have left the
+  tree not compiling between two commits. 1c sets it to 1 and 1d keeps
+  `start_with_max_clients` and the handle API. This also means the six
+  integration tests 1b deliberately leaves failing go green in 1c
+  rather than 1d, which is what the 1b row predicted anyway.
+- **`SessionRegistry::new` has sixteen call sites, not the nine step
+  1c was briefed with.** The brief's count was taken before 1b, whose
+  own multi-session tests added more. They ask for as many slots as
+  they bring clients, so only the tests about capacity reach the
+  eviction.
+- **`DEFAULT_MAX_CLIENTS` is a `u16`, not the `usize` 1c specified.**
+  `value_parser!(u16).range(1..)` parses into `u16`, so the field and
+  `default_value_t` must be `u16` to compile; `Config.max_clients` is
+  a `NonZeroUsize` converted once in `validate`, where clap having
+  refused zero makes the conversion infallible.
+- **Three corrections made in review of 1f.** Two documents stated the
+  default of three directly, which is the same fact in three places
+  once `config.rs` is counted, so only `docs/running.md` states it
+  now; `AGENTS.md` had grown past the width its prose wraps at, which
+  matters there because it is read into every agent session; and the
+  "not supported" bullet had been reworded to say andris will not
+  serve more clients than `--max-clients`, which is circular, so it
+  was removed along with the limitation it used to record.
+
+Two hazards found and left, both recorded rather than fixed: `begin`
+draws candidate ids from an iterator and would spin inside the
+registry's lock if given a cycling source over a space with no free id
+(nothing does, and the server draws from 2^32); and the rig repeats one
+desktop size in four constructors, duplication that predates this
+phase.
+
+The step 1e tests were run 26 times by the sub-agent and 13 more by
+the management session with no run differing, because they are
+concurrency tests over real sockets where one passing run proves less
+than usual.
+
 ## Risks and mitigations
 
 - **The wrong victim is evicted, and a working client is dropped.**

@@ -21,6 +21,7 @@
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
@@ -147,6 +148,18 @@ pub struct Session {
     /// The address the session's main channel linked from.
     peer: SocketAddr,
     started: Instant,
+    /// The clock [`Session::quiet_for`] measures on. Tokio's rather than
+    /// the standard library's, so that a test can advance it instead of
+    /// waiting, and its own rather than `started`, which is the zero of
+    /// the multimedia clock the wire carries and must stay comparable
+    /// with the capture's standard-library instants.
+    heard_from: tokio::time::Instant,
+    /// Microseconds on `heard_from`'s clock at which a message was last
+    /// received on one of the session's channels, or zero if none has
+    /// been. An atomic rather than a lock because every message on every
+    /// channel stamps it, from that channel's own task, so a lock here
+    /// would make the channels wait on each other for a single store.
+    last_heard: AtomicU64,
     mouse_mode: watch::Sender<MouseMode>,
     cancel: Cancel,
     /// Fired once a new client replaces this session.
@@ -168,6 +181,8 @@ impl Session {
             id,
             peer,
             started: Instant::now(),
+            heard_from: tokio::time::Instant::now(),
+            last_heard: AtomicU64::new(0),
             mouse_mode: watch::Sender::new(MouseMode::Client),
             cancel: Cancel::new(),
             replaced: Cancel::new(),
@@ -238,6 +253,27 @@ impl Session {
     /// Time since the session began.
     pub fn elapsed(&self) -> Duration {
         self.started.elapsed()
+    }
+
+    /// Record that a message arrived on one of the session's channels.
+    ///
+    /// Any message counts, down to the `PONG` answering andris's own
+    /// `PING`, which is the most generous reading of a client still
+    /// being there: a client whose user is looking at an unchanging
+    /// desktop sends nothing else, and must not look abandoned for it.
+    pub fn heard(&self) {
+        let micros = u64::try_from(self.heard_from.elapsed().as_micros()).unwrap_or(u64::MAX);
+        // Two channels can read the clock and then store in the other
+        // order, so keep the later reading rather than the later store:
+        // the stamp only ever moves forward.
+        self.last_heard.fetch_max(micros, Ordering::Relaxed);
+    }
+
+    /// How long since a message last arrived on any of the session's
+    /// channels, counting from when the session began if none ever has.
+    pub fn quiet_for(&self) -> Duration {
+        let heard = Duration::from_micros(self.last_heard.load(Ordering::Relaxed));
+        self.heard_from.elapsed().saturating_sub(heard)
     }
 
     /// The session's monotonic clock, in nanoseconds since it began.
@@ -532,6 +568,29 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
+    }
+
+    /// A session is quiet from the moment it begins, so one that has
+    /// never been heard from is quieter than one that has, and each
+    /// message heard resets the measure.
+    #[tokio::test(start_paused = true)]
+    async fn quiet_for_grows_until_the_session_is_heard_from() {
+        let session = SessionRegistry::new().begin(peer(1)).unwrap();
+        assert_eq!(session.quiet_for(), Duration::ZERO, "it just began");
+
+        tokio::time::advance(Duration::from_secs(60)).await;
+        assert_eq!(session.quiet_for(), Duration::from_secs(60));
+
+        session.heard();
+        assert_eq!(session.quiet_for(), Duration::ZERO);
+        tokio::time::advance(Duration::from_secs(5)).await;
+        assert_eq!(session.quiet_for(), Duration::from_secs(5));
+
+        // The quieter of two sessions is the one with the older stamp,
+        // which is what chooses between them.
+        let other = SessionRegistry::new().begin(peer(2)).unwrap();
+        other.heard();
+        assert!(session.quiet_for() > other.quiet_for());
     }
 
     #[test]

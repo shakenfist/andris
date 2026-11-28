@@ -500,7 +500,6 @@ of the filter fails them.
 | `supply-chain.yml` | Mondays 09:00 UTC, and on demand | `cargo audit` and `cargo deny` against `develop`, so a newly published advisory is noticed without waiting for a pull request |
 | `codeql-analysis.yml` | pull requests, pushes to `main` and `develop`, Tuesdays 17:00 UTC | CodeQL; skipped for changes to documentation and review state alone |
 | `prune-reviews.yml` | pushes to `develop`, daily, and on demand | drops review marks whose file has changed since it was reviewed, imports marks for files identical to ones reviewed in shakenfist/development, and commits the result to `develop` as the bot; see [Reviewing andris](#reviewing-andris) |
-| `renovate.yml` | hourly | self-hosted Renovate dependency updates |
 | `release.yml` | a pushed `vX.Y.Z` tag; a manual dispatch builds and tests both wheels without publishing | checks that `ci.yml` passed on the tagged commit, builds the x86_64 and aarch64 wheels, signs the tag, creates the GitHub release and publishes to PyPI; see [releasing.md](releasing.md) |
 | `export-repo-config.yml` | nightly | exports repository settings into the repository |
 | `pr-re-review.yml`, `pr-retest.yml` | comments on a pull request | the bot phrases below |
@@ -510,6 +509,20 @@ the
 [`cargo-cache`](https://github.com/shakenfist/andris/blob/develop/.github/actions/cargo-cache/action.yml)
 action. It must come after `actions/checkout`, whose clean step
 would otherwise delete `.cargo-cache`.
+
+### Dependency updates
+
+Renovate does not run from a workflow in this repository. It runs
+centrally, from `shakenfist/development`'s fleet runner, over every
+repository in the organisation, and `renovate.json` extends that
+repository's `renovate-fleet` preset, which holds the shared policy: the
+schedule, the 3-day `minimumReleaseAge`, automerge off, the pre-commit
+manager and SHA pins for third-party actions. [The Renovate
+audit](https://github.com/shakenfist/development/blob/main/docs/audits/renovate.md)
+describes the runner, its cadence and the preset. `renovate.json`
+carries nothing beyond the preset. Do not add a per-repository Renovate
+workflow back: two Renovate instances over one repository race on branch
+creation.
 
 ### The merge queue
 

@@ -1039,8 +1039,8 @@ gating "Can merge", with gate jobs whose `jq` treats a skipped job as
 passing. Read its header comment, which explains why path filtering is
 done per job rather than per trigger. `release.yml` builds, signs and
 publishes a release from a tag. `secret-scan.yml` reads everything,
-documentation included; `codeql-analysis.yml`, `supply-chain.yml` and
-`renovate.yml` are the scanners and the dependency bot; `pr-retest.yml`
+documentation included; `codeql-analysis.yml` and `supply-chain.yml`
+are the scanners; `pr-retest.yml`
 and `pr-re-review.yml` answer bot commands in comments;
 `export-repo-config.yml` snapshots the repository's GitHub settings into
 `.github/exported-config/`, which is generated; `prune-reviews.yml`

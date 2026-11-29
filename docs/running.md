@@ -64,7 +64,7 @@ andris --ticket-file PATH [options]
 | `--tls-key PATH` | none | The TLS private key, as PEM |
 | `--frame-interval-ms MS` | `33` | The shortest time between two frames, a cap on the frame rate (33 is about 30 frames a second); at least 20. It is a cap, not a timer: see [What a client gets](#what-a-client-gets) |
 | `--max-clients CLIENTS` | `3` | How many clients may hold the desktop at once, 1 or more; at that many, a new client evicts the longest-quiet one (see [Listeners, TLS and the loopback rule](#listeners-tls-and-the-loopback-rule)) |
-| `--client-timeout SECONDS` | `90` | The longest a session may go without andris receiving any message on any of its channels, a `PONG` included; `0` disables the deadline, and 1 to 29 is refused, as andris pings every 30 seconds (see [Listeners, TLS and the loopback rule](#listeners-tls-and-the-loopback-rule)) |
+| `--client-timeout SECONDS` | `90` | The longest a session may go without andris receiving any message on any of its channels, a `PONG` included; `0` disables the deadline, and 1 to 59 is refused, as andris pings every 30 seconds and a client has to be left time to answer one (see [Listeners, TLS and the loopback rule](#listeners-tls-and-the-loopback-rule)) |
 | `--jpeg-quality QUALITY` | `85` | The JPEG quality, 1 to 100, for areas that look photographic; `0` never sends JPEG (see [What a client gets](#what-a-client-gets)) |
 | `--no-audio` | off | Capture no sound, and offer clients no playback channel (see [Audio](#audio)) |
 | `--audio-source NAME` | `@DEFAULT_MONITOR@` | The PulseAudio source to capture the desktop's sound from; used by `--platform x11`, and refused with `--no-audio` and with `--platform synthetic` |
@@ -405,15 +405,17 @@ Andris serves up to `--max-clients` clients at once, three by
 default. When that many already hold the desktop, a client that
 authenticates evicts the one that has been quiet longest, meaning
 longest since andris last received any message on any of its
-channels, a `PONG` included. With a limit of 1 each new client
-replaces the one before it. The evicted client is told why on its
-main channel: first a `NOTIFY` (severity warn, visibility high)
-whose text gives the IP address that took the session over, then
-`DISCONNECTING` with reason `SPICE_LINK_ERR_OK`. spice-server never
-sends `DISCONNECTING`, so a client can read it as "andris ended this
-session on purpose; do not reconnect by yourself". Otherwise an
-auto-reconnecting client takes the desktop straight back from the
-client that has just taken it, and the two fight over it.
+channels, a `PONG` included. Linking a channel counts as well, so a
+client still opening its channels is never the quiet one. With a
+limit of 1 each new client replaces the one before it. The evicted
+client is told why on its main channel: first a `NOTIFY` (severity
+warn, visibility high) whose text gives the IP address that took the
+session over, then `DISCONNECTING` with reason `SPICE_LINK_ERR_OK`.
+spice-server never sends `DISCONNECTING`, so a client can read it as
+"andris ended this session on purpose; do not reconnect by
+yourself". Otherwise an auto-reconnecting client takes the desktop
+straight back from the client that has just taken it, and the two
+fight over it.
 
 From the moment of the eviction, the old client's input no longer
 reaches the desktop. Its other channels close as soon as the two
@@ -425,19 +427,24 @@ either message, so a client still reconnects after a restart. The
 same goes for a session that goes quiet. Andris ends a session it
 has heard nothing from for `--client-timeout` seconds, measured as
 above so that a `PONG` counts: 90 seconds by default, which is three
-ping intervals, and `0` disables the deadline. The client is sent
-nothing and its socket simply closes, because the farewell exists to
-stop a client reconnecting, and one that went quiet because its
-machine slept must be free to reconnect when it wakes. The session's
-slot is free as soon as it ends, and its `session ends` line says
-how long it had been quiet. The deadline counts messages received,
-so it does not reclaim a connection that keeps answering pings with
-nobody behind it; ryll currently opens two connections per reconnect
-attempt, and a leaked one may answer pings and keep its slot
-([ryll#810](https://github.com/shakenfist/ryll/issues/810)). The
-log line for a replacement gives both clients' addresses and ports,
-and the old session's `session ends` line says which address
-replaced it.
+ping intervals, and `0` disables the deadline. Nothing shorter than
+two ping intervals is accepted, because a client is only asked
+anything once an interval: at one, the deadline would fall as the
+next `PING` was written and no answer to it could arrive in time, so
+every idle session would end however healthy it was. The client is
+sent nothing and its socket simply closes, because the farewell
+exists to stop a client reconnecting, and one that went quiet
+because its machine slept must be free to reconnect when it wakes.
+The session's slot is free as soon as it ends, and its `session
+ends` line says how long it had been quiet. The deadline counts
+messages received, so it does not reclaim a connection that keeps
+answering pings with nobody behind it; ryll currently opens two
+connections per reconnect attempt, and a leaked one may answer pings
+and keep its slot
+([ryll#810](https://github.com/shakenfist/ryll/issues/810)). The log
+line for a replacement gives both clients' addresses and ports, and
+the old session's `session ends` line says which address replaced
+it.
 
 A session has at most one channel of each type: a new link of a type
 the session already has replaces, and closes, the old channel.

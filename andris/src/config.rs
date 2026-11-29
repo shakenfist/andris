@@ -57,6 +57,20 @@ pub const DEFAULT_MAX_CLIENTS: u16 = 3;
 /// one.
 pub const DEFAULT_CLIENT_TIMEOUT_SECS: u64 = 3 * PING_INTERVAL.as_secs();
 
+/// The shortest `--client-timeout` the option accepts, other than 0,
+/// in seconds: two of the server's pings.
+///
+/// One interval is not enough, because of where the pings fall. The
+/// opening `PING` goes out as the main channel starts and the next
+/// exactly one interval later, so a client that answers every ping the
+/// instant it arrives has still been quiet for very nearly a whole
+/// interval by the time the next one is written. A deadline of one
+/// interval would fall at that same instant, before any answer to that
+/// ping could arrive, and would end every idle session however healthy
+/// it was. At two, an idle client keeps its session and a single lost
+/// ping is what costs it, which is the floor's purpose.
+pub const MIN_CLIENT_TIMEOUT_SECS: u64 = 2 * PING_INTERVAL.as_secs();
+
 /// Which display system andris exports.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum PlatformKind {
@@ -206,13 +220,13 @@ pub struct Args {
     /// receiving any message from it on any of its channels, a reply to
     /// a ping included. A client quiet for longer is dropped and its
     /// place freed. 0 disables the deadline. Otherwise it must be at
-    /// least 30, the interval between the server's pings, or a healthy
-    /// client would be dropped before it had been asked anything.
+    /// least two of the intervals between the server's pings, so that a
+    /// client answering every ping it is sent is never dropped for the
+    /// silence between two of them.
     #[arg(
         long,
         value_name = "SECONDS",
         default_value_t = DEFAULT_CLIENT_TIMEOUT_SECS,
-        value_parser = clap::value_parser!(u64),
     )]
     pub client_timeout: u64,
 
@@ -384,13 +398,12 @@ impl Args {
             );
         }
 
-        // 0 means no deadline; anything else must leave a client at least
-        // one ping to answer, which clap's range cannot express.
-        let min_timeout = PING_INTERVAL.as_secs();
-        if self.client_timeout != 0 && self.client_timeout < min_timeout {
+        // 0 means no deadline; anything else must leave a client a ping it
+        // can answer in time, which clap's range cannot express.
+        if self.client_timeout != 0 && self.client_timeout < MIN_CLIENT_TIMEOUT_SECS {
             bail!(
-                "--client-timeout {} is shorter than the {min_timeout} second ping interval: \
-                 give 0 to disable the deadline, or at least {min_timeout}",
+                "--client-timeout {} is too short to leave a healthy client time to answer a \
+                 ping: give 0 to disable the deadline, or at least {MIN_CLIENT_TIMEOUT_SECS}",
                 self.client_timeout
             );
         }
@@ -1077,9 +1090,9 @@ mod tests {
     }
 
     #[test]
-    fn client_timeout_accepts_thirty_seconds_or_more() {
+    fn client_timeout_accepts_two_ping_intervals_or_more() {
         let ticket = ticket_file(b"secret", 0o600);
-        for given in [30u64, 3600] {
+        for given in [60u64, 3600] {
             let config = parse(&ticket, &["--client-timeout", &given.to_string()])
                 .validate()
                 .unwrap();
@@ -1087,16 +1100,20 @@ mod tests {
         }
     }
 
+    /// A deadline of one ping interval is refused along with anything
+    /// shorter: it would fall as the next ping was written, so an idle
+    /// client could never answer in time (see
+    /// [`MIN_CLIENT_TIMEOUT_SECS`]).
     #[test]
-    fn client_timeout_below_the_ping_interval_is_refused() {
+    fn client_timeout_below_two_ping_intervals_is_refused() {
         let ticket = ticket_file(b"secret", 0o600);
-        for bad in ["1", "29"] {
+        for bad in ["1", "30", "59"] {
             let message = parse(&ticket, &["--client-timeout", bad])
                 .validate()
                 .unwrap_err()
                 .to_string();
             assert!(message.contains("--client-timeout"), "{bad}: {message}");
-            assert!(message.contains("at least 30"), "{bad}: {message}");
+            assert!(message.contains("at least 60"), "{bad}: {message}");
         }
     }
 

@@ -199,12 +199,13 @@ future itself gets a unit test under `start_paused`.
    other time options take. The relationship to `PING_INTERVAL` is
    documented, not encoded.
 
-   A non-zero value below `PING_INTERVAL` is refused, in
-   `Args::config()` where "each error names the option at fault and
-   says how to fix it" (`config.rs:280-284`). Under 30 s the client
-   has not been given a single ping to answer, so the deadline
-   would end sessions that are merely idle -- precisely the
-   one-way risk.
+   A non-zero value below two `PING_INTERVAL`s is refused, in
+   `Args::validate()` where "each error names the option at fault
+   and says how to fix it" (`config.rs:280-284`). Under 60 s the
+   client has not been given a ping it could answer in time, so the
+   deadline would end sessions that are merely idle -- precisely
+   the one-way risk. The floor was one interval until the review
+   round below.
 
 2. **Alive means what phase 1 already made it mean.** Any message
    on any channel of the session, `PONG` included. This phase does
@@ -279,7 +280,11 @@ future itself gets a unit test under `start_paused`.
    the future sleeps.
 
    Without this, a session could be reported as ending for two
-   reasons in one summary line.
+   reasons in one summary line. The check does not close the window
+   altogether -- a replacement can land between the deadline passing
+   and the record being made -- so the summary line itself reports
+   the replacement in preference to the quiet time, which is what
+   makes "one reason" true rather than merely likely.
 
 7. **The reason is a `OnceLock<Duration>` on `Session`, rendered
    in the summary line.** Survey finding 3. `timed_out:
@@ -383,13 +388,61 @@ corrected rather than left to disagree with each other.
   and is a defect the phase hit rather than one it theorised, so it
   landed with step 2b rather than as an issue.
 
+**2026-11-30 (AEDT), review round 1 on
+[PR #123](https://github.com/shakenfist/andris/pull/123): 1 fix, 9
+consider.** The fix and seven of the suggestions were taken, all of
+them in code this phase added. Three changed behaviour and the
+decisions above are corrected to match:
+
+- **The permitted floor of one ping interval ended every idle
+  session.** The opening `PING` goes out as the main channel starts
+  and the next falls exactly one interval later, so a client that
+  answers every ping instantly is still measured as quiet for nearly
+  a whole interval. At `--client-timeout 30` the deadline fell at the
+  instant the second `PING` was written, before any answer to it
+  could arrive, so an idle but healthy client lost its session at
+  about 30 s however well it behaved -- which both the option's doc
+  comment and `docs/running.md` said it would not. The floor is now
+  `MIN_CLIENT_TIMEOUT_SECS`, two intervals, and the texts are
+  rewritten. This was the one defect in the round.
+- **Linking a channel did not count as the client being heard from.**
+  The session is stamped from the first message on a linked channel
+  on (`channel.rs`), so nothing a client did while linking and
+  authenticating counted, and a client opening four channels -- which
+  in a debug build means four RSA keys -- was measured as quiet
+  throughout. `link::handshake` now stamps the session when a link
+  succeeds. The deadline was never the only thing reading that
+  measure: phase 1's eviction rule reads it too, so at capacity the
+  client being evicted could be the one still linking.
+- **A session could be reported as ending for two reasons.**
+  Decision 6's re-check covers a replacement that lands while the
+  deadline's future sleeps, but not one that lands between the
+  deadline passing and the record being made. The summary line now
+  reports the replacement in preference to the quiet time.
+
+Also taken: the configuration guard test asserts the ticket and the
+TLS listener as well, which is the hole it was written for one field
+wider; `server_options`'s doc comment no longer narrates the incident
+that prompted it; the redundant `value_parser` came off
+`--client-timeout`; and the two keep-alive tests send before they
+read, so a precondition cannot lose a race to the deadline and fail
+as a panic rather than the bounded wait the module promises.
+
+Declined, with the reason given on the pull request: an upper bound
+on `--client-timeout` (a long deadline is a legitimate choice on a
+bad link, `0` already says "never", and tokio clamps the sleep), and
+deriving the option's clap help text from the constants (it would put
+the same sentence in two places; the numbers now live in the
+validation error and in `[default: 90]`, which are derived, and the
+doc comment states the relationship without a figure).
+
 ## Risks and mitigations
 
 - **A live client on a slow link loses its session.** The master
   plan calls this the one-way risk, and it is the reason the
   default is generous. Mitigations: three missed pings rather than
-  one (decision 1); a non-zero value under 30 s refused, so nobody
-  can configure a deadline shorter than a single ping interval;
+  one (decision 1); a non-zero value under 60 s refused, so nobody
+  can configure a deadline an idle client could not survive;
   `0` to disable it outright (decision 3); and the deadline
   measured on *any* message on *any* channel (decision 2), so a
   client doing anything at all is never a candidate. The
@@ -424,18 +477,22 @@ corrected rather than left to disagree with each other.
   noise and two below `WAIT`. Phase 1 recorded running its
   concurrency tests 39 times before trusting them, and this
   phase's should be run repeatedly too.
-- **An operator sets a short deadline and blames andris.** 30 s is
-  permitted and is one ping interval, so a client that loses a
-  single ping loses its session. Mitigation: the option's doc
-  comment and `docs/running.md` both state the relationship to
-  `PING_INTERVAL`, and the default is three times it.
+- **An operator sets a short deadline and blames andris.** The
+  shortest permitted deadline is 60 s, two ping intervals, so a
+  client that loses a single ping loses its session. Mitigation:
+  the option's doc comment and `docs/running.md` both state the
+  relationship to `PING_INTERVAL`, and the default is three times
+  it. Anything shorter is refused outright, because at one interval
+  the deadline falls as the next `PING` is written and no answer
+  could arrive in time: that is a deadline no healthy client
+  survives, and it was accepted until the review round below.
 
 ## Definition of done
 
 Falsifiable items only.
 
 - `--client-timeout` exists, defaults to 90, accepts 0 and
-  anything from 30 up, and refuses 1 to 29 with an error naming
+  anything from 60 up, and refuses 1 to 59 with an error naming
   the option. A test in `config.rs` asserts each.
 - `make lint` and `make test` pass, and `pre-commit run
   --all-files` is clean. Cargo runs in Docker.
@@ -464,7 +521,16 @@ Falsifiable items only.
   it had been quiet, asserted through `Captured`.
 - Only one reason is reported for a session that is both replaced
   and quiet, proven by the step 2a unit test that the future never
-  returns for a replaced session.
+  returns for a replaced session and by the `main_channel` unit
+  test that a session recorded as both reports the replacement
+  alone.
+- A client is heard from when it links a channel, not only when it
+  sends on one already linked, proven by a test that the measure
+  falls across a link.
+- The slot a timed-out session held is taken by the next client
+  without evicting anything, proven by a test that links a second
+  client to the one-client rig after the deadline and finds no
+  replacement in the log.
 - `docs/running.md` documents `--client-timeout` in the options
   table and, in its connection-limits section, states the
   deadline, that any message on any channel resets it, that 0

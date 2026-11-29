@@ -41,6 +41,11 @@ const DEADLINES: u32 = 5;
 /// host has been seen at four times its core count.
 const CADENCE: Duration = Duration::from_millis(100);
 
+/// How long a test that measures silence stays silent for: long enough
+/// that the measure cannot be read as scheduling noise, and well under
+/// [`DEADLINE`].
+const QUIET: Duration = Duration::from_millis(200);
+
 /// The largest message body these tests accept, as the rig's clients do.
 const MAX_BODY: usize = 16 * 1024 * 1024;
 
@@ -143,20 +148,25 @@ async fn a_timed_out_client_is_told_nothing_before_the_close() {
 async fn a_client_that_keeps_answering_keeps_its_session() {
     let server = TestServer::start_with_client_timeout(DEADLINE).await;
     let (mut main, id) = server.open_main().await;
-    let session = server.live_session(id);
     let ping = opening_ping(&mut main).await;
+    // Answered before anything is read about the session, and sent
+    // before each check below rather than after it: the deadline is
+    // already running, and a read that lost the race to it would fail
+    // as a panic instead of the bounded wait this module promises.
+    pong(&mut main, &ping).await;
+    let session = server.live_session(id);
 
     let started = Instant::now();
-    let mut answers = 0;
+    let mut answers = 1;
     while started.elapsed() < DEADLINE * DEADLINES {
+        pong(&mut main, &ping).await;
+        answers += 1;
         assert_eq!(
             server.live_ids(),
             vec![id],
             "the session ended after {answers} answered pings, {:?} in",
             started.elapsed()
         );
-        pong(&mut main, &ping).await;
-        answers += 1;
         tokio::time::sleep(CADENCE).await;
     }
 
@@ -174,15 +184,21 @@ async fn a_client_that_keeps_answering_keeps_its_session() {
 /// changing on the main channel is never a candidate, and the pointer
 /// positions below are not even acted on every time: being read at all
 /// is what counts.
+///
+/// The one `PONG` is not what keeps the session: it starts the measure
+/// afresh so that opening the inputs channel, which generates an RSA key
+/// in a debug build, is not racing the first deadline. Everything the
+/// session survives after that is driven by the inputs channel alone.
 #[tokio::test]
 async fn traffic_on_a_secondary_channel_keeps_the_session() {
     let server = TestServer::start_with_client_timeout(DEADLINE).await;
     let (mut main, id) = server.open_main().await;
+    let ping = opening_ping(&mut main).await;
+    pong(&mut main, &ping).await;
     let session = server.live_session(id);
+    // From here the main channel is read no further and answered no
+    // further: the inputs channel is the only one this client speaks on.
     let mut inputs = server.open(id, ChannelType::Inputs).await;
-    // Read what the main channel opens with, and answer none of it: the
-    // inputs channel is the only one this client speaks on.
-    opening_ping(&mut main).await;
 
     let position = MousePosition {
         x: 1,
@@ -193,16 +209,16 @@ async fn traffic_on_a_secondary_channel_keeps_the_session() {
     let started = Instant::now();
     let mut sent = 0;
     while started.elapsed() < DEADLINE * DEADLINES {
+        inputs
+            .send(inputs_client::MOUSE_POSITION, &body(&position))
+            .await;
+        sent += 1;
         assert_eq!(
             server.live_ids(),
             vec![id],
             "the session ended after {sent} pointer positions, {:?} in",
             started.elapsed()
         );
-        inputs
-            .send(inputs_client::MOUSE_POSITION, &body(&position))
-            .await;
-        sent += 1;
         tokio::time::sleep(CADENCE).await;
     }
 
@@ -212,6 +228,73 @@ async fn traffic_on_a_secondary_channel_keeps_the_session() {
         "the session ended although its inputs channel was busy"
     );
     assert_eq!(session.timed_out(), None);
+}
+
+/// Linking a channel is the client talking, so it counts as the client
+/// being heard from. Only messages on a channel already linked reach the
+/// session's measure otherwise, so a client opening its display, cursor,
+/// inputs and playback channels -- which is where a debug build spends
+/// its time, generating an RSA key for each -- would be measured as
+/// quiet throughout, and could lose its session mid-link.
+///
+/// Asserted as a fall in the measure rather than against a deadline, so
+/// that the test says the same thing however slow the link was.
+#[tokio::test]
+async fn linking_a_channel_counts_as_being_heard_from() {
+    let server = TestServer::start().await;
+    let (mut main, id) = server.open_main().await;
+    let session = server.live_session(id);
+    opening_ping(&mut main).await;
+
+    tokio::time::sleep(QUIET).await;
+    let before = session.quiet_for();
+    assert!(
+        before >= QUIET,
+        "the session was quiet for {before:?}, less than the {QUIET:?} nothing was sent in"
+    );
+    let _inputs = server.open(id, ChannelType::Inputs).await;
+
+    let after = session.quiet_for();
+    assert!(
+        after < before,
+        "linking a channel did not count as the client being heard from: quiet for {before:?}, \
+         and {after:?} once the inputs channel was linked"
+    );
+}
+
+/// The slot a timed-out session held is free for the next client, which
+/// is the point of the deadline: not that the session goes, but that
+/// somebody else can have the desktop. The deadline rig holds one client,
+/// so the client arriving here is served only if the quiet one really has
+/// let go -- and it is served without evicting anything, which the log
+/// would otherwise say.
+#[tokio::test(flavor = "current_thread")]
+async fn the_slot_a_timed_out_session_held_is_free() {
+    let (logs, _guard) = Captured::start(tracing::Level::INFO);
+    let server = TestServer::start_with_client_timeout(DEADLINE).await;
+    let (mut quiet, _id) = server.open_main().await;
+    opening_ping(&mut quiet).await;
+    wait_until("the quiet client's session ends", || {
+        server.live_ids().is_empty()
+    })
+    .await;
+
+    let (mut arriving, id) = server.open_new_main().await;
+    let ping = opening_ping(&mut arriving).await;
+    pong(&mut arriving, &ping).await;
+    let session = server.live_session(id);
+
+    assert_eq!(
+        server.live_ids(),
+        vec![id],
+        "the client that arrived after the deadline was not served"
+    );
+    assert_eq!(session.timed_out(), None);
+    let text = logs.text();
+    assert!(
+        !text.contains("a new client replaces the session"),
+        "the arriving client evicted a session instead of taking a free slot: {text}"
+    );
 }
 
 /// With no deadline configured, a silent client holds its session for as

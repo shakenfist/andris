@@ -152,9 +152,9 @@ fn audio_source_from(audio: &AudioConfig, file: &str) -> Option<Arc<dyn AudioSou
 /// carries a value the operator set, and one left behind -- a `None`
 /// where a configured value belongs -- still compiles and still passes
 /// every test the option itself has, because those stop at [`Config`]
-/// and never look at what the server was handed. That happened to the
-/// liveness deadline while it was being built, and went unnoticed until
-/// a human read the diff.
+/// and never look at what the server was handed. Every value in
+/// [`Config`] must therefore arrive here, and the test below is what
+/// says so.
 fn server_options(config: Config) -> ServerOptions {
     ServerOptions {
         listen: config.listen,
@@ -254,13 +254,26 @@ pub async fn serve_until(
 
 #[cfg(test)]
 mod tests {
+    use std::io::Write;
+    use std::net::SocketAddr;
     use std::num::NonZeroUsize;
+
+    use tempfile::NamedTempFile;
 
     use super::*;
     use crate::config::Ticket;
     use crate::platform::Size;
+    use crate::server::TlsOptions;
     use crate::server::updates::JpegQuality;
     use crate::test_logs::Logs;
+
+    /// A PEM file holding `contents`, as `--tls-cert` and `--tls-key`
+    /// name.
+    fn pem_file(contents: &str) -> NamedTempFile {
+        let mut file = NamedTempFile::new().unwrap();
+        file.write_all(contents.as_bytes()).unwrap();
+        file
+    }
 
     /// `--no-clipboard` withholds the clipboard on the path [`run`] takes,
     /// so a client is offered none. The synthetic platform has one to
@@ -283,15 +296,25 @@ mod tests {
         );
     }
 
-    /// Every value the operator configured reaches the server. This is
-    /// a guard rather than a check of any one option: the mapping is
-    /// eight assignments that nothing else reads, so a field dropped
-    /// there is invisible to the options' own tests.
+    /// Every value the operator configured reaches the server, each
+    /// field of [`Config`] the server reads among them. This is a guard
+    /// rather than a check of any one option: the mapping is
+    /// assignments that nothing else reads, so a field dropped there is
+    /// invisible to the options' own tests.
     #[test]
     fn the_server_is_given_what_was_configured() {
+        // Through PEM files, as an operator's TLS arrives, so that the
+        // options carry a configuration the server could serve.
+        let generated = rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();
+        let cert = pem_file(&generated.cert.pem());
+        let key = pem_file(&generated.signing_key.serialize_pem());
+        let tls_listen: SocketAddr = "127.0.0.1:5906".parse().unwrap();
         let config = Config {
             listen: "127.0.0.1:5905".parse().unwrap(),
-            tls: None,
+            tls: Some(TlsOptions {
+                listen: tls_listen,
+                config: crate::server::tls::load_server_config(cert.path(), key.path()).unwrap(),
+            }),
             ticket: Ticket::new("a-long-enough-ticket").unwrap(),
             platform: PlatformConfig::Synthetic {
                 size: Size {
@@ -310,6 +333,16 @@ mod tests {
         let options = server_options(config);
 
         assert_eq!(options.listen, "127.0.0.1:5905".parse().unwrap());
+        assert_eq!(
+            options.tls.map(|tls| tls.listen),
+            Some(tls_listen),
+            "the TLS listener did not reach the server"
+        );
+        assert_eq!(
+            options.ticket.as_bytes(),
+            b"a-long-enough-ticket",
+            "the ticket clients must present did not reach the server"
+        );
         assert_eq!(options.max_clients.get(), 2);
         assert_eq!(options.client_timeout, Some(Duration::from_secs(45)));
         assert_eq!(options.display.frame_interval, Duration::from_millis(40));

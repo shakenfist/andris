@@ -667,15 +667,32 @@ gets a skimmable patch is the work.
 We will know when this plan has been successfully implemented
 because the following statements will be true:
 
-* The operator has used ryll → kerbside → andris as the daily
-  connection to the development host for a week, with RDP still
-  available against the same session. *Partly met in phase 10:* the
-  week's soak (2026-10-19 to 10-27) used ryll → andris through an
-  SSH tunnel, with RDP available and never needed. Kerbside is
-  exercised only by the `Through kerbside` merge-tier lane. Partly met
-  is not met: this is one of the three criteria counted as short in
-  *Items deferred from the push audit*, because the chain the criterion
-  names -- ryll through kerbside -- has never carried a day's work.
+* The operator has used ryll → andris as the daily connection to the
+  development host for a week, with RDP still available against the
+  same session. **Met.** The phase 10 soak (2026-10-19 to 10-27) ran
+  ryll → andris through an SSH tunnel, with RDP available and never
+  needed, and since then the operator has connected directly -- ryll
+  on a macOS laptop to andris's TLS listener on the development host,
+  no tunnel -- for more than a week to 2026-11-28. The direct week is
+  the stronger of the two results, because nothing but andris carries
+  it.
+
+  Until 2026-11-28 this criterion named the chain ryll → kerbside →
+  andris. Kerbside was dropped from it on the operator's judgement
+  that proxy dogfooding is kerbside's bar and not andris's. The part
+  of it that *is* andris's property -- that everything andris emits
+  survives kerbside's per-channel message allowlist, and that andris
+  meets its `MINI_HEADER`, `AUTH_SELECTION` and `AUTH_SPICE`
+  requirements -- is covered more tightly by CI than a week of use
+  would cover it: the `e2e-kerbside` job runs ryll through kerbside's
+  demo stack across every channel andris serves, fails on any firewall
+  verdict kerbside logs, and is a required `needs` of `Can merge`, so
+  it is asserted on every merge rather than once. What a week through
+  the proxy would add beyond that is kerbside's own reliability under
+  a day's work -- long-lived sessions, reconnects, session timeouts,
+  added latency -- and those are kerbside's properties, tested in
+  kerbside. Holding this plan open on them would mean andris cannot
+  close until a component in another repository proves itself.
 * With a static screen, andris uses under 2% of one core on
   the development host. **Not measured.** The phase 10 soak recorded
   2.5% of one core averaged over 165 hours of use *and* idle, and said
@@ -800,12 +817,14 @@ as they are met, so that a reader can see what the status waited on.
    the unmeasured criteria and called #87 "a third reason to
    hesitate", which read as optional weighing of something that is
    actually the governing condition.
-2. **Three success criteria are short, not two.** The 2% idle CPU
-   figure and the 30 fps scrolling figure were never measured. The
-   first criterion -- ryll through kerbside as the daily connection
-   for a week -- is *partly* met: the soak ran ryll to andris over an
-   SSH tunnel, and kerbside is exercised only by a CI lane, so the
-   chain the criterion names has never carried a day's work.
+2. **Two success criteria are short.** The 2% idle CPU figure and the
+   30 fps scrolling figure were never measured. This condition read
+   "three success criteria are short, not two" until 2026-11-28, the
+   third being the daily connection for a week. That one is now met:
+   the operator has connected ryll to andris directly over TLS for
+   more than a week, and the criterion no longer requires the chain
+   to pass through kerbside, for the reasons given against it in
+   *Success criteria* above.
 3. ~~**Phase 12 owes a `Merged` cell.**~~ Discharged. The
    `plan-phase-landing` block lets the push-audit phase omit it only
    where the audit found nothing -- "it is the only row permitted to

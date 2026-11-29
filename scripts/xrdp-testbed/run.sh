@@ -163,6 +163,14 @@ wait_until() {
         fi
         sleep 0.1
     done
+    # Again after the loop, as scripts/e2e.sh explains: a probe that
+    # succeeds on its first attempt never reaches the check above, so a
+    # process that died before something else answered for it would go
+    # unnoticed.
+    if ! alive "${pids[$name]}"; then
+        say "FAIL: $name exited by the time $what"
+        return 1
+    fi
     say "$what"
 }
 

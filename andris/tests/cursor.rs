@@ -251,6 +251,13 @@ async fn acks_and_unknown_opcodes_on_the_cursor_channel_are_ignored() {
     let (_main, mut cursor) = open_cursor(&server).await;
     assert_eq!(expect_init(&mut cursor, true).await, Some(default_cursor()));
 
+    // The sync first, so the ack reaches the window accounting rather
+    // than returning at `AckWindow::ack`'s `!synced` guard: an ack
+    // dropped before it touches `unacked` would be a smaller result
+    // than "an ack is ignored".
+    cursor
+        .send(cursor_client::ACK_SYNC, &body(&AckSync { generation: 1 }))
+        .await;
     cursor.send(cursor_client::ACK, &[]).await;
     // An opcode in no cursor_client, with a body to match no message.
     cursor.send(500, b"nothing andris knows").await;

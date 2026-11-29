@@ -266,14 +266,18 @@ exec 3>&-
 # A whole line, newline included: `read` fails without the delimiter,
 # where a pattern match on the file's content would take the "9" of a
 # half-written "90" for the display number, and this step would then
-# wait on, and run against, whatever answers on :9.
+# wait on, and run against, whatever answers on :9. The number the run
+# uses is the one that passed that check, not a second read of the
+# file: wait_until runs its probe in the current shell, so the variable
+# the function assigns is the variable read below, and re-reading the
+# file would validate a value and then discard it.
+xvfb_display=
 display_reported() {
-    local reported
-    IFS= read -r reported <"$work/xvfb-display" || return 1
-    [[ $reported =~ ^[0-9]+$ ]]
+    IFS= read -r xvfb_display <"$work/xvfb-display" || return 1
+    [[ $xvfb_display =~ ^[0-9]+$ ]]
 }
 wait_until "$XVFB_BOUND" xvfb "Xvfb reported its display" display_reported
-X_DISPLAY=":$(tr -d '[:space:]' <"$work/xvfb-display")"
+X_DISPLAY=":$xvfb_display"
 wait_until "$XVFB_BOUND" xvfb "Xvfb answering on $X_DISPLAY" xdpyinfo -display "$X_DISPLAY"
 # The screen it is serving must be the one this run asked for: the
 # resize tests assert against GEOMETRY, and a display answering at

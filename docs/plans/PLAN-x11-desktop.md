@@ -754,20 +754,23 @@ Phase 12 ran `PUSH-AUDIT.md` over this plan's accumulated diff --
 waves and six judgment reviews. **Wave 1 passed and there was no
 blocking finding.** Thirty-two findings were recorded and every one
 is tracked. None is declined: each became a GitHub issue, or sharpened
-one that already existed. Twenty-eight have since been fixed, in two
+one that already existed. Thirty-one have since been fixed, in three
 follow-up pull requests: the eleven security findings -- #87, #88, #91
 and #92 -- in #96 (`9a3b9f9`), which also filled phase 12's `Merged`
-cell above, and the seventeen quality findings -- #89, #90, #93 and
-#94 -- in #110 (`ae7d03a`). Four are still present on `develop`: T1,
-T2 and T3, the adversarial agent-protocol cases in #13, and X1, the
-eager pre-ticket clipboard fetch in #14. #15 stays open and carries no
-numbered finding of its own -- the audit refined it with the named
-follow/serve seam, and `platform/x11/clipboard.rs` is still 1,362
-lines. One finding was resolved by judgement rather than by code: P6
-claimed three near-identical thread skeletons in `x11/cursor.rs`,
-`damage.rs` and `clipboard.rs`, and #110 found the claim did not hold,
-extracted the warn-once duplication that was real, and recorded the
-disproof in its pull request body.
+cell above, the seventeen quality findings -- #89, #90, #93 and #94 --
+in #110 (`ae7d03a`), and the three test findings in #13 -- T1, T2 and
+T3, the adversarial agent-protocol cases -- in #122. One is still
+present on `develop`: X1, the eager pre-ticket clipboard fetch in #14.
+#13 itself stays open rather than closed with its findings: #122
+covers T1, T2 and T3 and six of the issue's own seven cases, leaving
+clipboard text that is not valid UTF-8 untested. #15 stays open and
+carries no numbered finding of its own -- the audit refined it with
+the named follow/serve seam, and `platform/x11/clipboard.rs` is still
+1,362 lines. One finding was resolved by judgement rather than by
+code: P6 claimed three near-identical thread skeletons in
+`x11/cursor.rs`, `damage.rs` and `clipboard.rs`, and #110 found the
+claim did not hold, extracted the warn-once duplication that was real,
+and recorded the disproof in its pull request body.
 The finding detail and the clean areas are in
 [PLAN-x11-desktop-phase-12-push-audit.md](PLAN-x11-desktop-phase-12-push-audit.md);
 this is the disposition.
@@ -809,14 +812,13 @@ as they are met, so that a reader can see what the status waited on.
 1. **Findings remain unresolved.** `PLAN-TEMPLATE.md`'s
    `plan-push-audit-phase` block and `PUSH-AUDIT.md` both say the plan
    is not complete until every finding is resolved or explicitly
-   declined. Twenty-eight are now fixed and none is declined, which
-   leaves four filed -- T1, T2 and T3 in #13, and X1 in #14 -- and
-   filing is tracking, not resolution. This alone settles the status;
-   the one below is why it would not be `Complete` even if the rest
-   were fixed tomorrow. The first version of this paragraph named only
-   the unmeasured criteria and called #87 "a third reason to
-   hesitate", which read as optional weighing of something that is
-   actually the governing condition.
+   declined. Thirty-one are now fixed and none is declined, which
+   leaves one filed -- X1 in #14 -- and filing is tracking, not
+   resolution. This alone settles the status; the one below is why it
+   would not be `Complete` even if the rest were fixed tomorrow. The
+   first version of this paragraph named only the unmeasured criteria
+   and called #87 "a third reason to hesitate", which read as optional
+   weighing of something that is actually the governing condition.
 2. **Two success criteria are short.** The 2% idle CPU figure and the
    30 fps scrolling figure were never measured. This condition read
    "three success criteria are short, not two" until 2026-11-28, the

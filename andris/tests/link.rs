@@ -731,12 +731,32 @@ async fn an_overflowing_capability_count_or_offset_is_closed() {
     // id (4 bytes), the channel type and id (1 each), and then the two
     // counts and the offset, four bytes each.
     const NUM_COMMON_CAPS_AT: usize = 16 + 4 + 1 + 1;
-    for (field, at) in [
-        ("num_common_caps", NUM_COMMON_CAPS_AT),
-        ("num_channel_caps", NUM_COMMON_CAPS_AT + 4),
-        ("caps_offset", NUM_COMMON_CAPS_AT + 8),
+    // Those offsets are derived by hand from `SpiceLinkMess`'s layout
+    // in ryll, a pinned dependency this repository does not own, so
+    // each field is read before it is overwritten. Without that, a
+    // layout change would leave this test patching some other field:
+    // the connection would still be refused, for an unrelated reason,
+    // and all three cases would still pass under names that no longer
+    // describe what they send. `main_link` carries one capability word
+    // per set and ryll writes the words immediately after the fixed
+    // fields, which is what the length and the offset of 18 say.
+    assert_eq!(
+        link_bytes().len(),
+        16 + 18 + 8,
+        "the link message is not a header, 18 bytes of fixed fields and \
+         two capability words: SpiceLinkMess's layout moved"
+    );
+    for (field, at, before) in [
+        ("num_common_caps", NUM_COMMON_CAPS_AT, 1u32),
+        ("num_channel_caps", NUM_COMMON_CAPS_AT + 4, 1),
+        ("caps_offset", NUM_COMMON_CAPS_AT + 8, 18),
     ] {
         let mut bytes = link_bytes();
+        assert_eq!(
+            u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()),
+            before,
+            "byte {at} is not {field}: SpiceLinkMess's layout moved"
+        );
         bytes[at..at + 4].copy_from_slice(&u32::MAX.to_le_bytes());
         refused_raw(&format!("an overflowing {field}"), &bytes, false).await;
     }

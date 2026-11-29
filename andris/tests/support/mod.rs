@@ -262,6 +262,10 @@ impl TestServer {
             display,
             timeouts,
             max_clients,
+            // Pinned, so that no test written against the suite's own
+            // pacing acquires a liveness deadline by accident; a test
+            // that wants one asks for it.
+            client_timeout: None,
         };
         // With the tone, so the playback channel is offered: these
         // tests link every channel the server serves.

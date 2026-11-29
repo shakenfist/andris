@@ -161,6 +161,7 @@ async fn serve(config: Config, platform: Platform) -> Result<()> {
         },
         timeouts: HandshakeTimeouts::default(),
         max_clients: config.max_clients,
+        client_timeout: None,
     };
     let gone = platform.gone.clone();
     // Listen before the listeners are ready, so that a signal sent once

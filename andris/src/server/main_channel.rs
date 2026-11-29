@@ -123,6 +123,7 @@ impl Drop for SessionSummary {
             session = self.0.id(),
             replaced_by = self.0.replaced_by().map(tracing::field::display),
             closed_first = self.0.closed_first().map(tracing::field::display),
+            timed_out_quiet_for_ms = self.0.timed_out().map(|quiet| quiet.as_millis()),
             "session ends after {:.1} s: {}; {} kB written in all",
             elapsed.as_secs_f64(),
             self.0.stats().summary(elapsed),

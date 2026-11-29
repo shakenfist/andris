@@ -173,6 +173,9 @@ pub struct Session {
     replaced_by: OnceLock<SocketAddr>,
     /// The first channel to close by itself, and why.
     closed_first: OnceLock<ClosedFirst>,
+    /// How long the session had been quiet when its deadline passed, if
+    /// it passed one.
+    timed_out: OnceLock<Duration>,
     /// The channel serving each type, by its claim's cancel signal.
     channels: Mutex<HashMap<ServedChannel, Arc<Cancel>>>,
     stats: Stats,
@@ -192,6 +195,7 @@ impl Session {
             secondary_closed: Cancel::new(),
             replaced_by: OnceLock::new(),
             closed_first: OnceLock::new(),
+            timed_out: OnceLock::new(),
             channels: Mutex::new(HashMap::new()),
             stats: Stats::default(),
         }
@@ -352,6 +356,25 @@ impl Session {
     /// has, and why.
     pub fn closed_first(&self) -> Option<&ClosedFirst> {
         self.closed_first.get()
+    }
+
+    /// Record that the session went unheard from for longer than it was
+    /// allowed to, having then been quiet for `quiet_for`. Only the
+    /// first such record is kept; there can be no other, since the
+    /// session ends as soon as it is made.
+    ///
+    /// Unlike a replacement this starts nothing: the session ends
+    /// because the task that drove its main channel is dropped, and the
+    /// record is here only so that the session's summary can say why it
+    /// ended.
+    pub(crate) fn time_out(&self, quiet_for: Duration) {
+        let _ = self.timed_out.set(quiet_for);
+    }
+
+    /// How long the session had been quiet when it passed its deadline,
+    /// if it passed one.
+    pub fn timed_out(&self) -> Option<Duration> {
+        self.timed_out.get().copied()
     }
 
     /// Close every channel of the session but main, which carries on

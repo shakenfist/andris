@@ -304,7 +304,7 @@ future itself gets a unit test under `start_paused`.
 |------|--------|-------|-----------|---------------------|
 | 2a | high | opus | none | The mechanism. In `andris/src/server/session.rs`, add `timed_out: OnceLock<Duration>` to `Session` beside `closed_first` (`:175`), initialised at `:194`, with `fn time_out(&self, quiet_for: Duration)` and `fn timed_out(&self) -> Option<Duration>` following `replaced_by`/`replace` as the model. In `andris/src/server/mod.rs`, add `client_timeout: Option<Duration>` to `ServerOptions` (`:148-163`) beside `max_clients`, doc-commented as the longest a session may go unheard from, `None` for no deadline; carry it on `Shared` (`:308`) next to `timeouts`. **You must also set `client_timeout: None` in the rig's single `ServerOptions` literal in `andris/tests/support/mod.rs` (around `:237-265`) in this same commit**: adding a required field breaks that struct literal, and phase 1 recorded leaving the equivalent pin to a later step as a departure that would have produced a commit that does not compile. Then write the deadline into `serve_channel`'s `ServedChannel::Main` arm (`:737-760`), as a second arm of the existing `tokio::select!` beside `overdue`, which is the pattern to copy. The future: given `Some(deadline)`, loop reading `session.quiet_for()` and `tokio::time::sleep(deadline - quiet_for)` until the remainder is zero; then, per decision 6, if `session.is_replaced()` return `std::future::pending().await` and leave the end to the farewell, else `session.time_out(quiet)` and `info!` with the session id, its peer and the quiet time in milliseconds -- mirror the field names of `begin`'s at-capacity log (`session.rs:534-541`: `old`, `old_peer`, `old_quiet_for_ms`). Given `None`, the arm must never fire. Do **not** call `farewell()` and do not set `replaced_by` (decision 4); letting the arm win drops `drive`, closes the socket and drops `_end`, which ends the session through `EndSessionOnDrop` (`:687-696`). Add the `timed_out` quiet time to `SessionSummary::drop`'s `info!` (`andris/src/server/main_channel.rs:119-132`) beside `replaced_by` and `closed_first`. Unit-test the future under `#[tokio::test(start_paused = true)]`: it returns after the deadline with no traffic; a `heard()` part-way through postpones it by the full deadline again; and it never returns for a replaced session. Do **not** touch `andris/src/server/stats.rs`. Commit: "End a session that stops answering." |
 | 2b | medium | sonnet | none | The option. In `andris/src/config.rs`, add `DEFAULT_CLIENT_TIMEOUT_SECS: u64 = 90` beside `DEFAULT_MAX_CLIENTS` (`:39-44`), doc-commented as three `PING_INTERVAL`s and why three (decision 1). Add `--client-timeout SECONDS` to `Args` following `--max-clients` at `:182-190` as the pattern: `default_value_t = DEFAULT_CLIENT_TIMEOUT_SECS`, `value_parser = clap::value_parser!(u64)`, doc comment saying it is the longest a session may go without andris receiving any message on any of its channels, a `PONG` included, that 0 disables the deadline, and that it must otherwise be at least the 30 s ping interval. Add `client_timeout: Option<Duration>` to `Config` (`:270-285`) beside `max_clients`. In `Args::config()` (`:378-392`), map 0 to `None` and anything else to `Some(Duration::from_secs(n))` -- follow the `jpeg_quality` line at `:383-384`, which is the established "0 means none" in this file -- and reject a value in 1..30 with an error naming `--client-timeout` and saying it must be 0 or at least 30, since the clap range cannot express "zero or at least thirty" (decision 1). Wire it into `ServerOptions` in `andris/src/lib.rs:153-165`. Tests in `config.rs`'s own test module, following `max_clients_defaults_to_three` (`:992-1016`): the default is 90; 0 gives `None`; 30 and 3600 are accepted; 1 and 29 are refused with a message naming the option. Commit: "Add --client-timeout." |
-| 2c | high | opus | none | The tests. First move `opening_ping` and `pong` from `andris/tests/multi_client.rs:36-58` into `andris/tests/support/mod.rs` as `pub` helpers, leaving `expect_farewell` where it is, and update `multi_client.rs` to use them -- a pure move, no behaviour change. Add `start_with_client_timeout(timeout: Duration)` beside `start_with_max_clients` (`:140-157`), which sets `client_timeout: Some(timeout)` and leaves `max_clients` pinned at 1. Then a new `andris/tests/liveness.rs`, following `multi_client.rs` for how a main channel is opened and `wait_until`/`live_ids` are used. Use a deadline of 300 ms, well above the rig's scheduling noise and well below `WAIT` (`support/mod.rs:51`); time cannot be paused here because the rig uses real sockets (survey finding 5), so every assertion is a bounded wait, never a bare sleep-and-check. Cover: a client that reads its opening `PING` and never answers loses its session, with `server.live_ids()` becoming empty and its socket closing (`TestClient::expect_closed`, `:632`); it receives **no** `NOTIFY` and no `DISCONNECTING` before the close (decision 4) -- assert on what arrives, not on a timeout alone; a client that answers every ping survives at least five deadlines, driven by `opening_ping`/`pong` plus the 30 s `PING_INTERVAL`, so drive it by sending a message rather than waiting for pings the rig will not deliver in 1.5 s; a client kept alive **only** by traffic on a secondary channel -- open an inputs channel for the session and send on it, proving decision 2's "any message on any channel" rather than just `PONG`; and with `start_with_client_timeout` absent, which is to say the rig default of `None`, a silent client still holds its session after five deadlines' worth of time. Also assert the summary line names the quiet time, using `Captured` (`support/mod.rs:649-672`). Commit: "Test the client-liveness deadline." |
+| 2c | high | opus | none | The tests. First move `opening_ping` and `pong` from `andris/tests/multi_client.rs:36-58` into `andris/tests/support/mod.rs` as `pub` helpers, leaving `expect_farewell` where it is, and update `multi_client.rs` to use them -- a pure move, no behaviour change. Add `start_with_client_timeout(timeout: Duration)` beside `start_with_max_clients` (`:140-157`), which sets `client_timeout: Some(timeout)` and leaves `max_clients` pinned at 1. Then a new `andris/tests/liveness.rs`, following `multi_client.rs` for how a main channel is opened and `wait_until`/`live_ids` are used. Use a deadline of 1 s: well above the rig's scheduling noise even on a loaded host, and well below `WAIT` (`support/mod.rs:51`), so "survives five deadlines" is 5 s against a 20 s bound. Time cannot be paused here because the rig uses real sockets (survey finding 5), so every assertion is a bounded wait, never a bare sleep-and-check. Cover: a client that reads its opening `PING` and never answers loses its session, with `server.live_ids()` becoming empty and its socket closing (`TestClient::expect_closed`, `:632`); it receives **no** `NOTIFY` and no `DISCONNECTING` before the close (decision 4) -- assert on what arrives, not on a timeout alone; a client that answers every ping survives at least five deadlines, driven by `opening_ping`/`pong` plus the 30 s `PING_INTERVAL`, so drive it by sending a message rather than waiting for pings the rig will not deliver in 1.5 s; a client kept alive **only** by traffic on a secondary channel -- open an inputs channel for the session and send on it, proving decision 2's "any message on any channel" rather than just `PONG`; and with `start_with_client_timeout` absent, which is to say the rig default of `None`, a silent client still holds its session after five deadlines' worth of time. Also assert the summary line names the quiet time, using `Captured` (`support/mod.rs:649-672`). Commit: "Test the client-liveness deadline." |
 | 2d | medium | sonnet | none | Documentation. In `docs/running.md`, add `--client-timeout SECONDS` to the options table beside `--max-clients` (`:66`), and extend the connection-limits section that phase 1 wrote (`:403-425`) with a paragraph: a session ends when andris has received no message on any of its channels for `--client-timeout`, 90 seconds by default, which is three ping intervals; any message resets it, a `PONG` included, so a client watching an unchanging desktop is never a candidate; `0` disables the deadline; and -- tying into the sentence already at `:421-424` -- no `NOTIFY` and no `DISCONNECTING` are sent, precisely so that a client which comes back from sleep reconnects instead of staying away. Say that the slot is free the moment the session ends. Do **not** write the arbitration rules for resize, lock keys or the clipboard, which do not exist until phase 3, and do not start the sharing page, which is phase 5. Leave `docs/plans/` alone. `ARCHITECTURE.md` needs no change: the session registry's row and the design commitments already say a bounded number of clients, and a deadline on a session is not a change in the shape of the system. Commit: "Document the client-liveness deadline." |
 
 ## Execution notes
@@ -313,13 +313,43 @@ Written as the phase runs: departures from the briefs above,
 premises that were checked, and anything a later step should not
 re-derive.
 
-**2026-11-29 (AEDT), the first half of the gate is answered.** The
-operator confirmed decision 4 while this plan was being reviewed: a
-timed-out session closes silently, with no `NOTIFY` and no
-`DISCONNECTING`, so that a client which comes back from sleep
-reconnects rather than staying away. Step 2a may be run against it
-without asking again. The gate's second item -- decision 3 and the
-90 s default, which fix the shape of the option -- is still open.
+**2026-11-29 (AEDT), the gate is answered in full.** The operator
+confirmed decision 4 while this plan was being reviewed: a timed-out
+session closes silently, with no `NOTIFY` and no `DISCONNECTING`, so
+that a client which comes back from sleep reconnects rather than
+staying away. He then confirmed the gate's second item at the back
+brief: the option is `--client-timeout SECONDS`, 90 by default, with
+`0` disabling the deadline and mapping to `Option<Duration>`, exactly
+as decisions 1 and 3 propose. Nothing in the plan changed as a result,
+and no step needs to ask again.
+
+**2026-11-29 (AEDT), the suite is verified at reduced parallelism, not
+with bare `make test`.** The baseline run on this host failed ten of
+the eighteen tests in `andris/tests/stream.rs`, every one of them on
+the same assertion, "timed out waiting until a stream starts". It was
+not the tree: the host was at a load average of 60 on 16 cores, from
+work belonging to other sessions, and re-running `--test stream` alone
+at `--test-threads=4` passed all eighteen. Every step of this phase
+therefore verifies with
+
+```
+cargo test --frozen --workspace -- --test-threads=4
+```
+
+inside the devcontainer, and a timeout under load is re-run before it
+is believed. The phase changes nothing about the suite's own
+parallelism; this is how it is run here, not a property of the code.
+
+**2026-11-29 (AEDT), step 2c's deadline raised from 300 ms to 1 s.**
+The plan's own risk list already called this test timing-dependent.
+The load measured above makes the risk concrete on this host and not
+only in CI: at 300 ms, the test that keeps a client alive by sending
+could have its own sends delayed past the deadline and watch the
+session end underneath it. At 1 s, "survives five deadlines" is 5 s
+against the rig's 20 s `WAIT`, which leaves room for a loaded box
+without making the eviction test slow. The step row, the three
+definition-of-done items and the risk entry that cited 300 ms were all
+corrected rather than left to disagree with each other.
 
 ## Risks and mitigations
 
@@ -354,7 +384,7 @@ without asking again. The gate's second item -- decision 3 and the
   session checks that the summary line reports one reason.
 - **The deadline's test is timing-dependent and flakes in CI.**
   Paused time is not available to the rig (survey finding 5), so
-  step 2c runs against a 300 ms deadline on a loaded CI node.
+  step 2c runs against a 1 s deadline on a host that may be loaded.
   Mitigation: every assertion is a bounded wait through
   `wait_until` or `recv_within` rather than a sleep followed by a
   check, so a slow node makes the test slower rather than red; the
@@ -382,13 +412,13 @@ Falsifiable items only.
   the metrics line (survey finding 3, decision 7).
 - The rig's `ServerOptions` literal sets `client_timeout: None`,
   so no existing test acquires a deadline.
-- With a 300 ms deadline and a client that answers nothing, the
+- With a 1 s deadline and a client that answers nothing, the
   session ends: `ServerHandle::sessions()` becomes empty and the
   client's socket closes, both within a bounded wait.
 - That client receives no `NOTIFY` and no `DISCONNECTING` before
   its socket closes, asserted on what arrives rather than on a
   timeout alone.
-- With a 300 ms deadline, a client that keeps sending survives at
+- With a 1 s deadline, a client that keeps sending survives at
   least five deadlines; and so does one whose only traffic is on a
   secondary channel, which is what proves the deadline is measured
   on any message rather than on `PONG`.

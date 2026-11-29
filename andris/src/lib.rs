@@ -146,11 +146,17 @@ fn audio_source_from(audio: &AudioConfig, file: &str) -> Option<Arc<dyn AudioSou
     }
 }
 
-/// Serve `platform` as `config` says, as [`run`] describes.
-async fn serve(config: Config, platform: Platform) -> Result<()> {
-    let size = platform.geometry.size()?;
-    info!("the desktop is {size}");
-    let options = ServerOptions {
+/// The server's options, as `config` asks for them.
+///
+/// Apart from [`serve`] so that it can be tested. Every field here
+/// carries a value the operator set, and one left behind -- a `None`
+/// where a configured value belongs -- still compiles and still passes
+/// every test the option itself has, because those stop at [`Config`]
+/// and never look at what the server was handed. That happened to the
+/// liveness deadline while it was being built, and went unnoticed until
+/// a human read the diff.
+fn server_options(config: Config) -> ServerOptions {
+    ServerOptions {
         listen: config.listen,
         tls: config.tls,
         ticket: config.ticket,
@@ -161,8 +167,15 @@ async fn serve(config: Config, platform: Platform) -> Result<()> {
         },
         timeouts: HandshakeTimeouts::default(),
         max_clients: config.max_clients,
-        client_timeout: None,
-    };
+        client_timeout: config.client_timeout,
+    }
+}
+
+/// Serve `platform` as `config` says, as [`run`] describes.
+async fn serve(config: Config, platform: Platform) -> Result<()> {
+    let size = platform.geometry.size()?;
+    info!("the desktop is {size}");
+    let options = server_options(config);
     let gone = platform.gone.clone();
     // Listen before the listeners are ready, so that a signal sent once
     // andris has said it is listening is never met by the default action,
@@ -241,8 +254,12 @@ pub async fn serve_until(
 
 #[cfg(test)]
 mod tests {
+    use std::num::NonZeroUsize;
+
     use super::*;
+    use crate::config::Ticket;
     use crate::platform::Size;
+    use crate::server::updates::JpegQuality;
     use crate::test_logs::Logs;
 
     /// `--no-clipboard` withholds the clipboard on the path [`run`] takes,
@@ -264,6 +281,39 @@ mod tests {
             withheld.clipboard.is_none(),
             "--no-clipboard left the clipboard shared"
         );
+    }
+
+    /// Every value the operator configured reaches the server. This is
+    /// a guard rather than a check of any one option: the mapping is
+    /// eight assignments that nothing else reads, so a field dropped
+    /// there is invisible to the options' own tests.
+    #[test]
+    fn the_server_is_given_what_was_configured() {
+        let config = Config {
+            listen: "127.0.0.1:5905".parse().unwrap(),
+            tls: None,
+            ticket: Ticket::new("a-long-enough-ticket").unwrap(),
+            platform: PlatformConfig::Synthetic {
+                size: Size {
+                    width: 64,
+                    height: 48,
+                },
+            },
+            frame_interval: Duration::from_millis(40),
+            jpeg_quality: JpegQuality::new(70),
+            max_clients: NonZeroUsize::new(2).unwrap(),
+            client_timeout: Some(Duration::from_secs(45)),
+            audio: AudioConfig::Off,
+            clipboard: false,
+        };
+
+        let options = server_options(config);
+
+        assert_eq!(options.listen, "127.0.0.1:5905".parse().unwrap());
+        assert_eq!(options.max_clients.get(), 2);
+        assert_eq!(options.client_timeout, Some(Duration::from_secs(45)));
+        assert_eq!(options.display.frame_interval, Duration::from_millis(40));
+        assert_eq!(options.display.jpeg_quality, JpegQuality::new(70));
     }
 
     #[test]

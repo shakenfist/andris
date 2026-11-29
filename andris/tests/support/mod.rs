@@ -29,8 +29,10 @@ use shakenfist_spice_protocol::link::{
     SpiceLinkMess, SpiceLinkReply, SpiceStream, default_channel_caps, perform_auth,
     perform_link_with_caps,
 };
-use shakenfist_spice_protocol::messages::{ReceiveBuffer, ReceivedMessage, make_message};
-use shakenfist_spice_protocol::{ChannelType, SpiceError, capabilities};
+use shakenfist_spice_protocol::messages::{
+    Ping, Pong, ReceiveBuffer, ReceivedMessage, WireType, make_message,
+};
+use shakenfist_spice_protocol::{ChannelType, SpiceError, capabilities, main_client, main_server};
 use tempfile::NamedTempFile;
 use tokio::io::AsyncReadExt;
 use tokio::net::{TcpSocket, TcpStream};
@@ -89,6 +91,11 @@ pub struct TestServer {
 /// were written: they assert that a second client takes the desktop from
 /// the first, which the shipped default of three would not do.
 const ONE_CLIENT: NonZeroUsize = NonZeroUsize::MIN;
+
+/// No liveness deadline, which is what a test server runs with unless it
+/// asks for one: the suite paces itself, and a test written against that
+/// pacing must not lose its session for having nothing to say.
+const NO_DEADLINE: Option<Duration> = None;
 
 impl TestServer {
     /// A server with only a plain listener.
@@ -149,6 +156,28 @@ impl TestServer {
             HandshakeTimeouts::default(),
             NonZeroUsize::new(usize::from(max_clients))
                 .expect("a server holds at least one client"),
+            NO_DEADLINE,
+            |_| {},
+        )
+        .await
+    }
+
+    /// A server with only a plain listener whose sessions end once
+    /// `timeout` has passed without a message arriving on any of their
+    /// channels. Every other constructor sets no deadline, so a test
+    /// about liveness has to ask; it holds one client, as they do.
+    pub async fn start_with_client_timeout(timeout: Duration) -> Self {
+        let size = Size {
+            width: 256,
+            height: 192,
+        };
+        Self::start_custom(
+            false,
+            size,
+            display_options(),
+            HandshakeTimeouts::default(),
+            ONE_CLIENT,
+            Some(timeout),
             |_| {},
         )
         .await
@@ -195,6 +224,7 @@ impl TestServer {
             display_options(),
             HandshakeTimeouts::default(),
             ONE_CLIENT,
+            NO_DEADLINE,
             move |platform| platform.audio = audio,
         )
         .await
@@ -213,6 +243,7 @@ impl TestServer {
             display_options(),
             HandshakeTimeouts::default(),
             ONE_CLIENT,
+            NO_DEADLINE,
             |platform| platform.clipboard = None,
         )
         .await
@@ -224,7 +255,16 @@ impl TestServer {
         display: DisplayOptions,
         timeouts: HandshakeTimeouts,
     ) -> Self {
-        Self::start_custom(tls, size, display, timeouts, ONE_CLIENT, |_| {}).await
+        Self::start_custom(
+            tls,
+            size,
+            display,
+            timeouts,
+            ONE_CLIENT,
+            NO_DEADLINE,
+            |_| {},
+        )
+        .await
     }
 
     /// A server whose synthetic platform `customise` adjusts before the
@@ -235,6 +275,7 @@ impl TestServer {
         display: DisplayOptions,
         timeouts: HandshakeTimeouts,
         max_clients: NonZeroUsize,
+        client_timeout: Option<Duration>,
         customise: impl FnOnce(&mut Platform),
     ) -> Self {
         init_logging();
@@ -262,10 +303,7 @@ impl TestServer {
             display,
             timeouts,
             max_clients,
-            // Pinned, so that no test written against the suite's own
-            // pacing acquires a liveness deadline by accident; a test
-            // that wants one asks for it.
-            client_timeout: None,
+            client_timeout,
         };
         // With the tone, so the playback channel is offered: these
         // tests link every channel the server serves.
@@ -646,6 +684,26 @@ impl TestClient {
         .await
         .expect("the server did not close the connection");
     }
+}
+
+/// Read a main channel's opening `INIT` and `PING`, and return the ping
+/// so that a test can answer it.
+pub async fn opening_ping(main: &mut TestClient) -> Ping {
+    let init = main.recv().await;
+    assert_eq!(init.header.message_type, main_server::INIT);
+    let message = main.recv().await;
+    assert_eq!(message.header.message_type, main_server::PING);
+    Ping::decode(message.payload()).unwrap()
+}
+
+/// Answer `ping`, which is a message on one of the session's channels
+/// and so records that the client was heard from.
+pub async fn pong(main: &mut TestClient, ping: &Ping) {
+    let pong = Pong {
+        id: ping.id,
+        timestamp: ping.timestamp,
+    };
+    main.send(main_client::PONG, &display::body(&pong)).await;
 }
 
 /// What the server logs, for tests that read it.

@@ -442,8 +442,12 @@ Falsifiable items only.
 - `git diff develop -- andris/src/server/stats.rs` is empty: the
   eviction is reported in the session-summary line, not counted in
   the metrics line (survey finding 3, decision 7).
-- The rig's `ServerOptions` literal sets `client_timeout: None`,
-  so no existing test acquires a deadline.
+- No existing test acquires a deadline: the rig takes one as a
+  parameter and every constructor but `start_with_client_timeout`
+  passes a named `NO_DEADLINE`. The plan first wrote this as the
+  literal being pinned to `None`, which is where step 2a put it; it
+  became a parameter in 2c, and the property the item is after is
+  unchanged.
 - With a 1 s deadline and a client that answers nothing, the
   session ends: `ServerHandle::sessions()` becomes empty and the
   client's socket closes, both within a bounded wait.

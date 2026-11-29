@@ -19,37 +19,16 @@ use std::time::Duration;
 
 use andris::platform::Frame;
 use shakenfist_spice_protocol::constants::image_compression;
-use shakenfist_spice_protocol::messages::{Disconnecting, Notify, Ping, Pong, WireType};
+use shakenfist_spice_protocol::messages::{Disconnecting, Notify, WireType};
 use shakenfist_spice_protocol::{
-    ChannelType, NotifySeverity, SpiceError, SpiceVisibility, capabilities, main_client,
-    main_server,
+    ChannelType, NotifySeverity, SpiceError, SpiceVisibility, capabilities, main_server,
 };
 
-use support::display::{Screen, body, expect_frame, rgba, start};
-use support::{TestClient, TestServer, WAIT, loopback, wait_until};
+use support::display::{Screen, expect_frame, rgba, start};
+use support::{TestClient, TestServer, WAIT, loopback, opening_ping, pong, wait_until};
 
 /// How long to wait before concluding a client is being sent nothing.
 const QUIET: Duration = Duration::from_millis(300);
-
-/// Read a main channel's opening `INIT` and `PING`, and return the ping
-/// so that a test can answer it.
-async fn opening_ping(main: &mut TestClient) -> Ping {
-    let init = main.recv().await;
-    assert_eq!(init.header.message_type, main_server::INIT);
-    let message = main.recv().await;
-    assert_eq!(message.header.message_type, main_server::PING);
-    Ping::decode(message.payload()).unwrap()
-}
-
-/// Answer `ping`, which is a message on one of the session's channels
-/// and so records that the client was heard from.
-async fn pong(main: &mut TestClient, ping: &Ping) {
-    let pong = Pong {
-        id: ping.id,
-        timestamp: ping.timestamp,
-    };
-    main.send(main_client::PONG, &body(&pong)).await;
-}
 
 /// Read the farewell a client that has given up its slot is sent on its
 /// main channel: a `NOTIFY` naming the address (not the port) that took

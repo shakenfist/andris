@@ -285,7 +285,13 @@ wait_until "$XVFB_BOUND" xvfb "Xvfb answering on $X_DISPLAY" xdpyinfo -display "
 # and grepped there, rather than piped into grep -q: under pipefail, a
 # grep that stops at its first match leaves xdpyinfo killed by SIGPIPE,
 # and the pipeline fails although the line was found.
-xdpyinfo -display "$X_DISPLAY" >"$work/xdpyinfo.log"
+# Run it in a condition, not bare: `set -e` would otherwise abort here
+# with none of the FAIL lines every other failure in this script says,
+# if the server died between the wait above and this call.
+if ! xdpyinfo -display "$X_DISPLAY" >"$work/xdpyinfo.log"; then
+    say "FAIL: $X_DISPLAY stopped answering before its screen was read"
+    exit 1
+fi
 if ! grep -qE "dimensions: +${GEOMETRY} pixels" "$work/xdpyinfo.log"; then
     say "FAIL: $X_DISPLAY is not serving the ${GEOMETRY} screen this run started"
     exit 1

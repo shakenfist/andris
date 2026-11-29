@@ -718,13 +718,18 @@ async fn an_oversized_message_closes_each_channel() {
 }
 
 /// A link message whose capability counts or offset overflow its body
-/// is refused. All three are 32-bit and sit in the first bytes an
-/// unauthenticated peer sends, so a client that claims four billion
+/// is refused. All three fields are 32-bit and sit in the first bytes
+/// an unauthenticated peer sends, so a client that claims four billion
 /// capability words, or puts them past the end of its own message, must
-/// not be taken at its word. The bound is ryll's, in
-/// `SpiceLinkMess::parse` (`MAX_CAP_WORDS` for the counts, a checked
-/// subtraction for the offset); what this pins is that andris closes
-/// the connection on each of the three rather than serving it.
+/// not be taken at its word.
+///
+/// The bounds are ryll's, in `SpiceLinkMess::parse`, and the three
+/// cases do not reach the same one: `u32::MAX` counts are refused by
+/// `MAX_CAP_WORDS` (16) before the body length is consulted at all,
+/// while only `caps_offset` reaches the check against the body's
+/// extent. So this pins that andris closes the connection on each of
+/// the three rather than serving it -- not that each is refused for
+/// being past the end.
 #[tokio::test]
 async fn an_overflowing_capability_count_or_offset_is_closed() {
     // The 16-byte header, then the body's fixed fields: the connection

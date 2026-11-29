@@ -1282,7 +1282,12 @@ async fn a_client_clipboard_release_is_taken_and_a_malformed_one_is_not() {
     // Dropped before the next client links, so the session this one
     // holds is gone by then: the registry would evict it anyway, but
     // then the wait below would be reading a second session's end.
+    // Waited for rather than assumed -- dropping the socket does not
+    // wait for the server to notice it, so without this the next link
+    // can arrive first and take the eviction path the comment above
+    // says it does not.
     drop(agent);
+    server.wait_for_no_session().await;
     let mut agent = AgentClient::ready(&server).await;
     // One byte where the selection's four are expected.
     agent.send_agent(VD_AGENT_CLIPBOARD_RELEASE, &[0]).await;

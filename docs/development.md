@@ -75,7 +75,9 @@ they read from `ANDRIS_TEST_DISPLAY`. The script sets it to the display
 Xvfb chose: it starts the server with `-displayfd` and reads the number
 back, so the tests drive the X server this run started rather than
 whatever answers on a fixed display number, and two runs on one host do
-not collide. When the variable is unset, as under `make test`, each
+not collide. It then asserts that display is serving the screen size it
+asked for, because a display of another size would fail the resize
+assertions for the wrong reason. When the variable is unset, as under `make test`, each
 prints that it is skipping and passes. A pass that tested nothing is
 only safe where nothing meant to run, so the script also sets
 `ANDRIS_TEST_REQUIRED`, which turns that skip into a failure: this lane

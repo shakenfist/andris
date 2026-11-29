@@ -116,6 +116,21 @@ impl SessionSummary {
     }
 }
 
+/// How long the summary reports `session` as having been quiet for:
+/// nothing once it has been replaced, however quiet it was.
+///
+/// A replaced session is quiet by construction, and the deadline leaves
+/// one to the farewell rather than ending it a second time. It can
+/// still be recorded as both, though, when the replacement lands in the
+/// moment between the deadline passing and the record being made, and a
+/// session that ends for one reason should be reported as ending for
+/// one reason.
+fn reported_quiet_for(session: &Session) -> Option<Duration> {
+    session
+        .timed_out()
+        .filter(|_| session.replaced_by().is_none())
+}
+
 impl Drop for SessionSummary {
     fn drop(&mut self) {
         let elapsed = self.0.elapsed();
@@ -123,6 +138,7 @@ impl Drop for SessionSummary {
             session = self.0.id(),
             replaced_by = self.0.replaced_by().map(tracing::field::display),
             closed_first = self.0.closed_first().map(tracing::field::display),
+            timed_out_quiet_for_ms = reported_quiet_for(&self.0).map(|quiet| quiet.as_millis()),
             "session ends after {:.1} s: {}; {} kB written in all",
             elapsed.as_secs_f64(),
             self.0.stats().summary(elapsed),
@@ -317,6 +333,24 @@ mod tests {
     use crate::server::opcodes::ServerOpcode;
     use crate::server::session::SessionRegistry;
     use crate::test_wire::WireReader;
+
+    /// A session recorded as both overdue and replaced is reported as
+    /// replaced alone. The deadline leaves a replaced session to the
+    /// farewell, but a replacement can still land in the moment between
+    /// the deadline passing and the record being made, and the summary
+    /// line is where that would show as two reasons at once.
+    #[test]
+    fn a_replaced_session_is_not_also_reported_as_quiet() {
+        let registry = SessionRegistry::new(NonZeroUsize::new(1).unwrap());
+        let session = registry.begin("192.0.2.1:5900".parse().unwrap()).unwrap();
+        let quiet = Duration::from_secs(90);
+        session.time_out(quiet);
+        assert_eq!(reported_quiet_for(&session), Some(quiet));
+
+        session.replace("192.0.2.2:5900".parse().unwrap());
+
+        assert_eq!(reported_quiet_for(&session), None);
+    }
 
     #[test]
     fn playback_is_offered_before_inputs_and_only_with_audio() {

@@ -15,6 +15,7 @@ use tracing::warn;
 use crate::platform::Size;
 use crate::platform::pulse::DEFAULT_SOURCE;
 use crate::server::TlsOptions;
+use crate::server::main_channel::PING_INTERVAL;
 use crate::server::tls::load_server_config;
 use crate::server::updates::JpegQuality;
 
@@ -42,6 +43,33 @@ pub const DEFAULT_JPEG_QUALITY: u8 = JpegQuality::DEFAULT.get();
 /// connection go. Typed as the parser's own integer, so the default and
 /// the values it accepts cannot drift apart.
 pub const DEFAULT_MAX_CLIENTS: u16 = 3;
+
+/// `--client-timeout`'s default, in seconds: three of the server's
+/// pings. One missed ping is a lost packet, and two is a bad patch of
+/// network; a client that has been silent through three is gone, and
+/// holding its slot against a live client is the worse mistake.
+///
+/// Counted from [`PING_INTERVAL`] rather than written out, so that the
+/// default and the floor the option refuses below cannot come to
+/// disagree about how long a ping interval is. A test pins the figure
+/// this works out to today, so that changing the ping interval has to
+/// be a deliberate change to what andris ships rather than a silent
+/// one.
+pub const DEFAULT_CLIENT_TIMEOUT_SECS: u64 = 3 * PING_INTERVAL.as_secs();
+
+/// The shortest `--client-timeout` the option accepts, other than 0,
+/// in seconds: two of the server's pings.
+///
+/// One interval is not enough, because of where the pings fall. The
+/// opening `PING` goes out as the main channel starts and the next
+/// exactly one interval later, so a client that answers every ping the
+/// instant it arrives has still been quiet for very nearly a whole
+/// interval by the time the next one is written. A deadline of one
+/// interval would fall at that same instant, before any answer to that
+/// ping could arrive, and would end every idle session however healthy
+/// it was. At two, an idle client keeps its session and a single lost
+/// ping is what costs it, which is the floor's purpose.
+pub const MIN_CLIENT_TIMEOUT_SECS: u64 = 2 * PING_INTERVAL.as_secs();
 
 /// Which display system andris exports.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -188,6 +216,20 @@ pub struct Args {
     )]
     pub max_clients: u16,
 
+    /// The longest, in seconds, that a client may go without andris
+    /// receiving any message from it on any of its channels, a reply to
+    /// a ping included. A client quiet for longer is dropped and its
+    /// place freed. 0 disables the deadline. Otherwise it must be at
+    /// least two of the intervals between the server's pings, so that a
+    /// client answering every ping it is sent is never dropped for the
+    /// silence between two of them.
+    #[arg(
+        long,
+        value_name = "SECONDS",
+        default_value_t = DEFAULT_CLIENT_TIMEOUT_SECS,
+    )]
+    pub client_timeout: u64,
+
     /// Capture no sound from the desktop.
     #[arg(long)]
     pub no_audio: bool,
@@ -276,6 +318,9 @@ pub struct Config {
     pub jpeg_quality: Option<JpegQuality>,
     /// How many clients may hold the desktop at once.
     pub max_clients: NonZeroUsize,
+    /// How long a client may be silent before it is dropped, or `None`
+    /// for `--client-timeout 0`.
+    pub client_timeout: Option<Duration>,
     pub audio: AudioConfig,
     /// Whether to share the desktop's clipboard with clients. False for
     /// `--no-clipboard`.
@@ -353,6 +398,16 @@ impl Args {
             );
         }
 
+        // 0 means no deadline; anything else must leave a client a ping it
+        // can answer in time, which clap's range cannot express.
+        if self.client_timeout != 0 && self.client_timeout < MIN_CLIENT_TIMEOUT_SECS {
+            bail!(
+                "--client-timeout {} is too short to leave a healthy client time to answer a \
+                 ping: give 0 to disable the deadline, or at least {MIN_CLIENT_TIMEOUT_SECS}",
+                self.client_timeout
+            );
+        }
+
         let platform = match self.platform {
             PlatformKind::X11 => match self.display {
                 Some(display) if !display.is_empty() => PlatformConfig::X11 { display },
@@ -385,6 +440,8 @@ impl Args {
             // The parser refuses 0, so there is always room for a client.
             max_clients: NonZeroUsize::new(usize::from(self.max_clients))
                 .expect("--max-clients is one or more"),
+            client_timeout: (self.client_timeout != 0)
+                .then(|| Duration::from_secs(self.client_timeout)),
             audio,
             clipboard: !self.no_clipboard,
         })
@@ -1013,6 +1070,50 @@ mod tests {
                     .unwrap_err()
                     .to_string();
             assert!(message.contains("--max-clients"), "{bad}: {message}");
+        }
+    }
+
+    #[test]
+    fn client_timeout_defaults_to_ninety_seconds() {
+        let ticket = ticket_file(b"secret", 0o600);
+        let config = parse(&ticket, &[]).validate().unwrap();
+        assert_eq!(config.client_timeout, Some(Duration::from_secs(90)));
+    }
+
+    #[test]
+    fn client_timeout_zero_disables_the_deadline() {
+        let ticket = ticket_file(b"secret", 0o600);
+        let config = parse(&ticket, &["--client-timeout", "0"])
+            .validate()
+            .unwrap();
+        assert_eq!(config.client_timeout, None);
+    }
+
+    #[test]
+    fn client_timeout_accepts_two_ping_intervals_or_more() {
+        let ticket = ticket_file(b"secret", 0o600);
+        for given in [60u64, 3600] {
+            let config = parse(&ticket, &["--client-timeout", &given.to_string()])
+                .validate()
+                .unwrap();
+            assert_eq!(config.client_timeout, Some(Duration::from_secs(given)));
+        }
+    }
+
+    /// A deadline of one ping interval is refused along with anything
+    /// shorter: it would fall as the next ping was written, so an idle
+    /// client could never answer in time (see
+    /// [`MIN_CLIENT_TIMEOUT_SECS`]).
+    #[test]
+    fn client_timeout_below_two_ping_intervals_is_refused() {
+        let ticket = ticket_file(b"secret", 0o600);
+        for bad in ["1", "30", "59"] {
+            let message = parse(&ticket, &["--client-timeout", bad])
+                .validate()
+                .unwrap_err()
+                .to_string();
+            assert!(message.contains("--client-timeout"), "{bad}: {message}");
+            assert!(message.contains("at least 60"), "{bad}: {message}");
         }
     }
 

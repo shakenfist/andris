@@ -253,8 +253,8 @@ as each phase comes up.
 
 | Phase | Plan | Status | Merged |
 |-------|------|--------|--------|
-| 1. A registry of N sessions | PLAN-multi-client-phase-01-registry.md | In progress | |
-| 2. Liveness and eviction | PLAN-multi-client-phase-02-liveness.md | Not started | |
+| 1. A registry of N sessions | PLAN-multi-client-phase-01-registry.md | Complete | dc460de |
+| 2. Liveness and eviction | PLAN-multi-client-phase-02-liveness.md | In progress | |
 | 3. Arbitrating the unshareable | PLAN-multi-client-phase-03-arbitration.md | Not started | |
 | 4. The cost of a second client | PLAN-multi-client-phase-04-cost.md | Not started | |
 | 5. The documentation reversal | PLAN-multi-client-phase-05-docs.md | Not started | |
@@ -310,21 +310,45 @@ test suite passes unchanged.
 
 ### Phase 2: Liveness and eviction
 
-Record when each session's main channel last heard a `PONG`, add a
-deadline (`--client-timeout`, a small multiple of the 30 s
-`PING_INTERVAL`), and end a session that misses it. This is the one
+Add a deadline (`--client-timeout`, a small multiple of the 30 s
+`PING_INTERVAL`) and end a session that misses it. This is the one
 genuinely new mechanism in the plan.
 
 The risk runs one way: evicting a live client on a slow link is
 worse than holding a dead slot a little longer, because the dead
-slot is merely waste while the eviction is a visible fault. The
-phase plan must therefore be explicit about what counts as alive
-— a `PONG`, or any message, or an ack — and the default must be
-generous.
+slot is merely waste while the eviction is a visible fault. So the
+default must be generous.
 
-The eviction is logged with the session, the peer and how long it
-had been quiet, and counted in the metrics line that
-`main_channel.rs` already emits.
+Three things this section asked for turned out to be already done
+or wrongly aimed, found by phase 2's survey and corrected here.
+
+**The stamp already exists, and measures more than this section
+asked for.** It said to "record when each session's main channel
+last heard a `PONG`". Phase 1 shipped `Session::heard()` and
+`quiet_for()` (`server/session.rs:261-280`), stamped at
+`server/channel.rs:456`, which is the one point every message on
+every channel of the session passes through. Phase 2 adds a
+deadline to an existing quantity rather than recording a new one.
+
+**What counts as alive is settled, not open.** This section asked
+the phase plan to be explicit about whether a `PONG`, any message
+or an ack counts. Phase 1 answered it in `Session::heard`'s own
+doc comment: any message counts, down to the `PONG`, which is the
+most generous reading and the one this section wanted.
+`docs/running.md:405-407` states it.
+
+**The eviction belongs in the session-summary line, not the
+metrics line.** This section asked for it to be "counted in the
+metrics line that `main_channel.rs` already emits". That line is
+`Reporter::interval_line`, which emits nothing unless a frame was
+sent in the interval (`server/stats.rs:479-481`), so an abandoned
+client on a static desktop could be evicted without a line at
+all; and it reports rates over an interval, where an eviction
+happens once. `SessionSummary`'s drop line
+(`main_channel.rs:119-132`) already logs once per session, with
+`replaced_by` and `closed_first`, and is the right home. The
+eviction is logged there with the session, the peer and how long
+it had been quiet, as this section asked.
 
 ### Phase 3: Arbitrating the unshareable
 

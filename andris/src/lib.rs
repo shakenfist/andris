@@ -146,11 +146,17 @@ fn audio_source_from(audio: &AudioConfig, file: &str) -> Option<Arc<dyn AudioSou
     }
 }
 
-/// Serve `platform` as `config` says, as [`run`] describes.
-async fn serve(config: Config, platform: Platform) -> Result<()> {
-    let size = platform.geometry.size()?;
-    info!("the desktop is {size}");
-    let options = ServerOptions {
+/// The server's options, as `config` asks for them.
+///
+/// Apart from [`serve`] so that it can be tested. Every field here
+/// carries a value the operator set, and one left behind -- a `None`
+/// where a configured value belongs -- still compiles and still passes
+/// every test the option itself has, because those stop at [`Config`]
+/// and never look at what the server was handed. Every value in
+/// [`Config`] must therefore arrive here, and the test below is what
+/// says so.
+fn server_options(config: Config) -> ServerOptions {
+    ServerOptions {
         listen: config.listen,
         tls: config.tls,
         ticket: config.ticket,
@@ -161,7 +167,15 @@ async fn serve(config: Config, platform: Platform) -> Result<()> {
         },
         timeouts: HandshakeTimeouts::default(),
         max_clients: config.max_clients,
-    };
+        client_timeout: config.client_timeout,
+    }
+}
+
+/// Serve `platform` as `config` says, as [`run`] describes.
+async fn serve(config: Config, platform: Platform) -> Result<()> {
+    let size = platform.geometry.size()?;
+    info!("the desktop is {size}");
+    let options = server_options(config);
     let gone = platform.gone.clone();
     // Listen before the listeners are ready, so that a signal sent once
     // andris has said it is listening is never met by the default action,
@@ -240,9 +254,26 @@ pub async fn serve_until(
 
 #[cfg(test)]
 mod tests {
+    use std::io::Write;
+    use std::net::SocketAddr;
+    use std::num::NonZeroUsize;
+
+    use tempfile::NamedTempFile;
+
     use super::*;
+    use crate::config::Ticket;
     use crate::platform::Size;
+    use crate::server::TlsOptions;
+    use crate::server::updates::JpegQuality;
     use crate::test_logs::Logs;
+
+    /// A PEM file holding `contents`, as `--tls-cert` and `--tls-key`
+    /// name.
+    fn pem_file(contents: &str) -> NamedTempFile {
+        let mut file = NamedTempFile::new().unwrap();
+        file.write_all(contents.as_bytes()).unwrap();
+        file
+    }
 
     /// `--no-clipboard` withholds the clipboard on the path [`run`] takes,
     /// so a client is offered none. The synthetic platform has one to
@@ -263,6 +294,59 @@ mod tests {
             withheld.clipboard.is_none(),
             "--no-clipboard left the clipboard shared"
         );
+    }
+
+    /// Every value the operator configured reaches the server, each
+    /// field of [`Config`] the server reads among them. This is a guard
+    /// rather than a check of any one option: the mapping is
+    /// assignments that nothing else reads, so a field dropped there is
+    /// invisible to the options' own tests.
+    #[test]
+    fn the_server_is_given_what_was_configured() {
+        // Through PEM files, as an operator's TLS arrives, so that the
+        // options carry a configuration the server could serve.
+        let generated = rcgen::generate_simple_self_signed(vec!["localhost".to_string()]).unwrap();
+        let cert = pem_file(&generated.cert.pem());
+        let key = pem_file(&generated.signing_key.serialize_pem());
+        let tls_listen: SocketAddr = "127.0.0.1:5906".parse().unwrap();
+        let config = Config {
+            listen: "127.0.0.1:5905".parse().unwrap(),
+            tls: Some(TlsOptions {
+                listen: tls_listen,
+                config: crate::server::tls::load_server_config(cert.path(), key.path()).unwrap(),
+            }),
+            ticket: Ticket::new("a-long-enough-ticket").unwrap(),
+            platform: PlatformConfig::Synthetic {
+                size: Size {
+                    width: 64,
+                    height: 48,
+                },
+            },
+            frame_interval: Duration::from_millis(40),
+            jpeg_quality: JpegQuality::new(70),
+            max_clients: NonZeroUsize::new(2).unwrap(),
+            client_timeout: Some(Duration::from_secs(45)),
+            audio: AudioConfig::Off,
+            clipboard: false,
+        };
+
+        let options = server_options(config);
+
+        assert_eq!(options.listen, "127.0.0.1:5905".parse().unwrap());
+        assert_eq!(
+            options.tls.map(|tls| tls.listen),
+            Some(tls_listen),
+            "the TLS listener did not reach the server"
+        );
+        assert_eq!(
+            options.ticket.as_bytes(),
+            b"a-long-enough-ticket",
+            "the ticket clients must present did not reach the server"
+        );
+        assert_eq!(options.max_clients.get(), 2);
+        assert_eq!(options.client_timeout, Some(Duration::from_secs(45)));
+        assert_eq!(options.display.frame_interval, Duration::from_millis(40));
+        assert_eq!(options.display.jpeg_quality, JpegQuality::new(70));
     }
 
     #[test]

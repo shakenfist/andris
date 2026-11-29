@@ -397,6 +397,13 @@ where
         return Err(e);
     }
 
+    // Linking and authenticating is the client talking, and the only
+    // thing it does until its channel is served, so it counts towards
+    // liveness as any message does: `ChannelConn` stamps the session
+    // from the first message on a linked channel on, which would leave
+    // a client still opening its channels measured as quiet throughout.
+    session.heard();
+
     Ok(Some(Linked {
         channel,
         channel_id: link.channel_id,

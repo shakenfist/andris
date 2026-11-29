@@ -160,6 +160,11 @@ pub struct ServerOptions {
     /// a client that links takes the slot of the one that has been quiet
     /// longest.
     pub max_clients: NonZeroUsize,
+    /// The longest a session may go without andris receiving a message
+    /// on any of its channels before the session ends. `None` for no
+    /// deadline, so that a silent client keeps its session for as long
+    /// as its connections last.
+    pub client_timeout: Option<Duration>,
 }
 
 /// Lets an event that a peer can repeat at will be logged at most once
@@ -306,6 +311,9 @@ struct Shared {
     platform: Platform,
     display: DisplayOptions,
     timeouts: HandshakeTimeouts,
+    /// How long a session may go unheard from before it ends, if it has
+    /// a deadline at all.
+    client_timeout: Option<Duration>,
     registry: SessionRegistry,
     handshakes: Arc<Semaphore>,
     redirects: Arc<Semaphore>,
@@ -361,6 +369,7 @@ impl Server {
                 platform,
                 display: options.display,
                 timeouts: options.timeouts,
+                client_timeout: options.client_timeout,
                 registry: SessionRegistry::new(options.max_clients),
                 handshakes: Arc::new(Semaphore::new(MAX_HANDSHAKES)),
                 redirects: Arc::new(Semaphore::new(MAX_REDIRECTS)),
@@ -718,6 +727,39 @@ async fn run_channel(stream: SpiceStream, linked: Linked, shared: &Shared) {
     }
 }
 
+/// Return once `session` has gone `deadline` without a message arriving
+/// on any of its channels, with how long it had then been quiet. It
+/// never returns if there is no deadline.
+///
+/// The wait paces itself. It sleeps for what is left of the deadline,
+/// re-reads the measure, and sleeps again, so it wakes exactly when the
+/// deadline could first have passed, needing no polling interval of its
+/// own. A message heard while it sleeps moves the measure, so the sleep
+/// that follows covers a whole deadline from that message.
+///
+/// A session being replaced is quiet by construction -- its client is
+/// being told why it is going and has nothing left to say -- so once the
+/// deadline passes the session is looked at again, and one that has been
+/// replaced is left to the farewell by never returning. Otherwise a
+/// session that passed its deadline while saying goodbye would be
+/// reported as ending for two reasons at once.
+async fn past_client_deadline(session: &Session, deadline: Option<Duration>) -> Duration {
+    let Some(deadline) = deadline else {
+        return std::future::pending().await;
+    };
+    loop {
+        let quiet = session.quiet_for();
+        let remaining = deadline.saturating_sub(quiet);
+        if remaining.is_zero() {
+            if session.is_replaced() {
+                return std::future::pending().await;
+            }
+            return quiet;
+        }
+        tokio::time::sleep(remaining).await;
+    }
+}
+
 /// Drive a linked channel's handler.
 async fn serve_channel(stream: SpiceStream, linked: Linked, shared: &Shared) {
     let session = linked.session;
@@ -750,6 +792,20 @@ async fn serve_channel(stream: SpiceStream, linked: Linked, shared: &Shared) {
                     session = session.id(),
                     "the replaced client did not close in time; ending its session"
                 ),
+                // Letting this arm win drops the channel's socket and
+                // the guard that ends the session, with no goodbye: the
+                // client is gone, and one that comes back must be free
+                // to reconnect rather than told to stay away.
+                quiet = past_client_deadline(&session, shared.client_timeout) => {
+                    session.time_out(quiet);
+                    info!(
+                        session = session.id(),
+                        peer = %session.peer(),
+                        quiet_for_ms = quiet.as_millis(),
+                        "the client has not been heard from within its deadline; \
+                         ending its session"
+                    );
+                }
             }
         }
         ServedChannel::Display => {
@@ -809,6 +865,89 @@ mod tests {
         let _one = registry.begin(peer(1)).unwrap();
         let _two = registry.begin(peer(2)).unwrap();
         only_session(registry.sessions());
+    }
+
+    fn one_client() -> SessionRegistry {
+        SessionRegistry::new(NonZeroUsize::new(1).expect("one is not zero"))
+    }
+
+    /// The deadline's wait against a client that says nothing: it
+    /// returns once the session has been quiet for the whole deadline,
+    /// reporting how long that was.
+    #[tokio::test(start_paused = true)]
+    async fn the_deadline_passes_for_a_session_never_heard_from() {
+        let session = one_client().begin(peer(1)).unwrap();
+        let deadline = Duration::from_secs(10);
+
+        let quiet = past_client_deadline(&session, Some(deadline)).await;
+
+        assert_eq!(quiet, deadline);
+    }
+
+    /// A message heard while the wait sleeps postpones it by the whole
+    /// deadline again, measured from the message rather than from the
+    /// start of the session.
+    #[tokio::test(start_paused = true)]
+    async fn a_message_postpones_the_deadline_by_the_whole_deadline() {
+        let session = one_client().begin(peer(1)).unwrap();
+        let deadline = Duration::from_secs(10);
+        let waiting = tokio::spawn({
+            let session = session.clone();
+            async move { past_client_deadline(&session, Some(deadline)).await }
+        });
+        tokio::task::yield_now().await;
+
+        tokio::time::advance(Duration::from_secs(9)).await;
+        session.heard();
+        // Past where the deadline would have fallen without the message.
+        tokio::time::advance(Duration::from_secs(1)).await;
+        tokio::task::yield_now().await;
+        assert!(!waiting.is_finished(), "the message was heard in time");
+        // And up to one deadline short of a second's silence.
+        tokio::time::advance(Duration::from_secs(8)).await;
+        tokio::task::yield_now().await;
+        assert!(!waiting.is_finished(), "a whole deadline from the message");
+
+        tokio::time::advance(Duration::from_secs(1)).await;
+        assert_eq!(waiting.await.unwrap(), deadline);
+    }
+
+    /// A session that has been replaced is quiet because its client has
+    /// been told it is going, so the deadline leaves it to the farewell
+    /// rather than ending it for a second reason.
+    #[tokio::test(start_paused = true)]
+    async fn the_deadline_never_passes_for_a_replaced_session() {
+        let registry = one_client();
+        let session = registry.begin(peer(1)).unwrap();
+        let _taking_over = registry.begin(peer(2)).unwrap();
+        assert!(session.is_replaced());
+        let waiting = tokio::spawn({
+            let session = session.clone();
+            async move { past_client_deadline(&session, Some(Duration::from_secs(10))).await }
+        });
+        tokio::task::yield_now().await;
+
+        tokio::time::advance(Duration::from_secs(600)).await;
+        tokio::task::yield_now().await;
+
+        assert!(
+            !waiting.is_finished(),
+            "the farewell ends a replaced session"
+        );
+    }
+
+    /// With no deadline configured, the wait never returns, so the arm
+    /// it sits in can never end a session.
+    #[tokio::test(start_paused = true)]
+    async fn a_session_without_a_deadline_is_never_overdue() {
+        let session = one_client().begin(peer(1)).unwrap();
+        let waiting = tokio::spawn(async move { past_client_deadline(&session, None).await });
+        tokio::task::yield_now().await;
+
+        tokio::time::advance(Duration::from_secs(86_400)).await;
+        tokio::task::yield_now().await;
+
+        assert!(!waiting.is_finished(), "a silent client keeps its session");
     }
 
     #[test]

@@ -193,5 +193,6 @@ built.
   uncompressed, and video streams are H.264; other SPICE clients work
   only where they support those encodings.
 - **A bounded number of clients.** At most `--max-clients` hold the
-  desktop; past that, the longest-quiet is evicted for the new one.
+  desktop; past that, the longest-quiet is evicted for the new one, and a
+  client that stops answering loses its slot on a deadline.
 - **Linux only.** A single binary crate with a module per backend.

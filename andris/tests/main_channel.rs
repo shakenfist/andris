@@ -510,3 +510,40 @@ async fn a_shutdown_sends_no_farewell() {
         "a shutdown sent a farewell: {sent:?}"
     );
 }
+
+/// A `PONG` is read by the code every channel shares, and a short one
+/// closes the channel rather than being read past its end. The round
+/// trip it carries is a timing figure, so there is nothing to gain by
+/// tolerating a truncated one.
+#[tokio::test]
+async fn a_short_pong_closes_the_main_channel() {
+    let server = TestServer::start().await;
+    let (mut client, _) = server.open_main().await;
+    skip_opening(&mut client).await;
+    // Four bytes: the id, and nothing of the eight-byte timestamp.
+    client.send(main_client::PONG, &[0; 4]).await;
+    client.expect_closed().await;
+    server.wait_for_no_session().await;
+}
+
+/// `ATTACH_CHANNELS` carries no body and andris reads none, so a client
+/// that sends one is answered all the same rather than dropped. This is
+/// the other half of the pair: a message whose body is nothing to andris
+/// must not be strict, while one it reads must be.
+#[tokio::test]
+async fn attach_channels_with_a_body_is_still_answered() {
+    let server = TestServer::start().await;
+    let (mut client, _) = server.open_main().await;
+    skip_opening(&mut client).await;
+    client
+        .send(main_client::ATTACH_CHANNELS, b"not a body andris reads")
+        .await;
+    let message = client.recv().await;
+    assert_eq!(message.header.message_type, main_server::CHANNELS_LIST);
+    assert!(
+        !ChannelsList::decode(message.payload())
+            .unwrap()
+            .channels
+            .is_empty()
+    );
+}

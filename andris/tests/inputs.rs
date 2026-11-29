@@ -543,3 +543,49 @@ async fn a_malformed_key_event_closes_the_channel() {
     inputs.send(inputs_client::KEY_DOWN, &[0x1E, 0]).await;
     inputs.expect_closed().await;
 }
+
+/// Every pointer message has a fixed-size body, and one byte short of it
+/// must be refused rather than read past its end. These are the messages
+/// that drive XTEST into the operator's real session, which is why the
+/// push audit made them the priority of the group: nothing here had a
+/// short-body test before, only the key event.
+///
+/// The wheel is not a message of its own -- it is `MOUSE_PRESS` and
+/// `MOUSE_RELEASE` with button ids 4 and 5, so these cover it. Nor is
+/// `KEY_SCANCODE`, whose body is a byte stream of any length, so it has
+/// no short form to send.
+#[tokio::test]
+async fn a_short_pointer_or_modifier_body_closes_the_channel() {
+    for (opcode, what, size) in [
+        (
+            inputs_client::MOUSE_POSITION,
+            "MOUSE_POSITION",
+            MousePosition::SIZE,
+        ),
+        (
+            inputs_client::MOUSE_MOTION,
+            "MOUSE_MOTION",
+            MouseMotion::SIZE,
+        ),
+        (inputs_client::MOUSE_PRESS, "MOUSE_PRESS", MouseButton::SIZE),
+        (
+            inputs_client::MOUSE_RELEASE,
+            "MOUSE_RELEASE",
+            MouseButton::SIZE,
+        ),
+        (
+            inputs_client::KEY_MODIFIERS,
+            "KEY_MODIFIERS",
+            KeyModifiers::SIZE,
+        ),
+    ] {
+        let server = TestServer::start().await;
+        let (_main, mut inputs, _) = open_inputs(&server).await;
+        inputs.send(opcode, &vec![0; size - 1]).await;
+        inputs.expect_closed().await;
+        assert!(
+            server.platform.take_input_events().unwrap().is_empty(),
+            "a short {what} reached the desktop"
+        );
+    }
+}

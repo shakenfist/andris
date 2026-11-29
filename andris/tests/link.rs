@@ -714,3 +714,18 @@ async fn an_oversized_message_closes_each_channel() {
     }
     server.wait_for_no_session().await;
 }
+
+/// A link message whose capability count overflows its body is refused
+/// before anything is allocated for it. The counts are 32-bit and sit
+/// in the first bytes an unauthenticated peer sends, so a client that
+/// claims four billion capability words must not be taken at its word.
+#[tokio::test]
+async fn an_overflowing_capability_count_is_closed() {
+    // The 16-byte header, then the body's fixed fields: the connection
+    // id (4 bytes), the channel type and id (1 each), the number of
+    // common capabilities (4), and then this one.
+    const NUM_CHANNEL_CAPS: usize = 16 + 4 + 1 + 1 + 4;
+    let mut bytes = link_bytes();
+    bytes[NUM_CHANNEL_CAPS..NUM_CHANNEL_CAPS + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+    refused_raw(&bytes, false).await;
+}

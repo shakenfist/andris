@@ -885,3 +885,22 @@ async fn ack_lag_is_recorded_once_a_window_is_acknowledged() {
     .await;
     assert!(session.stats().ack_lag.latest().is_some());
 }
+
+/// A truncated `INIT` closes the channel. The two cases above are
+/// bounds andris checks itself, on values the decode accepts; this is
+/// the decode's own bound, which nothing exercised.
+#[tokio::test]
+async fn a_truncated_display_init_closes_the_channel() {
+    let (_server, _main, mut client) = open_display(capabilities::DEFAULT_DISPLAY).await;
+    expect_set_ack(&mut client).await;
+    let init = DisplayInit {
+        cache_id: 1,
+        cache_size: 0,
+        glz_dict_id: 0,
+        glz_dict_window: 0,
+    };
+    let mut bytes = body(&init);
+    bytes.pop();
+    client.send(display_client::INIT, &bytes).await;
+    client.expect_closed().await;
+}

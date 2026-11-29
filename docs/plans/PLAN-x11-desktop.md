@@ -867,18 +867,6 @@ file) and keep its status in step with the Execution table.
   deliberately not a phase: it is open-ended work with no end date,
   and the only thing a plan could add is a deadline that would be
   missed.
-- **The test rig's display gate (#111).** `scripts/e2e.sh` waits for
-  `xdpyinfo` to answer on `:99` rather than proving the Xvfb it just
-  started is the server answering, so a failed start can be masked and
-  the suite can run against a display it does not control. Deferred
-  from the pre-push audit on #110, and more consequential since that
-  pull request: `andris/tests/x11.rs` now injects real XTEST input.
-- **The reading order's qemu gap (#112).** `.vscode/review-scope.toml`
-  undertakes to list the files `docs/reading-guide.md` names, in the
-  guide's order, and skips the guide's whole `## The qemu platform`
-  section. Nothing falls out of scope -- the trailing `*.rs` glob
-  catches it -- but `next` offers the qemu backend after the CI
-  workflows. Also deferred from #110's audit.
 - Templatising ryll's `tools/audit/` harness in
   shakenfist/development, so that running a push audit is scripted
   rather than a runbook followed by hand. Ryll has 1,546 lines of it

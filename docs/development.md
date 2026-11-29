@@ -75,13 +75,12 @@ they read from `ANDRIS_TEST_DISPLAY`. The script sets it to the display
 Xvfb chose: it starts the server with `-displayfd` and reads the number
 back, so the tests drive the X server this run started rather than
 whatever answers on a fixed display number, and two runs on one host do
-not collide. When the variable is unset, as
-under `make test`, each prints that it is skipping and passes. A pass
-that tested nothing is only safe where nothing meant to run, so the
-script also sets `ANDRIS_TEST_REQUIRED`, which turns that skip into a
-failure: this lane cannot go green without having run these tests
-against a real X server. The
-script then starts a full-screen window that logs the keys it
+not collide. When the variable is unset, as under `make test`, each
+prints that it is skipping and passes. A pass that tested nothing is
+only safe where nothing meant to run, so the script also sets
+`ANDRIS_TEST_REQUIRED`, which turns that skip into a failure: this lane
+cannot go green without having run these tests against a real X server.
+The script then starts a full-screen window that logs the keys it
 receives, starts the debug andris against that display, and connects
 ryll's headless client through a `.vv` file. Last, it asserts, over
 ryll's control socket:

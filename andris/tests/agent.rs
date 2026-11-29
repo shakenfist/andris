@@ -62,43 +62,45 @@ fn agent_stream(message_type: u32, payload: &[u8]) -> Vec<u8> {
     out
 }
 
+/// The capabilities ryll announces, the one list both the clients below
+/// are built from so that neither can drift from it.
+const RYLL_CAPS: [u32; 5] = [
+    VD_AGENT_CAP_MOUSE_STATE,
+    VD_AGENT_CAP_MONITORS_CONFIG,
+    VD_AGENT_CAP_REPLY,
+    VD_AGENT_CAP_CLIPBOARD_BY_DEMAND,
+    VD_AGENT_CAP_CLIPBOARD_SELECTION,
+];
+
+/// An announcement asking for `request` and setting each of `caps`.
+fn announce(request: u32, caps: &[u32]) -> AnnounceCapabilities {
+    let mut announcement = AnnounceCapabilities {
+        request,
+        caps: Vec::new(),
+    };
+    for cap in caps {
+        announcement.set_capability(*cap);
+    }
+    announcement
+}
+
 /// The capabilities ryll announces: asking for the agent's, with
 /// `MOUSE_STATE`, `MONITORS_CONFIG`, `REPLY`, `CLIPBOARD_BY_DEMAND` and
 /// `CLIPBOARD_SELECTION`.
 fn ryll_caps(request: u32) -> AnnounceCapabilities {
-    let mut caps = AnnounceCapabilities {
-        request,
-        caps: Vec::new(),
-    };
-    for cap in [
-        VD_AGENT_CAP_MOUSE_STATE,
-        VD_AGENT_CAP_MONITORS_CONFIG,
-        VD_AGENT_CAP_REPLY,
-        VD_AGENT_CAP_CLIPBOARD_BY_DEMAND,
-        VD_AGENT_CAP_CLIPBOARD_SELECTION,
-    ] {
-        caps.set_capability(cap);
-    }
-    caps
+    announce(request, &RYLL_CAPS)
 }
 
 /// [`ryll_caps`] without `CLIPBOARD_SELECTION`: the capabilities of a
 /// client whose clipboard messages carry no selection byte, which is the
-/// other of the two layouts andris must read and write.
+/// other of the two layouts andris must read and write. Filtered from
+/// the same list, so a capability added there is announced here too.
 fn caps_without_selection(request: u32) -> AnnounceCapabilities {
-    let mut caps = AnnounceCapabilities {
-        request,
-        caps: Vec::new(),
-    };
-    for cap in [
-        VD_AGENT_CAP_MOUSE_STATE,
-        VD_AGENT_CAP_MONITORS_CONFIG,
-        VD_AGENT_CAP_REPLY,
-        VD_AGENT_CAP_CLIPBOARD_BY_DEMAND,
-    ] {
-        caps.set_capability(cap);
-    }
-    caps
+    let without: Vec<u32> = RYLL_CAPS
+        .into_iter()
+        .filter(|cap| *cap != VD_AGENT_CAP_CLIPBOARD_SELECTION)
+        .collect();
+    announce(request, &without)
 }
 
 /// A clipboard message body in the no-selection layout.
@@ -1132,7 +1134,7 @@ async fn other_selections_and_types_get_an_empty_clipboard() {
 // not an intention: a client is free to send any of this.
 
 /// A client may split its stream anywhere, including inside the
-/// eight-byte message header, which is not a unit the chunking
+/// twenty-byte agent message header, which is not a unit the chunking
 /// guarantees: ryll sends whole headers, but the next client need not.
 #[tokio::test]
 async fn a_header_split_across_two_chunks_is_reassembled() {
@@ -1277,6 +1279,10 @@ async fn a_client_clipboard_release_is_taken_and_a_malformed_one_is_not() {
     agent.sync(&server).await;
     assert_eq!(server.platform.clipboard_sets().unwrap(), 0);
 
+    // Dropped before the next client links, so the session this one
+    // holds is gone by then: the registry would evict it anyway, but
+    // then the wait below would be reading a second session's end.
+    drop(agent);
     let mut agent = AgentClient::ready(&server).await;
     // One byte where the selection's four are expected.
     agent.send_agent(VD_AGENT_CLIPBOARD_RELEASE, &[0]).await;

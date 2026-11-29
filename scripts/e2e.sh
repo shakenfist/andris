@@ -263,8 +263,16 @@ say "$("$RYLL" --version 2>&1 | head -n1 || true); $("$ANDRIS" --version 2>&1 | 
 exec 3>"$work/xvfb-display"
 start xvfb Xvfb -displayfd 3 -screen 0 "${GEOMETRY}x24" -nolisten tcp
 exec 3>&-
-wait_until "$XVFB_BOUND" xvfb "Xvfb reported its display" \
-    grep -qE '^[0-9]+$' "$work/xvfb-display"
+# A whole line, newline included: `read` fails without the delimiter,
+# where a pattern match on the file's content would take the "9" of a
+# half-written "90" for the display number, and this step would then
+# wait on, and run against, whatever answers on :9.
+display_reported() {
+    local reported
+    IFS= read -r reported <"$work/xvfb-display" || return 1
+    [[ $reported =~ ^[0-9]+$ ]]
+}
+wait_until "$XVFB_BOUND" xvfb "Xvfb reported its display" display_reported
 X_DISPLAY=":$(tr -d '[:space:]' <"$work/xvfb-display")"
 wait_until "$XVFB_BOUND" xvfb "Xvfb answering on $X_DISPLAY" xdpyinfo -display "$X_DISPLAY"
 # The screen it is serving must be the one this run asked for: the

@@ -904,3 +904,17 @@ async fn a_truncated_display_init_closes_the_channel() {
     client.send(display_client::INIT, &bytes).await;
     client.expect_closed().await;
 }
+
+/// `ACK_SYNC` is the other message the code every channel shares reads
+/// strictly, and the display channel is one that acts on it rather than
+/// logging it and moving on. A short one closes the channel, as a short
+/// `PONG` does: the generation it carries decides which acks count, so
+/// there is nothing to gain by reading a truncated one.
+#[tokio::test]
+async fn a_short_ack_sync_closes_the_display_channel() {
+    let (_server, _main, mut client) = open_display(capabilities::DEFAULT_DISPLAY).await;
+    expect_set_ack(&mut client).await;
+    // Three bytes where the generation's four are expected.
+    client.send(display_client::ACK_SYNC, &[0; 3]).await;
+    client.expect_closed().await;
+}

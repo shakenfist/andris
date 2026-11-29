@@ -609,8 +609,10 @@ fn link_bytes() -> Vec<u8> {
 }
 
 /// Send `bytes` raw, optionally half-close, and check the server closes
-/// the connection without serving it, then still serves others.
-async fn refused_raw(bytes: &[u8], half_close: bool) {
+/// the connection without serving it, then still serves others. `case`
+/// says what is wrong with the bytes, for a caller that has more than
+/// one.
+async fn refused_raw(case: &str, bytes: &[u8], half_close: bool) {
     let server = TestServer::start_with_timeouts(short_timeouts()).await;
     let mut stream = TcpStream::connect(server.addr()).await.unwrap();
     stream.write_all(bytes).await.unwrap();
@@ -619,9 +621,9 @@ async fn refused_raw(bytes: &[u8], half_close: bool) {
     }
     assert!(
         closed_within(&mut stream, PROMPTLY).await,
-        "the server did not close the connection"
+        "the server did not close the connection on {case}"
     );
-    assert_eq!(server.handle.session_id(), None);
+    assert_eq!(server.handle.session_id(), None, "{case} began a session");
     still_serves(&server).await;
 }
 
@@ -629,14 +631,14 @@ async fn refused_raw(bytes: &[u8], half_close: bool) {
 async fn bad_magic_is_closed() {
     let mut bytes = link_bytes();
     bytes[..4].copy_from_slice(b"QDER");
-    refused_raw(&bytes, false).await;
+    refused_raw("bad magic", &bytes, false).await;
 }
 
 #[tokio::test]
 async fn a_wrong_major_version_is_closed() {
     let mut bytes = link_bytes();
     bytes[4..8].copy_from_slice(&1u32.to_le_bytes());
-    refused_raw(&bytes, false).await;
+    refused_raw("a wrong major version", &bytes, false).await;
 }
 
 #[tokio::test]
@@ -644,13 +646,13 @@ async fn an_oversized_link_message_is_closed() {
     // Only the header: the declared size is refused before any body.
     let mut bytes = link_bytes();
     bytes[12..16].copy_from_slice(&4097u32.to_le_bytes());
-    refused_raw(&bytes[..16], false).await;
+    refused_raw("an oversized link message", &bytes[..16], false).await;
 }
 
 #[tokio::test]
 async fn a_truncated_link_message_is_closed() {
     let bytes = link_bytes();
-    refused_raw(&bytes[..bytes.len() - 3], true).await;
+    refused_raw("a truncated link message", &bytes[..bytes.len() - 3], true).await;
 }
 
 #[tokio::test]
@@ -715,17 +717,27 @@ async fn an_oversized_message_closes_each_channel() {
     server.wait_for_no_session().await;
 }
 
-/// A link message whose capability count overflows its body is refused
-/// before anything is allocated for it. The counts are 32-bit and sit
-/// in the first bytes an unauthenticated peer sends, so a client that
-/// claims four billion capability words must not be taken at its word.
+/// A link message whose capability counts or offset overflow its body
+/// is refused. All three are 32-bit and sit in the first bytes an
+/// unauthenticated peer sends, so a client that claims four billion
+/// capability words, or puts them past the end of its own message, must
+/// not be taken at its word. The bound is ryll's, in
+/// `SpiceLinkMess::parse` (`MAX_CAP_WORDS` for the counts, a checked
+/// subtraction for the offset); what this pins is that andris closes
+/// the connection on each of the three rather than serving it.
 #[tokio::test]
-async fn an_overflowing_capability_count_is_closed() {
+async fn an_overflowing_capability_count_or_offset_is_closed() {
     // The 16-byte header, then the body's fixed fields: the connection
-    // id (4 bytes), the channel type and id (1 each), the number of
-    // common capabilities (4), and then this one.
-    const NUM_CHANNEL_CAPS: usize = 16 + 4 + 1 + 1 + 4;
-    let mut bytes = link_bytes();
-    bytes[NUM_CHANNEL_CAPS..NUM_CHANNEL_CAPS + 4].copy_from_slice(&u32::MAX.to_le_bytes());
-    refused_raw(&bytes, false).await;
+    // id (4 bytes), the channel type and id (1 each), and then the two
+    // counts and the offset, four bytes each.
+    const NUM_COMMON_CAPS_AT: usize = 16 + 4 + 1 + 1;
+    for (field, at) in [
+        ("num_common_caps", NUM_COMMON_CAPS_AT),
+        ("num_channel_caps", NUM_COMMON_CAPS_AT + 4),
+        ("caps_offset", NUM_COMMON_CAPS_AT + 8),
+    ] {
+        let mut bytes = link_bytes();
+        bytes[at..at + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+        refused_raw(&format!("an overflowing {field}"), &bytes, false).await;
+    }
 }

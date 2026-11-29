@@ -84,7 +84,9 @@ set -euo pipefail
 RYLL=${RYLL:?RYLL must name the ryll binary; run this through make e2e}
 ANDRIS=${ANDRIS:-target/debug/andris}
 CARGO=${CARGO:-cargo}
-X_DISPLAY=:99
+# X_DISPLAY is not set here: Xvfb chooses the display and reports it
+# (step 1), so that every client below is pointed at the server this
+# run started.
 GEOMETRY=1024x768
 PORT=${PORT:-5930}
 VIA=${E2E_VIA:-direct}
@@ -164,6 +166,13 @@ wait_until() {
         fi
         sleep 0.1
     done
+    # Again after the loop: a probe that succeeds on its first attempt
+    # never reaches the check above, so a process that died before
+    # something else answered for it would go unnoticed.
+    if ! alive "${pids[$name]}"; then
+        say "FAIL: $name exited by the time $what"
+        return 1
+    fi
     say "$what"
 }
 
@@ -242,11 +251,34 @@ set -m
 
 say "$("$RYLL" --version 2>&1 | head -n1 || true); $("$ANDRIS" --version 2>&1 | head -n1 || true)"
 
-# 1. The X server. Not being root, Xvfb cannot create /tmp/.X11-unix and
-# says so with an "ERROR" in its log; it listens on the abstract socket
-# instead, which every client here uses.
-start xvfb Xvfb "$X_DISPLAY" -screen 0 "${GEOMETRY}x24" -nolisten tcp
+# 1. The X server. Xvfb chooses a free display and writes the number to
+# -displayfd once it is listening, so this run learns its display from
+# the server it started: naming a display and waiting for an answer
+# proves only that something answers there, which on a busy host can be
+# another X server, with another geometry, that this run would then type
+# into through XTEST. Two runs on one host no longer collide either.
+# Not being root, Xvfb cannot create /tmp/.X11-unix and says so with an
+# "ERROR" in its log; it listens on the abstract socket instead, which
+# every client here uses.
+exec 3>"$work/xvfb-display"
+start xvfb Xvfb -displayfd 3 -screen 0 "${GEOMETRY}x24" -nolisten tcp
+exec 3>&-
+wait_until "$XVFB_BOUND" xvfb "Xvfb reported its display" \
+    grep -qE '^[0-9]+$' "$work/xvfb-display"
+X_DISPLAY=":$(tr -d '[:space:]' <"$work/xvfb-display")"
 wait_until "$XVFB_BOUND" xvfb "Xvfb answering on $X_DISPLAY" xdpyinfo -display "$X_DISPLAY"
+# The screen it is serving must be the one this run asked for: the
+# resize tests assert against GEOMETRY, and a display answering at
+# another size would fail them for the wrong reason. Written to a file
+# and grepped there, rather than piped into grep -q: under pipefail, a
+# grep that stops at its first match leaves xdpyinfo killed by SIGPIPE,
+# and the pipeline fails although the line was found.
+xdpyinfo -display "$X_DISPLAY" >"$work/xdpyinfo.log"
+if ! grep -qE "dimensions: +${GEOMETRY} pixels" "$work/xdpyinfo.log"; then
+    say "FAIL: $X_DISPLAY is not serving the ${GEOMETRY} screen this run started"
+    exit 1
+fi
+say "the display is $X_DISPLAY, at $GEOMETRY"
 
 # 2. The X11 backend's test, while nothing else draws on the display. It
 # tests andris's backend, not the proxy, so the run through kerbside skips

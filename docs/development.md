@@ -71,7 +71,11 @@ other paste; another program that takes the clipboard from andris is
 followed, and andris stops serving; and an owner that never answers is
 given up on after andris's 10-second timeout, while andris still takes
 and serves text meanwhile. The tests take turns with the display, which
-they read from `ANDRIS_TEST_DISPLAY`. When the variable is unset, as
+they read from `ANDRIS_TEST_DISPLAY`. The script sets it to the display
+Xvfb chose: it starts the server with `-displayfd` and reads the number
+back, so the tests drive the X server this run started rather than
+whatever answers on a fixed display number, and two runs on one host do
+not collide. When the variable is unset, as
 under `make test`, each prints that it is skipping and passes. A pass
 that tested nothing is only safe where nothing meant to run, so the
 script also sets `ANDRIS_TEST_REQUIRED`, which turns that skip into a

@@ -10,11 +10,14 @@
 //!   and their implementations;
 //! - [`server`] holds the SPICE server.
 //!
-//! Unsafe code is denied crate-wide. There are two exceptions, which
+//! Unsafe code is denied crate-wide. There are three exceptions, which
 //! alone allow it and justify each block: the X11 backend's MIT-SHM
-//! capture, `platform::x11::shm`, which maps memory the X server writes,
-//! and the bindings to libpulse, `platform::pulse::ffi`, which andris
-//! loads at run time rather than links.
+//! capture, `platform::x11::shm`, which maps memory the X server
+//! writes; the qemu backend's screen mapping, `platform::qemu::shm`,
+//! which maps memory qemu writes and which only `--features qemu`
+//! compiles at all; and the bindings to libpulse,
+//! `platform::pulse::ffi`, which andris loads at run time rather than
+//! links.
 
 #![deny(unsafe_code)]
 

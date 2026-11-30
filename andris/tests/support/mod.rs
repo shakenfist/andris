@@ -10,6 +10,7 @@
 // allow-unwrap-in-tests covers only #[test] functions themselves.
 #![allow(clippy::unwrap_used)]
 
+pub mod agent;
 pub mod display;
 
 use std::io::Write;

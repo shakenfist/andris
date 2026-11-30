@@ -22,7 +22,7 @@ use shakenfist_spice_protocol::messages::{
 };
 use shakenfist_spice_protocol::{ChannelType, cursor_client, cursor_server};
 
-use support::{TestClient, TestServer};
+use support::{TestClient, TestServer, closed_within};
 
 /// How long to wait before concluding the server sends nothing.
 const QUIET: Duration = Duration::from_millis(100);
@@ -239,4 +239,53 @@ async fn nothing_is_sent_beyond_twice_the_ack_window_until_acks_arrive() {
     cursor.send(cursor_client::ACK, &[]).await;
     assert_eq!(expect_set(&mut cursor, true).await, Some(latest));
     expect_quiet(&mut cursor).await;
+}
+
+/// The cursor channel reads what the client sends and ignores it: the
+/// client has no cursor message to send, beyond the acks and pongs the
+/// shared code handles. Neither an ack nor an opcode andris has never
+/// heard of stops the cursor arriving.
+#[tokio::test]
+async fn acks_and_unknown_opcodes_on_the_cursor_channel_are_ignored() {
+    let server = TestServer::start().await;
+    let (_main, mut cursor) = open_cursor(&server).await;
+    assert_eq!(expect_init(&mut cursor, true).await, Some(default_cursor()));
+
+    // The sync first, so the ack reaches the window accounting rather
+    // than returning at `AckWindow::ack`'s `!synced` guard: an ack
+    // dropped before it touches `unacked` would be a smaller result
+    // than "an ack is ignored".
+    cursor
+        .send(cursor_client::ACK_SYNC, &body(&AckSync { generation: 1 }))
+        .await;
+    cursor.send(cursor_client::ACK, &[]).await;
+    // An opcode in no cursor_client, with a body to match no message.
+    cursor.send(500, b"nothing andris knows").await;
+
+    let shape = solid(2, 2, 0xFF00_FF00);
+    server.platform.set_cursor(Some(shape.clone()));
+    assert_eq!(expect_set(&mut cursor, true).await, Some(shape));
+
+    // And the channel is still open now that those have been read.
+    // Waiting for the shape is not enough on its own: the channel's
+    // select can send it from the cursor branch before it reads what
+    // the client sent, so a channel that dies on an ignored message
+    // passes everything above. A mutant that closed it here survived
+    // until this assertion was added.
+    assert!(
+        !closed_within(cursor.stream_mut(), QUIET).await,
+        "the cursor channel closed on messages it ignores"
+    );
+}
+
+/// A short `PONG` closes the cursor channel too: the shared code reads
+/// it on every channel, including the one whose own loop ignores
+/// everything else a client sends.
+#[tokio::test]
+async fn a_short_pong_closes_the_cursor_channel() {
+    let server = TestServer::start().await;
+    let (_main, mut cursor) = open_cursor(&server).await;
+    assert_eq!(expect_init(&mut cursor, true).await, Some(default_cursor()));
+    cursor.send(cursor_client::PONG, &[0; 4]).await;
+    cursor.expect_closed().await;
 }

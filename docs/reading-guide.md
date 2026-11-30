@@ -803,6 +803,13 @@ on ryll's crates. Every wait has a timeout.
 `Logs`, a `tracing` writer that collects one thread's log lines for a
 unit test to check. Short.
 
+### `andris/src/test_wire.rs`
+
+`WireReader`, the other side of the same seam: it reassembles the framed
+messages a channel wrote, so that a unit test can ask for one message
+without caring how the chunks fell. It holds the buffer rather than the
+stream, so the test can keep writing while it reads.
+
 ### `andris/tests/support/mod.rs`
 
 The harness every integration test uses: `TestServer` (an in-process
@@ -865,6 +872,14 @@ decoded with ryll's decoder.
 
 `serve_until()`: a stand-in signal stops andris cleanly, and the desktop
 going stops it with an error. No real signal is sent.
+
+### `andris/tests/multi_client.rs`
+
+More than one client on one desktop: two holding it at once and each
+seeing the same change, which client gives up its slot when every slot
+is taken, and a shutdown finishing while a client is being told
+goodbye. Which session a secondary channel attaches to is in `link.rs`
+instead, as this file's header says.
 
 ### `andris/tests/cli.rs`
 
@@ -978,6 +993,14 @@ shellcheck, gitleaks and skillsaw. Note that the Rust hook runs Docker.
 The two rewriting hooks, trailing-whitespace and end-of-file-fixer,
 skip the weAudit marks, which a rewrite would corrupt. That exclusion
 is per hook, not top-level, so that gitleaks still reads review notes.
+
+### `.skillsaw.yaml`
+
+skillsaw's excludes, for the hook above. Setting them replaces
+skillsaw's built-in list rather than adding to it, so the first four
+entries restate the defaults; the rest keep it out of the git-ignored
+cargo home, whose dependency sources carry agent context of their own,
+which would otherwise be linted as if it were ours.
 
 ### `.devcontainer/Dockerfile`
 

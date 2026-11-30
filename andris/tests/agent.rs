@@ -18,17 +18,17 @@ use shakenfist_spice_protocol::constants::vd_agent::{
     VD_AGENT_CAP_CLIPBOARD_GRAB_SERIAL, VD_AGENT_CAP_CLIPBOARD_SELECTION,
     VD_AGENT_CAP_GUEST_LINEEND_LF, VD_AGENT_CAP_MONITORS_CONFIG, VD_AGENT_CAP_MOUSE_STATE,
     VD_AGENT_CAP_REPLY, VD_AGENT_CLIPBOARD, VD_AGENT_CLIPBOARD_GRAB, VD_AGENT_CLIPBOARD_IMAGE_PNG,
-    VD_AGENT_CLIPBOARD_NONE, VD_AGENT_CLIPBOARD_REQUEST, VD_AGENT_CLIPBOARD_SELECTION_CLIPBOARD,
-    VD_AGENT_CLIPBOARD_SELECTION_PRIMARY, VD_AGENT_CLIPBOARD_UTF8_TEXT,
-    VD_AGENT_CONFIG_MONITORS_FLAG_PHYSICAL_SIZE, VD_AGENT_ERROR, VD_AGENT_MONITORS_CONFIG,
-    VD_AGENT_REPLY, VD_AGENT_SUCCESS,
+    VD_AGENT_CLIPBOARD_NONE, VD_AGENT_CLIPBOARD_RELEASE, VD_AGENT_CLIPBOARD_REQUEST,
+    VD_AGENT_CLIPBOARD_SELECTION_CLIPBOARD, VD_AGENT_CLIPBOARD_SELECTION_PRIMARY,
+    VD_AGENT_CLIPBOARD_UTF8_TEXT, VD_AGENT_CONFIG_MONITORS_FLAG_PHYSICAL_SIZE, VD_AGENT_ERROR,
+    VD_AGENT_MONITORS_CONFIG, VD_AGENT_REPLY, VD_AGENT_SUCCESS,
 };
 use shakenfist_spice_protocol::messages::agent_stream::{
     AgentMessage, AgentReassembler, AgentStreamItem,
 };
 use shakenfist_spice_protocol::messages::vd_agent::{
-    AnnounceCapabilities, Clipboard, ClipboardGrab, ClipboardRequest, ClipboardWireType, MonConfig,
-    MonitorMm, MonitorsConfig, VdAgentMessageHeader, VdAgentReply,
+    AnnounceCapabilities, Clipboard, ClipboardGrab, ClipboardRelease, ClipboardRequest,
+    ClipboardWireType, MonConfig, MonitorMm, MonitorsConfig, VdAgentMessageHeader, VdAgentReply,
 };
 use shakenfist_spice_protocol::messages::{AgentTokens, MainInit, WireType, make_message};
 use shakenfist_spice_protocol::{main_client, main_server};
@@ -62,24 +62,52 @@ fn agent_stream(message_type: u32, payload: &[u8]) -> Vec<u8> {
     out
 }
 
+/// The capabilities ryll announces, the one list both the clients below
+/// are built from so that neither can drift from it.
+const RYLL_CAPS: [u32; 5] = [
+    VD_AGENT_CAP_MOUSE_STATE,
+    VD_AGENT_CAP_MONITORS_CONFIG,
+    VD_AGENT_CAP_REPLY,
+    VD_AGENT_CAP_CLIPBOARD_BY_DEMAND,
+    VD_AGENT_CAP_CLIPBOARD_SELECTION,
+];
+
+/// An announcement asking for `request` and setting each of `caps`.
+fn announce(request: u32, caps: &[u32]) -> AnnounceCapabilities {
+    let mut announcement = AnnounceCapabilities {
+        request,
+        caps: Vec::new(),
+    };
+    for cap in caps {
+        announcement.set_capability(*cap);
+    }
+    announcement
+}
+
 /// The capabilities ryll announces: asking for the agent's, with
 /// `MOUSE_STATE`, `MONITORS_CONFIG`, `REPLY`, `CLIPBOARD_BY_DEMAND` and
 /// `CLIPBOARD_SELECTION`.
 fn ryll_caps(request: u32) -> AnnounceCapabilities {
-    let mut caps = AnnounceCapabilities {
-        request,
-        caps: Vec::new(),
-    };
-    for cap in [
-        VD_AGENT_CAP_MOUSE_STATE,
-        VD_AGENT_CAP_MONITORS_CONFIG,
-        VD_AGENT_CAP_REPLY,
-        VD_AGENT_CAP_CLIPBOARD_BY_DEMAND,
-        VD_AGENT_CAP_CLIPBOARD_SELECTION,
-    ] {
-        caps.set_capability(cap);
-    }
-    caps
+    announce(request, &RYLL_CAPS)
+}
+
+/// [`ryll_caps`] without `CLIPBOARD_SELECTION`: the capabilities of a
+/// client whose clipboard messages carry no selection byte, which is the
+/// other of the two layouts andris must read and write. Filtered from
+/// the same list, so a capability added there is announced here too.
+fn caps_without_selection(request: u32) -> AnnounceCapabilities {
+    let without: Vec<u32> = RYLL_CAPS
+        .into_iter()
+        .filter(|cap| *cap != VD_AGENT_CAP_CLIPBOARD_SELECTION)
+        .collect();
+    announce(request, &without)
+}
+
+/// A clipboard message body in the no-selection layout.
+fn clip_bare<T: ClipboardWireType>(message: &T) -> Vec<u8> {
+    let mut out = Vec::new();
+    message.write_with(&mut out, false);
+    out
 }
 
 fn monitors_config(width: u32, height: u32) -> MonitorsConfig {
@@ -130,21 +158,16 @@ struct AgentClient {
 }
 
 impl AgentClient {
-    /// Open a main channel, read `INIT` and the first `PING`, and send
-    /// `AGENT_START` granting `credit`.
-    async fn start(server: &TestServer, credit: u32) -> Self {
+    /// Open a main channel and read `INIT` and the first `PING`, without
+    /// sending `AGENT_START`. Andris's agent is connected from the start,
+    /// so this client may send agent data already.
+    async fn unstarted(server: &TestServer) -> Self {
         let (mut client, _) = server.open_main().await;
         let init = client.recv().await;
         assert_eq!(init.header.message_type, main_server::INIT);
         let init = MainInit::decode(init.payload()).unwrap();
         assert_eq!(init.agent_connected, 1);
         assert_eq!(client.recv().await.header.message_type, main_server::PING);
-        client
-            .send(
-                main_client::AGENT_START,
-                &body(&AgentTokens { num_tokens: credit }),
-            )
-            .await;
         Self {
             client,
             reassembler: AgentReassembler::default(),
@@ -154,16 +177,39 @@ impl AgentClient {
         }
     }
 
+    /// Open a main channel, read `INIT` and the first `PING`, and send
+    /// `AGENT_START` granting `credit`.
+    async fn start(server: &TestServer, credit: u32) -> Self {
+        let mut agent = Self::unstarted(server).await;
+        agent.grant_start(credit).await;
+        agent
+    }
+
+    /// Send `AGENT_START`, granting `credit` chunks.
+    async fn grant_start(&mut self, credit: u32) {
+        self.client
+            .send(
+                main_client::AGENT_START,
+                &body(&AgentTokens { num_tokens: credit }),
+            )
+            .await;
+    }
+
     /// [`AgentClient::start`] with ryll's unlimited credit, then read
-    /// andris's announcement and announce ryll's capabilities, asking for
-    /// nothing back.
-    async fn ready(server: &TestServer) -> Self {
+    /// andris's announcement and announce `caps`, asking for nothing
+    /// back.
+    async fn ready_with(server: &TestServer, caps: &AnnounceCapabilities) -> Self {
         let mut agent = Self::start(server, u32::MAX).await;
         agent.expect(VD_AGENT_ANNOUNCE_CAPABILITIES).await;
         agent
-            .send_agent(VD_AGENT_ANNOUNCE_CAPABILITIES, &body(&ryll_caps(0)))
+            .send_agent(VD_AGENT_ANNOUNCE_CAPABILITIES, &body(caps))
             .await;
         agent
+    }
+
+    /// [`AgentClient::ready_with`] announcing ryll's capabilities.
+    async fn ready(server: &TestServer) -> Self {
+        Self::ready_with(server, &ryll_caps(0)).await
     }
 
     /// Read and account for one server message, or `None` if none comes
@@ -1081,4 +1127,237 @@ async fn other_selections_and_types_get_an_empty_clipboard() {
         .await;
     let data = Clipboard::decode_with(&agent.expect(VD_AGENT_CLIPBOARD).await, true).unwrap();
     assert_eq!(data.clipboard_type, VD_AGENT_CLIPBOARD_NONE);
+}
+
+// The adversarial cases below are the ones the x11-desktop push audit
+// found andris handles but nothing exercised. Each pins the handling,
+// not an intention: a client is free to send any of this.
+
+/// A client may split its stream anywhere, including inside the
+/// twenty-byte agent message header, which is not a unit the chunking
+/// guarantees: ryll sends whole headers, but the next client need not.
+#[tokio::test]
+async fn a_header_split_across_two_chunks_is_reassembled() {
+    let server = TestServer::start().await;
+    let mut agent = AgentClient::ready(&server).await;
+    let started_at = server.platform.size().unwrap();
+    let stream = agent_stream(VD_AGENT_MONITORS_CONFIG, &body(&monitors_config(320, 200)));
+
+    // Three bytes of the header, and nothing may happen on them.
+    agent.send_chunk(&stream[..3]).await;
+    agent.expect_quiet().await;
+    assert_eq!(server.platform.size().unwrap(), started_at);
+
+    agent.send_chunk(&stream[3..]).await;
+    let reply = VdAgentReply::decode(&agent.expect(VD_AGENT_REPLY).await).unwrap();
+    assert_eq!(reply.reply_type, VD_AGENT_MONITORS_CONFIG);
+    assert_eq!(reply.error, VD_AGENT_SUCCESS);
+    assert_eq!(
+        server.platform.size().unwrap(),
+        Size {
+            width: 320,
+            height: 200
+        }
+    );
+}
+
+/// `AGENT_START` is the client granting andris credit to send, not a
+/// handshake andris waits for: andris's agent is connected from `INIT`
+/// on, so data that arrives before the start is acted on. Only the
+/// answer waits, because the credit to send it arrives with the start.
+#[tokio::test]
+async fn agent_data_before_agent_start_is_acted_on_and_answered_after_it() {
+    let server = TestServer::start().await;
+    let mut agent = AgentClient::unstarted(&server).await;
+    agent
+        .send_agent(VD_AGENT_MONITORS_CONFIG, &body(&monitors_config(320, 200)))
+        .await;
+    let platform = server.platform.clone();
+    wait_until("the desktop is resized", || {
+        platform.size().unwrap()
+            == Size {
+                width: 320,
+                height: 200,
+            }
+    })
+    .await;
+    agent.expect_quiet().await;
+
+    agent.grant_start(u32::MAX).await;
+    let reply = VdAgentReply::decode(&agent.expect(VD_AGENT_REPLY).await).unwrap();
+    assert_eq!(reply.reply_type, VD_AGENT_MONITORS_CONFIG);
+    assert_eq!(reply.error, VD_AGENT_SUCCESS);
+    // The announcement was queued behind the reply, not lost.
+    agent.expect(VD_AGENT_ANNOUNCE_CAPABILITIES).await;
+}
+
+/// A token grant of zero is a no-op rather than a stall, and one of
+/// `u32::MAX` on top of credit the client already granted saturates:
+/// andris adds the two, and that addition would otherwise overflow.
+#[tokio::test]
+async fn agent_tokens_of_zero_and_of_u32_max_neither_stall_nor_overflow() {
+    let server = TestServer::start().await;
+    let mut agent = AgentClient::start(&server, 0).await;
+
+    // No credit, so the announcement andris queued cannot be sent.
+    agent.expect_quiet().await;
+    agent.grant(0).await;
+    agent.expect_quiet().await;
+
+    agent.grant(u32::MAX).await;
+    agent.expect(VD_AGENT_ANNOUNCE_CAPABILITIES).await;
+    agent.grant(u32::MAX).await;
+    agent
+        .send_agent(VD_AGENT_ANNOUNCE_CAPABILITIES, &body(&ryll_caps(0)))
+        .await;
+    // The channel survives the second grant, and still answers.
+    agent.sync(&server).await;
+}
+
+/// An agent message type andris does not handle is ignored, and the
+/// stream carries on: the type field is 32 bits and spice-gtk sends
+/// types andris has no use for, so an unknown type must not be fatal.
+#[tokio::test]
+async fn an_unknown_agent_message_type_is_ignored() {
+    let server = TestServer::start().await;
+    let mut agent = AgentClient::ready(&server).await;
+    agent
+        .send_agent(0xdead_beef, b"not a message andris knows")
+        .await;
+    agent.sync(&server).await;
+}
+
+/// Clipboard messages that arrive before the client has announced its
+/// capabilities are ignored, because until then andris cannot know which
+/// of the two clipboard layouts the bytes are in, and reading them in
+/// the wrong one would put the selection byte's value into the text.
+#[tokio::test]
+async fn clipboard_messages_before_the_clients_capabilities_are_ignored() {
+    let server = TestServer::start().await;
+    let mut agent = AgentClient::start(&server, u32::MAX).await;
+    agent.expect(VD_AGENT_ANNOUNCE_CAPABILITIES).await;
+
+    let data = Clipboard {
+        selection: VD_AGENT_CLIPBOARD_SELECTION_CLIPBOARD,
+        clipboard_type: VD_AGENT_CLIPBOARD_UTF8_TEXT,
+        data: "before the announce".into(),
+    };
+    agent.send_agent(VD_AGENT_CLIPBOARD, &clip(&data)).await;
+    let grab = ClipboardGrab {
+        selection: VD_AGENT_CLIPBOARD_SELECTION_CLIPBOARD,
+        types: vec![VD_AGENT_CLIPBOARD_UTF8_TEXT],
+    };
+    agent
+        .send_agent(VD_AGENT_CLIPBOARD_GRAB, &clip(&grab))
+        .await;
+
+    // Announcing now, which both lets andris answer and proves it read
+    // everything before it.
+    agent
+        .send_agent(VD_AGENT_ANNOUNCE_CAPABILITIES, &body(&ryll_caps(0)))
+        .await;
+    agent.sync(&server).await;
+    assert_eq!(server.platform.clipboard_sets().unwrap(), 0);
+    // The ignored grab brought no request for the client's text either.
+    agent.expect_quiet().await;
+}
+
+/// The client releasing its clipboard is taken and nothing more: andris
+/// asks for text when the client grabs, so a release leaves it with
+/// nothing to withdraw. A malformed one still closes the channel, like
+/// every other malformed clipboard message.
+#[tokio::test]
+async fn a_client_clipboard_release_is_taken_and_a_malformed_one_is_not() {
+    let server = TestServer::start().await;
+    let mut agent = AgentClient::ready(&server).await;
+    let release = ClipboardRelease {
+        selection: VD_AGENT_CLIPBOARD_SELECTION_CLIPBOARD,
+    };
+    agent
+        .send_agent(VD_AGENT_CLIPBOARD_RELEASE, &clip(&release))
+        .await;
+    agent.sync(&server).await;
+    assert_eq!(server.platform.clipboard_sets().unwrap(), 0);
+
+    // Dropped before the next client links, so the session this one
+    // holds is gone by then: the registry would evict it anyway, but
+    // then the wait below would be reading a second session's end.
+    // Waited for rather than assumed -- dropping the socket does not
+    // wait for the server to notice it, so without this the next link
+    // can arrive first and take the eviction path the comment above
+    // says it does not.
+    drop(agent);
+    server.wait_for_no_session().await;
+    let mut agent = AgentClient::ready(&server).await;
+    // One byte where the selection's four are expected.
+    agent.send_agent(VD_AGENT_CLIPBOARD_RELEASE, &[0]).await;
+    agent.client.expect_closed().await;
+    server.wait_for_no_session().await;
+}
+
+/// `CLIPBOARD_RELEASE` is the one message andris sends that no test read
+/// back through the parser ryll's client uses. The desktop losing its
+/// text after andris has offered it is what sends one.
+#[tokio::test]
+async fn the_servers_clipboard_release_is_what_the_client_parses() {
+    let server = TestServer::start().await;
+    server.platform.copy_text(Some("copied on the desktop"));
+    let mut agent = AgentClient::ready(&server).await;
+    agent.expect(VD_AGENT_CLIPBOARD_GRAB).await;
+
+    server.platform.copy_text(None);
+    let release =
+        ClipboardRelease::decode_with(&agent.expect(VD_AGENT_CLIPBOARD_RELEASE).await, true)
+            .unwrap();
+    assert_eq!(release.selection, VD_AGENT_CLIPBOARD_SELECTION_CLIPBOARD);
+}
+
+/// A client without `CLIPBOARD_SELECTION` reads and writes clipboard
+/// messages with no selection byte, and andris must answer in the same
+/// layout. Every other clipboard test here is the layout ryll asks for,
+/// so this is the only check that the other one is not mis-framed --
+/// which would land the selection byte in the text, or cut the first
+/// byte off it.
+#[tokio::test]
+async fn the_clipboard_round_trips_without_the_selection_capability() {
+    let server = TestServer::start().await;
+    server.platform.copy_text(Some("copied on the desktop"));
+    let mut agent = AgentClient::ready_with(&server, &caps_without_selection(0)).await;
+
+    let grab =
+        ClipboardGrab::decode_with(&agent.expect(VD_AGENT_CLIPBOARD_GRAB).await, false).unwrap();
+    assert_eq!(grab.types, vec![VD_AGENT_CLIPBOARD_UTF8_TEXT]);
+    let request = ClipboardRequest {
+        selection: VD_AGENT_CLIPBOARD_SELECTION_CLIPBOARD,
+        clipboard_type: VD_AGENT_CLIPBOARD_UTF8_TEXT,
+    };
+    agent
+        .send_agent(VD_AGENT_CLIPBOARD_REQUEST, &clip_bare(&request))
+        .await;
+    let data = Clipboard::decode_with(&agent.expect(VD_AGENT_CLIPBOARD).await, false).unwrap();
+    assert_eq!(data.clipboard_type, VD_AGENT_CLIPBOARD_UTF8_TEXT);
+    assert_eq!(data.data, b"copied on the desktop");
+
+    // And the other way: the client's own text, in the same layout.
+    let grab = ClipboardGrab {
+        selection: VD_AGENT_CLIPBOARD_SELECTION_CLIPBOARD,
+        types: vec![VD_AGENT_CLIPBOARD_UTF8_TEXT],
+    };
+    agent
+        .send_agent(VD_AGENT_CLIPBOARD_GRAB, &clip_bare(&grab))
+        .await;
+    agent.expect(VD_AGENT_CLIPBOARD_REQUEST).await;
+    let data = Clipboard {
+        selection: VD_AGENT_CLIPBOARD_SELECTION_CLIPBOARD,
+        clipboard_type: VD_AGENT_CLIPBOARD_UTF8_TEXT,
+        data: "copied on the client".into(),
+    };
+    agent
+        .send_agent(VD_AGENT_CLIPBOARD, &clip_bare(&data))
+        .await;
+    let platform = server.platform.clone();
+    wait_until("the text reaches the desktop", || {
+        platform.clipboard_set().unwrap().as_deref() == Some("copied on the client")
+    })
+    .await;
 }

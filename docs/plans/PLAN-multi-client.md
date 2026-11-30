@@ -125,9 +125,8 @@ and the platform handles every task shares.
   collector, which is why the journal shows sessions of 11, 14 and
   15 hours ending only when someone else connected. With a bounded
   number of slots, a laptop that sleeps becomes a slot leak.
-- **Three resources cannot be shared as they stand.** The desktop
-  size (`server/agent.rs:549` turns a monitors config into
-  `DisplayControl::set_size`), the keyboard lock state
+- **Three resources cannot be shared as they stand.** The desktop size (`server/agent.rs:648` turns a monitors config into
+  `DisplayControl::set_size`, at `:717`) the keyboard lock state
   (`server/inputs.rs:456`, which merges what the channel holds with
   what the desktop has), and the clipboard.
 - **Capture and encode are per session.** Two clients means two
@@ -211,12 +210,21 @@ is planned. Each carries a recommendation.
    extended), first-client-owns-the-size, the largest bounding box,
    and refusing resizes whenever more than one client is connected.
    *Recommendation: refuse while more than one client is
-   connected*, and say so in the `NOTIFY` andris already sends when
-   a resize is refused. Two clients of different window sizes
-   otherwise fight over the RandR mode frame by frame, and a
-   thrashing desktop is worse for both than a fixed one. This is
-   the decision most likely to be argued with, and it is reversible
-   in either direction.
+   connected*, and tell the client why. Two clients of different
+   window sizes otherwise fight over the RandR mode frame by frame,
+   and a thrashing desktop is worse for both than a fixed one. This
+   is the decision most likely to be argued with, and it is
+   reversible in either direction.
+
+   **Answered 2026-11-30: refuse while more than one client is
+   connected**, as recommended, and the refusal reaches the client
+   as a main-channel `NOTIFY`. This question first said to say so
+   "in the `NOTIFY` andris already sends when a resize is refused";
+   phase 3's survey found there is no such `NOTIFY` and that the
+   eight-byte `VD_AGENT_REPLY` which is sent cannot carry a reason,
+   so the phase sends one. Giving the too-frequent-resize refusal
+   the same `NOTIFY` was offered at the same time and declined as
+   wider than phase 3; it is in Future work.
 4. **Is a shared capture in scope, or deferred on measurement?**
    *Recommendation: deferred until phase 4 has numbers.* One
    session on the dogfood display (2128x1264) costs about 3% of a
@@ -356,12 +364,9 @@ Decide and implement the three arbitration rules, per open
 question 3 and `docs/xrdp.md:270-295`:
 
 - **Desktop size.** Per the recommendation, refused while more than
-  one client is connected, with the reason in the existing refusal
-  `NOTIFY`.
+  one client is connected, and the client is told why.
 - **Lock keys.** Already "whoever synchronised last"; the phase
-  confirms that N clients do not fight, given ryll repeats its lock
-  state on an idle inputs channel
-  (`shakenfist/ryll#517`).
+  confirms that N clients do not fight.
 - **Clipboard.** The desktop's text is offered to every session;
   a client's text goes to the desktop last-setter-wins. There are
   N agents once there are N main channels, so the phase must check
@@ -369,7 +374,40 @@ question 3 and `docs/xrdp.md:270-295`:
 
 Input from several clients interleaves in the platform's queue by
 arrival, which is the same thing that already happens between RDP
-and SPICE, and is documented rather than changed.
+and SPICE, and is documented rather than changed. That is true by
+construction: there is one `input: Arc<dyn InputSink>` on the
+platform (`platform/mod.rs:758`) and every session injects into it.
+
+Three things this section assumed were found untrue by phase 3's
+survey, and are corrected here.
+
+**There is no refusal `NOTIFY` to put a reason in.** This section
+said to refuse "with the reason in the existing refusal `NOTIFY`".
+Andris sends one `NOTIFY` and it is the replaced-client farewell
+(`server/main_channel.rs:280`). A refused resize sends
+`VD_AGENT_REPLY` with `VD_AGENT_ERROR`, which is eight bytes of
+reply type and error code and cannot carry a reason, and logs the
+reason server-side only. So the phase sends a `NOTIFY` of its own.
+That is new behaviour but not a new message type: kerbside's
+allowlist already passes `NOTIFY` on every channel
+(`rust/kerbside-proxy/src/allowlist.rs:46-51`), and ryll already
+turns one into a user-visible notification.
+
+**ryll#517 is fixed, and a page of ours still describes it.** This
+section asked the phase to confirm the lock keys "given ryll repeats
+its lock state on an idle inputs channel". It no longer does: the
+issue closed on 2026-10-13, before this plan was written, and the
+fix is in the revision andris pins. So two ryll clients cannot fight
+over the locks, because neither repeats anything -- and
+`docs/xrdp.md` states the withdrawn behaviour as current, which the
+phase corrects.
+
+**The clipboard cannot loop, and one line is why.** `offer` records
+the text in `last_crossed` as it offers it
+(`server/agent.rs:1021`), not only when a client sends text in, so
+an agent suppresses an echo of text it offered as well as of text it
+was given. What the phase owes is therefore a test that fails when
+that line goes, rather than a mechanism.
 
 ### Phase 4: The cost of a second client
 
@@ -481,6 +519,18 @@ and every finding it raises.
 - **Volume and mute**, which the audio phase of the X11 desktop
   plan left unforwarded, and which several clients make more
   visible.
+- **Telling the client why a throttled resize was refused.** Phase
+  3 gives the more-than-one-client refusal a `NOTIFY` and leaves
+  the too-frequent-resize refusal silent, which was a deliberate
+  narrowing on 2026-11-30. Once the mechanism exists, giving it to
+  the other caller is small, and leaving one of two refusal paths
+  mute is the kind of inconsistency a reader will trip over.
+- **Restoring the remaining client's size when another leaves.**
+  Phase 3 leaves the desktop at whatever size it had, because
+  nothing remembers a client's requested geometry and the registry
+  cannot signal that a session went. A client fixes it on its next
+  window event, and until then the desktop is a size nobody asked
+  for.
 
 ### Bugs fixed during this work
 

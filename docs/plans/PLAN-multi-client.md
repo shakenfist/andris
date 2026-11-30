@@ -531,6 +531,16 @@ and every finding it raises.
   cannot signal that a session went. A client fixes it on its next
   window event, and until then the desktop is a size nobody asked
   for.
+- **Clipboard text crossing from one client to another**,
+  [shakenfist/andris#128](https://github.com/shakenfist/andris/issues/128),
+  found while phase 3 confirmed the clipboard rules. Text copied in
+  one client reaches the desktop but not the other client, because
+  andris is not told about text it set itself -- the platform
+  clipboard's documented contract, which both backends implement
+  deliberately. Fixing it means an agent offering inbound text to
+  the other sessions directly, keeping the echo suppression that
+  stops N agents looping, so it is a mechanism rather than a
+  repair and was out of phase 3's scope.
 
 ### Bugs fixed during this work
 

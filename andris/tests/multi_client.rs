@@ -1,9 +1,9 @@
 //! More than one client on one desktop: two clients holding it at once
 //! and each seeing the same change, which client gives up its slot when
 //! every slot is taken, that a shutdown still finishes while a client is
-//! being told goodbye, and what becomes of the one thing two clients
-//! cannot both have -- the desktop's size. Against an in-process andris
-//! on the synthetic platform.
+//! being told goodbye, and what becomes of the three things two clients
+//! cannot both have -- the desktop's size, its clipboard and its lock
+//! keys. Against an in-process andris on the synthetic platform.
 //!
 //! The registry's own semantics -- which session a secondary channel
 //! attaches to, and what a channel naming a session that has ended is
@@ -18,16 +18,26 @@ mod support;
 use std::net::IpAddr;
 use std::time::Duration;
 
-use andris::platform::{DisplayGeometry, Frame, Size};
-use shakenfist_spice_protocol::constants::image_compression;
-use shakenfist_spice_protocol::constants::vd_agent::VD_AGENT_ANNOUNCE_CAPABILITIES;
-use shakenfist_spice_protocol::messages::{Disconnecting, Notify, WireType};
+use andris::platform::{DisplayGeometry, Frame, LockState, Size};
+use shakenfist_spice_protocol::constants::vd_agent::{
+    VD_AGENT_ANNOUNCE_CAPABILITIES, VD_AGENT_CLIPBOARD, VD_AGENT_CLIPBOARD_GRAB,
+    VD_AGENT_CLIPBOARD_NONE, VD_AGENT_CLIPBOARD_REQUEST, VD_AGENT_CLIPBOARD_SELECTION_CLIPBOARD,
+    VD_AGENT_CLIPBOARD_UTF8_TEXT,
+};
+use shakenfist_spice_protocol::constants::{image_compression, keyboard_modifiers};
+use shakenfist_spice_protocol::messages::vd_agent::{
+    Clipboard, ClipboardGrab, ClipboardRequest, ClipboardWireType,
+};
+use shakenfist_spice_protocol::messages::{
+    Disconnecting, InputsInit, KeyModifiers, Notify, WireType,
+};
 use shakenfist_spice_protocol::{
-    ChannelType, NotifySeverity, SpiceError, SpiceVisibility, capabilities, main_server,
+    ChannelType, NotifySeverity, SpiceError, SpiceVisibility, capabilities, inputs_client,
+    inputs_server, main_server,
 };
 
-use support::agent::AgentClient;
-use support::display::{Screen, expect_frame, rgba, start};
+use support::agent::{AgentClient, ryll_caps};
+use support::display::{Screen, body, expect_frame, rgba, start};
 use support::{TestClient, TestServer, WAIT, loopback, opening_ping, pong, wait_until};
 
 /// How long to wait before concluding a client is being sent nothing.
@@ -469,4 +479,308 @@ async fn a_second_refused_resize_is_silent() {
         "the desktop was resized while two clients held it"
     );
     expect_no_notify(&mut first, "a client that has already been told").await;
+}
+
+/// A clipboard message body, with the selection header ryll's
+/// capabilities ask for. The same helper `agent.rs` uses, since both
+/// files speak to the same two layouts and these clients announce
+/// `CLIPBOARD_SELECTION`.
+fn clip<T: ClipboardWireType>(message: &T) -> Vec<u8> {
+    let mut out = Vec::new();
+    message.write_with(&mut out, true);
+    out
+}
+
+/// A grab of `CLIPBOARD` offering text, which is what a client sends
+/// when its own clipboard has text to share.
+fn text_grab() -> ClipboardGrab {
+    ClipboardGrab {
+        selection: VD_AGENT_CLIPBOARD_SELECTION_CLIPBOARD,
+        types: vec![VD_AGENT_CLIPBOARD_UTF8_TEXT],
+    }
+}
+
+/// A request for `CLIPBOARD` as text.
+fn text_request() -> ClipboardRequest {
+    ClipboardRequest {
+        selection: VD_AGENT_CLIPBOARD_SELECTION_CLIPBOARD,
+        clipboard_type: VD_AGENT_CLIPBOARD_UTF8_TEXT,
+    }
+}
+
+/// `text` as `CLIPBOARD` data.
+fn text_data(text: &str) -> Clipboard {
+    Clipboard {
+        selection: VD_AGENT_CLIPBOARD_SELECTION_CLIPBOARD,
+        clipboard_type: VD_AGENT_CLIPBOARD_UTF8_TEXT,
+        data: text.as_bytes().to_vec(),
+    }
+}
+
+/// [`two_agents`] with each client's capabilities announced, since
+/// andris holds clipboard traffic back until a client has said which of
+/// the two clipboard layouts it speaks. The desktop has no text yet, so
+/// neither client has been offered anything.
+async fn two_clipboard_agents(server: &TestServer) -> (AgentClient, AgentClient) {
+    let ((mut first, _), (mut second, _)) = two_agents(server).await;
+    for agent in [&mut first, &mut second] {
+        agent
+            .send_agent(VD_AGENT_ANNOUNCE_CAPABILITIES, &body(&ryll_caps(0)))
+            .await;
+    }
+    (first, second)
+}
+
+/// The desktop's text is offered to every client, not to whichever one
+/// andris notices first: one capture, one clipboard, and a grab per
+/// session. Each client is also answered with the text, so what it is
+/// offered is text it can actually paste.
+#[tokio::test]
+async fn the_desktops_clipboard_text_is_offered_to_both_clients() {
+    let server = TestServer::start_with_max_clients(2).await;
+    let (mut first, mut second) = two_clipboard_agents(&server).await;
+    let copied = "copied on the desktop";
+
+    server.platform.copy_text(Some(copied));
+    for (agent, who) in [
+        (&mut first, "the first client"),
+        (&mut second, "the second client"),
+    ] {
+        let grab =
+            ClipboardGrab::decode_with(&agent.expect(VD_AGENT_CLIPBOARD_GRAB).await, true).unwrap();
+        assert_eq!(
+            grab.selection, VD_AGENT_CLIPBOARD_SELECTION_CLIPBOARD,
+            "{who}"
+        );
+        assert!(
+            grab.offers(VD_AGENT_CLIPBOARD_UTF8_TEXT),
+            "{who} was offered a clipboard with no text in it"
+        );
+        agent
+            .send_agent(VD_AGENT_CLIPBOARD_REQUEST, &clip(&text_request()))
+            .await;
+        let data = Clipboard::decode_with(&agent.expect(VD_AGENT_CLIPBOARD).await, true).unwrap();
+        assert_eq!(data.clipboard_type, VD_AGENT_CLIPBOARD_UTF8_TEXT, "{who}");
+        assert_eq!(
+            data.data,
+            copied.as_bytes(),
+            "{who} was answered with other text"
+        );
+    }
+}
+
+/// Send `text` from `client` as its clipboard, the way a client does:
+/// grab `CLIPBOARD` offering text, answer the request that comes back,
+/// and wait until the desktop holds it.
+async fn put_on_the_desktop(server: &TestServer, client: &mut AgentClient, text: &str) {
+    client
+        .send_agent(VD_AGENT_CLIPBOARD_GRAB, &clip(&text_grab()))
+        .await;
+    let request =
+        ClipboardRequest::decode_with(&client.expect(VD_AGENT_CLIPBOARD_REQUEST).await, true)
+            .unwrap();
+    assert_eq!(request.selection, VD_AGENT_CLIPBOARD_SELECTION_CLIPBOARD);
+    assert_eq!(request.clipboard_type, VD_AGENT_CLIPBOARD_UTF8_TEXT);
+    client
+        .send_agent(VD_AGENT_CLIPBOARD, &clip(&text_data(text)))
+        .await;
+
+    let platform = server.platform.clone();
+    let wanted = text.to_string();
+    wait_until("the client's text reaches the desktop", || {
+        platform.clipboard_set().unwrap().as_deref() == Some(wanted.as_str())
+    })
+    .await;
+}
+
+/// Text from one of two clients goes to the desktop, and does not come
+/// back to the client that sent it: andris records what crossed as it
+/// hands it over, so the sender is not offered its own text.
+///
+/// One resize request, which [`AgentClient::sync`] makes: an unchanged
+/// size is refunded, so it spends no resize token.
+#[tokio::test]
+async fn one_clients_clipboard_text_reaches_the_desktop_and_not_its_sender() {
+    let server = TestServer::start_with_max_clients(2).await;
+    let (mut first, _second) = two_clipboard_agents(&server).await;
+
+    put_on_the_desktop(&server, &mut first, "copied on the first client").await;
+    assert_eq!(
+        server.platform.clipboard_sets().unwrap(),
+        1,
+        "the text was put on the desktop more than once"
+    );
+
+    // The sender is sent no grab of its own text back. The sync answers
+    // after everything andris had to do, so the quiet is andris having
+    // nothing to say and not andris still working.
+    first.expect_quiet().await;
+    first.sync(&server).await;
+}
+
+/// Text one client puts on the desktop is not offered to the other
+/// client. The desktop reports the text its own programs copy, and
+/// andris is offered nothing when it is itself the one that set the
+/// text: the synthetic desktop reports the text another program had as
+/// gone, and the X11 desktop does the same when andris takes the
+/// selection. So the second client's clipboard keeps whatever it held,
+/// and only a program on the desktop copying something moves text
+/// between the two clients.
+///
+/// This pins what andris does today rather than what it should do; a
+/// change that made text cross between clients would turn this test
+/// around.
+#[tokio::test]
+async fn one_clients_clipboard_text_is_not_offered_to_the_other_client() {
+    let server = TestServer::start_with_max_clients(2).await;
+    let (mut first, mut second) = two_clipboard_agents(&server).await;
+
+    put_on_the_desktop(&server, &mut first, "copied on the first client").await;
+
+    // The second client asks the desktop for its text, as a client whose
+    // user pressed paste would, and is answered with none: it was never
+    // offered any, so andris holds none for it.
+    second
+        .send_agent(VD_AGENT_CLIPBOARD_REQUEST, &clip(&text_request()))
+        .await;
+    let data = Clipboard::decode_with(&second.expect(VD_AGENT_CLIPBOARD).await, true).unwrap();
+    assert_eq!(
+        data.clipboard_type,
+        VD_AGENT_CLIPBOARD_NONE,
+        "the second client was answered with text: {:?}",
+        String::from_utf8_lossy(&data.data)
+    );
+    assert!(data.data.is_empty());
+}
+
+/// The loop two clipboard bridges on one desktop would otherwise make:
+/// andris offers the desktop's text to both clients, each client's
+/// clipboard manager takes it and offers it back, and if andris took
+/// that back the text would cross again and again. It does not, because
+/// `offer` records the text as it offers it, so each agent recognises
+/// the text it handed out coming home.
+///
+/// Two resize requests per client, as [`AgentClient::sync`] makes one
+/// each time: an unchanged size is refunded, so neither spends a resize
+/// token and the throttle cannot answer in the sharing rule's place.
+#[tokio::test]
+async fn text_offered_to_two_clients_does_not_loop_back_to_the_desktop() {
+    let server = TestServer::start_with_max_clients(2).await;
+    let (mut first, mut second) = two_clipboard_agents(&server).await;
+    let copied = "copied on the desktop";
+
+    server.platform.copy_text(Some(copied));
+    first.expect(VD_AGENT_CLIPBOARD_GRAB).await;
+    second.expect(VD_AGENT_CLIPBOARD_GRAB).await;
+    assert_eq!(
+        server.platform.clipboard_sets().unwrap(),
+        0,
+        "offering the desktop's own text put it on the desktop"
+    );
+
+    for (agent, who) in [
+        (&mut first, "the first client"),
+        (&mut second, "the second client"),
+    ] {
+        agent
+            .send_agent(VD_AGENT_CLIPBOARD_GRAB, &clip(&text_grab()))
+            .await;
+        agent.expect(VD_AGENT_CLIPBOARD_REQUEST).await;
+        agent
+            .send_agent(VD_AGENT_CLIPBOARD, &clip(&text_data(copied)))
+            .await;
+        // A resize to the size the desktop has is answered after
+        // everything sent before it, so the clipboard message has been
+        // handled by the time the count is read.
+        agent.sync(&server).await;
+        assert_eq!(
+            server.platform.clipboard_sets().unwrap(),
+            0,
+            "the text andris offered {who} came back from it and crossed to the desktop again"
+        );
+    }
+}
+
+/// An inputs channel on `session`, with its `INIT` read, and the lock
+/// state that `INIT` told the client the desktop had.
+async fn open_inputs(server: &TestServer, session: u32) -> (TestClient, u16) {
+    let mut inputs = server.open(session, ChannelType::Inputs).await;
+    let message = inputs.recv().await;
+    assert_eq!(message.header.message_type, inputs_server::INIT);
+    let init = InputsInit::decode(message.payload()).unwrap();
+    (inputs, init.keyboard_modifiers)
+}
+
+/// Synchronise `modifiers` as a client does once, on connect.
+async fn send_modifiers(client: &mut TestClient, modifiers: u16) {
+    client
+        .send(
+            inputs_client::KEY_MODIFIERS,
+            &body(&KeyModifiers { modifiers }),
+        )
+        .await;
+}
+
+/// The desktop's lock keys.
+fn locks(server: &TestServer) -> LockState {
+    server.platform.platform().input.lock_state().unwrap()
+}
+
+/// The lock keys belong to whichever client synchronised last, and
+/// a client's state replaces the other's rather than merging with it:
+/// the second client here asks for Caps Lock alone, which turns off the
+/// Num Lock the first client had asked for. One desktop has one set of
+/// locks, so there is nothing else it could mean.
+///
+/// Neither channel is sent anything afterwards, and the locks stay where
+/// the second client put them: the clients synchronise once each and
+/// andris never asks again, so there is no exchange for two of them to
+/// fight over. That the clients themselves do not repeat their lock
+/// state is ryll's half of the claim, pinned by ryll's own tests at the
+/// revision andris builds against, and not observable from here.
+#[tokio::test]
+async fn the_client_that_synchronised_last_sets_the_locks() {
+    let server = TestServer::start_with_max_clients(2).await;
+    let (_first_main, first) = server.open_new_main().await;
+    let (_second_main, second) = server.open_new_main().await;
+    let (mut first_inputs, first_told) = open_inputs(&server, first).await;
+    let (mut second_inputs, second_told) = open_inputs(&server, second).await;
+    assert_eq!(first_told, 0, "the first client was told a lock was on");
+    assert_eq!(second_told, 0, "the second client was told a lock was on");
+
+    let first_wanted = LockState {
+        caps: false,
+        num: true,
+        scroll: false,
+    };
+    send_modifiers(&mut first_inputs, keyboard_modifiers::NUM_LOCK).await;
+    wait_until("the first client's locks reach the desktop", || {
+        locks(&server) == first_wanted
+    })
+    .await;
+
+    let second_wanted = LockState {
+        caps: true,
+        num: false,
+        scroll: false,
+    };
+    send_modifiers(&mut second_inputs, keyboard_modifiers::CAPS_LOCK).await;
+    wait_until("the second client's locks reach the desktop", || {
+        locks(&server) == second_wanted
+    })
+    .await;
+
+    assert!(
+        first_inputs.recv_within(QUIET).await.is_none(),
+        "the first client's idle inputs channel was sent something"
+    );
+    assert!(
+        second_inputs.recv_within(QUIET).await.is_none(),
+        "the second client's idle inputs channel was sent something"
+    );
+    assert_eq!(
+        locks(&server),
+        second_wanted,
+        "something undid the locks the client that synchronised last asked for"
+    );
 }

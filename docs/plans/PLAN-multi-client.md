@@ -125,8 +125,9 @@ and the platform handles every task shares.
   collector, which is why the journal shows sessions of 11, 14 and
   15 hours ending only when someone else connected. With a bounded
   number of slots, a laptop that sleeps becomes a slot leak.
-- **Three resources cannot be shared as they stand.** The desktop size (`server/agent.rs:648` turns a monitors config into
-  `DisplayControl::set_size`, at `:717`) the keyboard lock state
+- **Three resources cannot be shared as they stand.** The desktop
+  size (`server/agent.rs:648` turns a monitors config into
+  `DisplayControl::set_size`, at `:717`), the keyboard lock state
   (`server/inputs.rs:456`, which merges what the channel holds with
   what the desktop has), and the clipboard.
 - **Capture and encode are per session.** Two clients means two

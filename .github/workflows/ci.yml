@@ -73,11 +73,11 @@ jobs:
       # On merge_group the queue's content is checked out but never
       # executed here, and the token is not left in the shared
       # runner's .git config.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         if: github.event_name == 'merge_group'
         with:
           persist-credentials: false
-      - uses: dorny/paths-filter@v4
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4
         id: filter
         if: >-
           github.event_name == 'pull_request'
@@ -152,7 +152,7 @@ jobs:
       group: ${{ github.workflow }}-${{ github.ref }}-lint
       cancel-in-progress: true
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       # Must stay directly after checkout; see the action for why.
       - uses: ./.github/actions/cargo-cache
@@ -187,7 +187,7 @@ jobs:
       group: ${{ github.workflow }}-${{ github.ref }}-build-test
       cancel-in-progress: true
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       # Must stay directly after checkout; see the action for why.
       - uses: ./.github/actions/cargo-cache
@@ -240,9 +240,9 @@ jobs:
       group: ${{ github.workflow }}-${{ github.ref }}-cargo-audit
       cancel-in-progress: true
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
 
       - name: Install cargo-audit
         run: cargo install --locked cargo-audit
@@ -267,9 +267,9 @@ jobs:
       group: ${{ github.workflow }}-${{ github.ref }}-cargo-deny
       cancel-in-progress: true
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: EmbarkStudios/cargo-deny-action@v2
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2
         with:
           command: check
           arguments: --all-features
@@ -326,7 +326,7 @@ jobs:
         || github.ref }}
       cancel-in-progress: true
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       # Must stay directly after checkout; see the action for why.
       - uses: ./.github/actions/cargo-cache
@@ -368,7 +368,7 @@ jobs:
         || github.ref }}
       cancel-in-progress: true
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       # Must stay directly after checkout; see the action for why.
       - uses: ./.github/actions/cargo-cache
@@ -414,7 +414,7 @@ jobs:
     env:
       no_proxy: 127.0.0.1,localhost
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
 
@@ -432,7 +432,7 @@ jobs:
 
       - name: Upload the redacted logs
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: kerbside-lane-${{ github.run_id }}-${{ github.run_attempt }}
           retention-days: 14
@@ -470,7 +470,7 @@ jobs:
         || github.ref }}
       cancel-in-progress: true
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
 
@@ -484,7 +484,7 @@ jobs:
         run: scripts/wheel-smoke.sh
 
       - name: Upload the wheel
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: andris-wheel-x86_64-${{ github.run_id }}-${{ github.run_attempt }}
           retention-days: 14

@@ -314,7 +314,9 @@ struct Shared {
     /// How long a session may go unheard from before it ends, if it has
     /// a deadline at all.
     client_timeout: Option<Duration>,
-    registry: SessionRegistry,
+    /// Shared rather than owned, so that a channel handler can hold it
+    /// for as long as its channel lives.
+    registry: Arc<SessionRegistry>,
     handshakes: Arc<Semaphore>,
     redirects: Arc<Semaphore>,
     peers: Arc<PeerSlots>,
@@ -370,7 +372,7 @@ impl Server {
                 display: options.display,
                 timeouts: options.timeouts,
                 client_timeout: options.client_timeout,
-                registry: SessionRegistry::new(options.max_clients),
+                registry: Arc::new(SessionRegistry::new(options.max_clients)),
                 handshakes: Arc::new(Semaphore::new(MAX_HANDSHAKES)),
                 redirects: Arc::new(Semaphore::new(MAX_REDIRECTS)),
                 peers: Arc::new(PeerSlots::default()),
@@ -667,7 +669,7 @@ async fn handle_connection(
 /// Link and authenticate a connection, then serve its channel.
 async fn serve(mut stream: SpiceStream, peer: SocketAddr, shared: &Shared, slot: HandshakeSlot) {
     let ctx = HandshakeContext {
-        registry: &shared.registry,
+        registry: shared.registry.as_ref(),
         ticket: &shared.ticket,
         timeouts: shared.timeouts,
         key_generations: &shared.key_generations,
@@ -769,11 +771,12 @@ async fn serve_channel(stream: SpiceStream, linked: Linked, shared: &Shared) {
         caps: linked.caps,
         channel_id: linked.channel_id,
         display: shared.display,
+        registry: shared.registry.clone(),
     };
     match linked.channel {
         ServedChannel::Main => {
             let _end = EndSessionOnDrop {
-                registry: &shared.registry,
+                registry: shared.registry.as_ref(),
                 session: session.clone(),
             };
             // Dropped before `_end`, so the summary precedes "session

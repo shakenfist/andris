@@ -1,8 +1,9 @@
 //! More than one client on one desktop: two clients holding it at once
 //! and each seeing the same change, which client gives up its slot when
-//! every slot is taken, and that a shutdown still finishes while a
-//! client is being told goodbye. Against an in-process andris on the
-//! synthetic platform.
+//! every slot is taken, that a shutdown still finishes while a client is
+//! being told goodbye, and what becomes of the three things two clients
+//! cannot both have -- the desktop's size, its clipboard and its lock
+//! keys. Against an in-process andris on the synthetic platform.
 //!
 //! The registry's own semantics -- which session a secondary channel
 //! attaches to, and what a channel naming a session that has ended is
@@ -17,14 +18,26 @@ mod support;
 use std::net::IpAddr;
 use std::time::Duration;
 
-use andris::platform::Frame;
-use shakenfist_spice_protocol::constants::image_compression;
-use shakenfist_spice_protocol::messages::{Disconnecting, Notify, WireType};
+use andris::platform::{DisplayGeometry, Frame, LockState, Size};
+use shakenfist_spice_protocol::constants::vd_agent::{
+    VD_AGENT_ANNOUNCE_CAPABILITIES, VD_AGENT_CLIPBOARD, VD_AGENT_CLIPBOARD_GRAB,
+    VD_AGENT_CLIPBOARD_NONE, VD_AGENT_CLIPBOARD_REQUEST, VD_AGENT_CLIPBOARD_SELECTION_CLIPBOARD,
+    VD_AGENT_CLIPBOARD_UTF8_TEXT,
+};
+use shakenfist_spice_protocol::constants::{image_compression, keyboard_modifiers};
+use shakenfist_spice_protocol::messages::vd_agent::{
+    Clipboard, ClipboardGrab, ClipboardRequest, ClipboardWireType,
+};
+use shakenfist_spice_protocol::messages::{
+    Disconnecting, InputsInit, KeyModifiers, Notify, WireType,
+};
 use shakenfist_spice_protocol::{
-    ChannelType, NotifySeverity, SpiceError, SpiceVisibility, capabilities, main_server,
+    ChannelType, NotifySeverity, SpiceError, SpiceVisibility, capabilities, inputs_client,
+    inputs_server, main_server,
 };
 
-use support::display::{Screen, expect_frame, rgba, start};
+use support::agent::{AgentClient, ryll_caps};
+use support::display::{Screen, body, expect_frame, rgba, start};
 use support::{TestClient, TestServer, WAIT, loopback, opening_ping, pong, wait_until};
 
 /// How long to wait before concluding a client is being sent nothing.
@@ -86,6 +99,58 @@ async fn expect_the_desktop(
         frames += 1;
     }
     frames
+}
+
+/// Two clients holding one desktop, each with a main channel speaking
+/// the agent protocol and andris's opening announcement already read, so
+/// that anything either of them is sent afterwards was sent for a
+/// reason. The sessions they began come back with them, in order.
+async fn two_agents(server: &TestServer) -> ((AgentClient, u32), (AgentClient, u32)) {
+    let (mut first, first_id) = AgentClient::start_new(server, u32::MAX).await;
+    let (mut second, second_id) = AgentClient::start_new(server, u32::MAX).await;
+    first.expect(VD_AGENT_ANNOUNCE_CAPABILITIES).await;
+    second.expect(VD_AGENT_ANNOUNCE_CAPABILITIES).await;
+    assert_eq!(
+        server.live_ids(),
+        vec![first_id, second_id],
+        "both clients hold the desktop"
+    );
+    ((first, first_id), (second, second_id))
+}
+
+/// Twice `size` in each direction: a size the desktop certainly does not
+/// have, so asking for it is a change rather than a query.
+fn doubled(size: Size) -> Size {
+    Size {
+        width: size.width * 2,
+        height: size.height * 2,
+    }
+}
+
+/// The `NOTIFY` messages read from `agent`'s main channel and not yet
+/// taken. A refused resize's `NOTIFY` is sent before the reply that
+/// answers the same request, so reading that reply has already read it;
+/// taking rather than peeking lets a test tell one request's
+/// notification from the next's.
+fn notifies(agent: &mut AgentClient) -> Vec<Notify> {
+    agent
+        .take_others()
+        .iter()
+        .filter(|message| message.header.message_type == main_server::NOTIFY)
+        .map(|message| Notify::decode(message.payload()).unwrap())
+        .collect()
+}
+
+/// Assert that `who` is sent no `NOTIFY` in [`QUIET`], reading what does
+/// arrive rather than concluding from a wait alone.
+async fn expect_no_notify(agent: &mut AgentClient, who: &str) {
+    agent.expect_quiet_for(QUIET).await;
+    let told = notifies(agent);
+    assert!(
+        told.is_empty(),
+        "{who} was sent {} NOTIFY: {told:?}",
+        told.len()
+    );
 }
 
 /// Two clients hold the desktop at once, each with its own main and
@@ -253,4 +318,469 @@ async fn a_shutdown_with_a_farewell_in_flight_finishes() {
         "the shutdown left the session that was saying goodbye"
     );
     assert!(server.live_ids().is_empty());
+}
+
+/// While two clients hold the desktop, a resize that would change its
+/// size is refused: the desktop keeps the size it had, the request is
+/// answered with an error, and a `NOTIFY` says why. The error reply is
+/// eight bytes of numbers and cannot carry a reason, so without the
+/// notice a user whose window will not resize has nothing to go on.
+///
+/// One resize request, because a refusal costs a resize token too and
+/// the burst is three: a fourth request within a couple of seconds would
+/// be refused by the throttle, which answers with the same error.
+#[tokio::test]
+async fn a_shared_desktop_refuses_a_resize_and_says_why() {
+    let server = TestServer::start_with_max_clients(2).await;
+    let ((mut first, _), (_second, _)) = two_agents(&server).await;
+    let before = server.platform.size().unwrap();
+    let wanted = doubled(before);
+
+    assert!(
+        !first.resize(wanted.width, wanted.height).await,
+        "the client was told its resize succeeded"
+    );
+    assert_eq!(
+        server.platform.size().unwrap(),
+        before,
+        "the desktop was resized while two clients held it"
+    );
+
+    let told = notifies(&mut first);
+    assert_eq!(
+        told.len(),
+        1,
+        "the client that asked was told {} times, not once",
+        told.len()
+    );
+    assert_eq!(told[0].severity_kind(), NotifySeverity::Warn);
+    assert_eq!(told[0].visibility_kind(), Some(SpiceVisibility::High));
+    let text = told[0].message_text();
+    assert!(
+        text.contains("2 clients") && text.contains("size is fixed"),
+        "the notice does not say the size is fixed while two clients share it: {text}"
+    );
+}
+
+/// Only the client that asked is told. Nothing happened to the other
+/// client's desktop, and a notification about a request it did not make
+/// is noise it cannot act on.
+///
+/// One resize request, to stay well inside the burst of three that the
+/// throttle allows, since a throttled refusal sends no `NOTIFY` and
+/// would make this pass for the wrong reason.
+#[tokio::test]
+async fn only_the_client_that_asked_is_told_the_size_is_fixed() {
+    let server = TestServer::start_with_max_clients(2).await;
+    let ((mut first, _), (mut second, _)) = two_agents(&server).await;
+    let wanted = doubled(server.platform.size().unwrap());
+
+    assert!(!first.resize(wanted.width, wanted.height).await);
+    assert_eq!(
+        notifies(&mut first).len(),
+        1,
+        "the client that asked was not told"
+    );
+
+    expect_no_notify(&mut second, "the client that did not ask").await;
+}
+
+/// A client asking for the size the desktop already has is not refused,
+/// however many clients hold it. Clients re-send their whole monitors
+/// configuration on every window event and on reconnect, so refusing
+/// those would tell a client off, repeatedly, for asking for what it
+/// already has. This is the case that fails if the rule looks only at
+/// how many clients are connected.
+///
+/// One resize request. An unchanged size is refunded, so it costs no
+/// token, but one request is all this needs either way.
+#[tokio::test]
+async fn two_clients_may_ask_for_the_size_the_desktop_has() {
+    let server = TestServer::start_with_max_clients(2).await;
+    let ((mut first, _), (mut second, _)) = two_agents(&server).await;
+    let size = server.platform.size().unwrap();
+
+    assert!(
+        first.resize(size.width, size.height).await,
+        "asking for the size the desktop has was refused"
+    );
+    assert_eq!(server.platform.size().unwrap(), size);
+    expect_no_notify(&mut first, "the client that asked for no change").await;
+    expect_no_notify(&mut second, "the other client").await;
+}
+
+/// The refusal is not permanent. Once the second client has gone, the
+/// next resize from the client that is left is applied: nothing restores
+/// a departed client's size, so a client re-sending its configuration on
+/// a window event or a reconnect is how the operator gets their size
+/// back, and it has to work.
+///
+/// Two resize requests in all, inside the burst of three, so the second
+/// one's outcome is the sharing rule's and not the throttle's.
+#[tokio::test]
+async fn a_resize_is_applied_once_the_second_client_has_gone() {
+    let server = TestServer::start_with_max_clients(2).await;
+    let ((mut first, first_id), (second, _)) = two_agents(&server).await;
+    let before = server.platform.size().unwrap();
+    let wanted = doubled(before);
+
+    assert!(
+        !first.resize(wanted.width, wanted.height).await,
+        "two clients hold the desktop, so this is refused"
+    );
+    assert_eq!(notifies(&mut first).len(), 1);
+    assert_eq!(server.platform.size().unwrap(), before);
+
+    // The second client closes its main channel, which ends its session.
+    drop(second);
+    wait_until("the second client's session ends", || {
+        server.live_ids() == vec![first_id]
+    })
+    .await;
+
+    assert!(
+        first.resize(wanted.width, wanted.height).await,
+        "the resize was still refused with one client left"
+    );
+    assert_eq!(
+        server.platform.size().unwrap(),
+        wanted,
+        "the desktop was not resized for the client that is left"
+    );
+}
+
+/// A client is told once per spell of being refused, not once per
+/// refused request: a window dragged across a shared desktop is a
+/// monitors configuration per step, and every one of them is refused, so
+/// a notification each would bury whatever else the client has to say.
+///
+/// Two resize requests, inside the burst of three, so both are refused
+/// for the sharing rule and neither for arriving too fast -- a throttled
+/// refusal is silent as well, and would make this pass for the wrong
+/// reason.
+#[tokio::test]
+async fn a_second_refused_resize_is_silent() {
+    let server = TestServer::start_with_max_clients(2).await;
+    let ((mut first, _), (_second, _)) = two_agents(&server).await;
+    let before = server.platform.size().unwrap();
+    let wanted = doubled(before);
+
+    assert!(!first.resize(wanted.width, wanted.height).await);
+    assert_eq!(
+        notifies(&mut first).len(),
+        1,
+        "the first refusal was not notified"
+    );
+
+    assert!(!first.resize(wanted.width + 8, wanted.height).await);
+    assert_eq!(
+        server.platform.size().unwrap(),
+        before,
+        "the desktop was resized while two clients held it"
+    );
+    expect_no_notify(&mut first, "a client that has already been told").await;
+}
+
+/// A clipboard message body, with the selection header ryll's
+/// capabilities ask for. The same helper `agent.rs` uses, since both
+/// files speak to the same two layouts and these clients announce
+/// `CLIPBOARD_SELECTION`.
+fn clip<T: ClipboardWireType>(message: &T) -> Vec<u8> {
+    let mut out = Vec::new();
+    message.write_with(&mut out, true);
+    out
+}
+
+/// A grab of `CLIPBOARD` offering text, which is what a client sends
+/// when its own clipboard has text to share.
+fn text_grab() -> ClipboardGrab {
+    ClipboardGrab {
+        selection: VD_AGENT_CLIPBOARD_SELECTION_CLIPBOARD,
+        types: vec![VD_AGENT_CLIPBOARD_UTF8_TEXT],
+    }
+}
+
+/// A request for `CLIPBOARD` as text.
+fn text_request() -> ClipboardRequest {
+    ClipboardRequest {
+        selection: VD_AGENT_CLIPBOARD_SELECTION_CLIPBOARD,
+        clipboard_type: VD_AGENT_CLIPBOARD_UTF8_TEXT,
+    }
+}
+
+/// `text` as `CLIPBOARD` data.
+fn text_data(text: &str) -> Clipboard {
+    Clipboard {
+        selection: VD_AGENT_CLIPBOARD_SELECTION_CLIPBOARD,
+        clipboard_type: VD_AGENT_CLIPBOARD_UTF8_TEXT,
+        data: text.as_bytes().to_vec(),
+    }
+}
+
+/// [`two_agents`] with each client's capabilities announced, since
+/// andris holds clipboard traffic back until a client has said which of
+/// the two clipboard layouts it speaks. The desktop has no text yet, so
+/// neither client has been offered anything.
+async fn two_clipboard_agents(server: &TestServer) -> (AgentClient, AgentClient) {
+    let ((mut first, _), (mut second, _)) = two_agents(server).await;
+    for agent in [&mut first, &mut second] {
+        agent
+            .send_agent(VD_AGENT_ANNOUNCE_CAPABILITIES, &body(&ryll_caps(0)))
+            .await;
+    }
+    (first, second)
+}
+
+/// The desktop's text is offered to every client, not to whichever one
+/// andris notices first: one capture, one clipboard, and a grab per
+/// session. Each client is also answered with the text, so what it is
+/// offered is text it can actually paste.
+#[tokio::test]
+async fn the_desktops_clipboard_text_is_offered_to_both_clients() {
+    let server = TestServer::start_with_max_clients(2).await;
+    let (mut first, mut second) = two_clipboard_agents(&server).await;
+    let copied = "copied on the desktop";
+
+    server.platform.copy_text(Some(copied));
+    for (agent, who) in [
+        (&mut first, "the first client"),
+        (&mut second, "the second client"),
+    ] {
+        let grab =
+            ClipboardGrab::decode_with(&agent.expect(VD_AGENT_CLIPBOARD_GRAB).await, true).unwrap();
+        assert_eq!(
+            grab.selection, VD_AGENT_CLIPBOARD_SELECTION_CLIPBOARD,
+            "{who}"
+        );
+        assert!(
+            grab.offers(VD_AGENT_CLIPBOARD_UTF8_TEXT),
+            "{who} was offered a clipboard with no text in it"
+        );
+        agent
+            .send_agent(VD_AGENT_CLIPBOARD_REQUEST, &clip(&text_request()))
+            .await;
+        let data = Clipboard::decode_with(&agent.expect(VD_AGENT_CLIPBOARD).await, true).unwrap();
+        assert_eq!(data.clipboard_type, VD_AGENT_CLIPBOARD_UTF8_TEXT, "{who}");
+        assert_eq!(
+            data.data,
+            copied.as_bytes(),
+            "{who} was answered with other text"
+        );
+    }
+}
+
+/// Send `text` from `client` as its clipboard, the way a client does:
+/// grab `CLIPBOARD` offering text, answer the request that comes back,
+/// and wait until the desktop holds it.
+async fn put_on_the_desktop(server: &TestServer, client: &mut AgentClient, text: &str) {
+    client
+        .send_agent(VD_AGENT_CLIPBOARD_GRAB, &clip(&text_grab()))
+        .await;
+    let request =
+        ClipboardRequest::decode_with(&client.expect(VD_AGENT_CLIPBOARD_REQUEST).await, true)
+            .unwrap();
+    assert_eq!(request.selection, VD_AGENT_CLIPBOARD_SELECTION_CLIPBOARD);
+    assert_eq!(request.clipboard_type, VD_AGENT_CLIPBOARD_UTF8_TEXT);
+    client
+        .send_agent(VD_AGENT_CLIPBOARD, &clip(&text_data(text)))
+        .await;
+
+    let platform = server.platform.clone();
+    let wanted = text.to_string();
+    wait_until("the client's text reaches the desktop", || {
+        platform.clipboard_set().unwrap().as_deref() == Some(wanted.as_str())
+    })
+    .await;
+}
+
+/// Text from one of two clients goes to the desktop, and does not come
+/// back to the client that sent it: andris records what crossed as it
+/// hands it over, so the sender is not offered its own text.
+///
+/// One resize request, which [`AgentClient::sync`] makes: an unchanged
+/// size is refunded, so it spends no resize token.
+#[tokio::test]
+async fn one_clients_clipboard_text_reaches_the_desktop_and_not_its_sender() {
+    let server = TestServer::start_with_max_clients(2).await;
+    let (mut first, _second) = two_clipboard_agents(&server).await;
+
+    put_on_the_desktop(&server, &mut first, "copied on the first client").await;
+    assert_eq!(
+        server.platform.clipboard_sets().unwrap(),
+        1,
+        "the text was put on the desktop more than once"
+    );
+
+    // The sender is sent no grab of its own text back. The sync answers
+    // after everything andris had to do, so the quiet is andris having
+    // nothing to say and not andris still working.
+    first.expect_quiet().await;
+    first.sync(&server).await;
+}
+
+/// Text one client puts on the desktop is not offered to the other
+/// client. The desktop reports the text its own programs copy, and
+/// andris is offered nothing when it is itself the one that set the
+/// text: the synthetic desktop reports the text another program had as
+/// gone, and the X11 desktop does the same when andris takes the
+/// selection. So the second client's clipboard keeps whatever it held,
+/// and only a program on the desktop copying something moves text
+/// between the two clients.
+///
+/// This pins what andris does today rather than what it should do; a
+/// change that made text cross between clients would turn this test
+/// around.
+#[tokio::test]
+async fn one_clients_clipboard_text_is_not_offered_to_the_other_client() {
+    let server = TestServer::start_with_max_clients(2).await;
+    let (mut first, mut second) = two_clipboard_agents(&server).await;
+
+    put_on_the_desktop(&server, &mut first, "copied on the first client").await;
+
+    // The second client asks the desktop for its text, as a client whose
+    // user pressed paste would, and is answered with none: it was never
+    // offered any, so andris holds none for it.
+    second
+        .send_agent(VD_AGENT_CLIPBOARD_REQUEST, &clip(&text_request()))
+        .await;
+    let data = Clipboard::decode_with(&second.expect(VD_AGENT_CLIPBOARD).await, true).unwrap();
+    assert_eq!(
+        data.clipboard_type,
+        VD_AGENT_CLIPBOARD_NONE,
+        "the second client was answered with text: {:?}",
+        String::from_utf8_lossy(&data.data)
+    );
+    assert!(data.data.is_empty());
+}
+
+/// The loop two clipboard bridges on one desktop would otherwise make:
+/// andris offers the desktop's text to both clients, each client's
+/// clipboard manager takes it and offers it back, and if andris took
+/// that back the text would cross again and again. It does not, because
+/// `offer` records the text as it offers it, so each agent recognises
+/// the text it handed out coming home.
+///
+/// Two resize requests per client, as [`AgentClient::sync`] makes one
+/// each time: an unchanged size is refunded, so neither spends a resize
+/// token and the throttle cannot answer in the sharing rule's place.
+#[tokio::test]
+async fn text_offered_to_two_clients_does_not_loop_back_to_the_desktop() {
+    let server = TestServer::start_with_max_clients(2).await;
+    let (mut first, mut second) = two_clipboard_agents(&server).await;
+    let copied = "copied on the desktop";
+
+    server.platform.copy_text(Some(copied));
+    first.expect(VD_AGENT_CLIPBOARD_GRAB).await;
+    second.expect(VD_AGENT_CLIPBOARD_GRAB).await;
+    assert_eq!(
+        server.platform.clipboard_sets().unwrap(),
+        0,
+        "offering the desktop's own text put it on the desktop"
+    );
+
+    for (agent, who) in [
+        (&mut first, "the first client"),
+        (&mut second, "the second client"),
+    ] {
+        agent
+            .send_agent(VD_AGENT_CLIPBOARD_GRAB, &clip(&text_grab()))
+            .await;
+        agent.expect(VD_AGENT_CLIPBOARD_REQUEST).await;
+        agent
+            .send_agent(VD_AGENT_CLIPBOARD, &clip(&text_data(copied)))
+            .await;
+        // A resize to the size the desktop has is answered after
+        // everything sent before it, so the clipboard message has been
+        // handled by the time the count is read.
+        agent.sync(&server).await;
+        assert_eq!(
+            server.platform.clipboard_sets().unwrap(),
+            0,
+            "the text andris offered {who} came back from it and crossed to the desktop again"
+        );
+    }
+}
+
+/// An inputs channel on `session`, with its `INIT` read, and the lock
+/// state that `INIT` told the client the desktop had.
+async fn open_inputs(server: &TestServer, session: u32) -> (TestClient, u16) {
+    let mut inputs = server.open(session, ChannelType::Inputs).await;
+    let message = inputs.recv().await;
+    assert_eq!(message.header.message_type, inputs_server::INIT);
+    let init = InputsInit::decode(message.payload()).unwrap();
+    (inputs, init.keyboard_modifiers)
+}
+
+/// Synchronise `modifiers` as a client does once, on connect.
+async fn send_modifiers(client: &mut TestClient, modifiers: u16) {
+    client
+        .send(
+            inputs_client::KEY_MODIFIERS,
+            &body(&KeyModifiers { modifiers }),
+        )
+        .await;
+}
+
+/// The desktop's lock keys.
+fn locks(server: &TestServer) -> LockState {
+    server.platform.platform().input.lock_state().unwrap()
+}
+
+/// The lock keys belong to whichever client synchronised last, and
+/// a client's state replaces the other's rather than merging with it:
+/// the second client here asks for Caps Lock alone, which turns off the
+/// Num Lock the first client had asked for. One desktop has one set of
+/// locks, so there is nothing else it could mean.
+///
+/// Neither channel is sent anything afterwards, and the locks stay where
+/// the second client put them: the clients synchronise once each and
+/// andris never asks again, so there is no exchange for two of them to
+/// fight over. That the clients themselves do not repeat their lock
+/// state is ryll's half of the claim, pinned by ryll's own tests at the
+/// revision andris builds against, and not observable from here.
+#[tokio::test]
+async fn the_client_that_synchronised_last_sets_the_locks() {
+    let server = TestServer::start_with_max_clients(2).await;
+    let (_first_main, first) = server.open_new_main().await;
+    let (_second_main, second) = server.open_new_main().await;
+    let (mut first_inputs, first_told) = open_inputs(&server, first).await;
+    let (mut second_inputs, second_told) = open_inputs(&server, second).await;
+    assert_eq!(first_told, 0, "the first client was told a lock was on");
+    assert_eq!(second_told, 0, "the second client was told a lock was on");
+
+    let first_wanted = LockState {
+        caps: false,
+        num: true,
+        scroll: false,
+    };
+    send_modifiers(&mut first_inputs, keyboard_modifiers::NUM_LOCK).await;
+    wait_until("the first client's locks reach the desktop", || {
+        locks(&server) == first_wanted
+    })
+    .await;
+
+    let second_wanted = LockState {
+        caps: true,
+        num: false,
+        scroll: false,
+    };
+    send_modifiers(&mut second_inputs, keyboard_modifiers::CAPS_LOCK).await;
+    wait_until("the second client's locks reach the desktop", || {
+        locks(&server) == second_wanted
+    })
+    .await;
+
+    assert!(
+        first_inputs.recv_within(QUIET).await.is_none(),
+        "the first client's idle inputs channel was sent something"
+    );
+    assert!(
+        second_inputs.recv_within(QUIET).await.is_none(),
+        "the second client's idle inputs channel was sent something"
+    );
+    assert_eq!(
+        locks(&server),
+        second_wanted,
+        "something undid the locks the client that synchronised last asked for"
+    );
 }

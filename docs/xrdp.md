@@ -291,12 +291,7 @@ visible to the other. This is what to expect.
   it synchronises. FreeRDP does so whenever its window takes the
   focus. Ryll does so when it connects, and sends Num Lock on and Caps
   Lock off. A lock set from one client therefore holds until the other
-  synchronises. Currently ryll also repeats that state when its inputs
-  channel has been idle for 10 seconds, so while a ryll client is
-  connected an idle desktop is put back to Num Lock on and Caps Lock
-  off after about 10 seconds, undoing a lock key pressed over RDP.
-  This is a known ryll gap,
-  [shakenfist/ryll#517](https://github.com/shakenfist/ryll/issues/517).
+  synchronises.
 - **A resize reaches SPICE as a new surface.** When the RDP client
   resizes the session, or reconnects with another size, the X server
   changes size and andris tells the SPICE client about a new surface of

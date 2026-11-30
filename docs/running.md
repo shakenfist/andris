@@ -446,6 +446,10 @@ line for a replacement gives both clients' addresses and ports, and
 the old session's `session ends` line says which address replaced
 it.
 
+Input from several clients interleaves in the desktop's queue in the
+order it arrives, as it already does between RDP and SPICE (see
+[xrdp.md](xrdp.md)).
+
 A session has at most one channel of each type: a new link of a type
 the session already has replaces, and closes, the old channel.
 
@@ -561,6 +565,17 @@ desktop's clipboard owner does not answer a request for its text within
 10 seconds, andris gives up on that fetch and offers the client
 nothing.
 
+**More than one client.** With more than one client connected, three
+rules apply. The desktop's text is offered to every client. A client's
+text goes to the desktop, and the last client to set it wins. Text
+does not come back to the client that sent it. There is one limit, and
+it will surprise anyone who assumes a shared clipboard: text one
+client copies does not reach the other client. Andris is not told
+about text it set on the desktop itself, so that text can be pasted on
+the desktop and in the client that copied it, and reaches a second
+client only once a program on the desktop copies something. This is
+[shakenfist/andris#128](https://github.com/shakenfist/andris/issues/128).
+
 **What the clipboard shares.** Because andris offers each copy as it
 is made, and ryll fetches what it is offered at once, every text copied
 on the desktop reaches the connected SPICE client whether or not anyone
@@ -604,6 +619,22 @@ desktop may be left part way rather than that it kept its size. The
 client gets the same error reply either way. RandR is optional:
 without it, or without RandR 1.2, andris still serves the desktop and
 refuses every resize in the same way.
+
+While more than one client holds the desktop its size is fixed, so
+that two windows of different sizes do not fight over it. A client
+that asks for a different size is refused with the same error reply,
+and is told why on its main channel with a notification. Only that
+client is told, not the other one, and it is told once per spell of
+being refused rather than once per request: the next resize that is
+applied ends the spell, so a refusal after that is notified again. A
+client that asks for the size the desktop already has is not refused,
+however many clients are connected, which is what a client re-sending
+its configuration on a window event is doing. When the other client
+leaves, the desktop keeps the size it had until the remaining client
+asks again, which it does on its next window event or when it
+reconnects. A refused resize counts against the allowance below, so a
+client that keeps asking runs into the same limit as one whose
+resizes are being applied.
 
 How often a client may resize is limited, because each resize
 reconfigures the operator's real screen and makes andris re-encode

@@ -517,7 +517,7 @@ mod tests {
             height: 64,
         })
         .unwrap();
-        let registry = SessionRegistry::new(NonZeroUsize::new(1).unwrap());
+        let registry = Arc::new(SessionRegistry::new(NonZeroUsize::new(1).unwrap()));
         let session = registry.begin("192.0.2.1:5900".parse().unwrap()).unwrap();
         let ctx = ChannelContext {
             session: session.clone(),
@@ -525,6 +525,7 @@ mod tests {
             caps: ClientCaps::default(),
             channel_id: 0,
             display: DisplayOptions::default(),
+            registry,
         };
         let (server_end, mut client) = tokio::io::duplex(64 * 1024);
         let task = tokio::spawn(run(ctx, ChannelConn::new(server_end, session.clone())));

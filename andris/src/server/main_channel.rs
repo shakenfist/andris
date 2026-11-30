@@ -71,7 +71,7 @@ pub const FAREWELL_TIMEOUT: Duration = Duration::from_secs(2);
 /// `SPICE_WARN_GENERAL` (spice-protocol's `spice/enums.h`), the only
 /// warning code SPICE defines: a `NOTIFY`'s `what` when its severity is
 /// warn.
-const SPICE_WARN_GENERAL: u32 = 0;
+pub(crate) const SPICE_WARN_GENERAL: u32 = 0;
 
 /// The channels `CHANNELS_LIST` offers, in order, when the platform has
 /// audio; without it, [`ChannelType::Playback`] is left out (see
@@ -165,7 +165,7 @@ pub async fn serve_reporting(
     stats_interval: Duration,
 ) -> Result<()> {
     let session = ctx.session.clone();
-    let mut agent = Agent::new(session.id(), &ctx.platform);
+    let mut agent = Agent::new(session.id(), &ctx.platform, ctx.registry.clone());
 
     let init = MainInit {
         session_id: session.id(),
@@ -377,15 +377,15 @@ mod tests {
             height: 16,
         })
         .unwrap();
-        let session = SessionRegistry::new(NonZeroUsize::new(1).unwrap())
-            .begin("192.0.2.1:5900".parse().unwrap())
-            .unwrap();
+        let registry = Arc::new(SessionRegistry::new(NonZeroUsize::new(1).unwrap()));
+        let session = registry.begin("192.0.2.1:5900".parse().unwrap()).unwrap();
         let ctx = ChannelContext {
             session: session.clone(),
             platform: platform.platform(),
             caps: ClientCaps::default(),
             channel_id: 0,
             display: DisplayOptions::default(),
+            registry,
         };
         let (server_end, mut client_end) = tokio::io::duplex(64 * 1024);
         let conn = ChannelConn::<MainOpcode>::new(server_end, session);
@@ -425,7 +425,7 @@ mod tests {
                 height: 16,
             })
             .unwrap();
-            let registry = SessionRegistry::new(NonZeroUsize::new(1).unwrap());
+            let registry = Arc::new(SessionRegistry::new(NonZeroUsize::new(1).unwrap()));
             let session = registry.begin("192.0.2.1:5900".parse().unwrap()).unwrap();
             let ctx = ChannelContext {
                 session: session.clone(),
@@ -433,6 +433,7 @@ mod tests {
                 caps: ClientCaps::default(),
                 channel_id: 0,
                 display: DisplayOptions::default(),
+                registry,
             };
             let (server_end, client) = tokio::io::duplex(capacity);
             let conn = ChannelConn::<MainOpcode>::new(server_end, session.clone());

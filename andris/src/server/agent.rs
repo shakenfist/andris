@@ -42,7 +42,13 @@
 //!   client's announcement, since their layout depends on it.
 //! - **Monitors config.** The first monitor's size goes to the platform's
 //!   [`DisplayControl`], and the client is told with `REPLY` whether it
-//!   was applied. A refusal is logged once per connection.
+//!   was applied. A refusal is logged once per connection. While more
+//!   than one client is connected the desktop's size is fixed: a config
+//!   that would change it is refused, and the client is told why with a
+//!   main-channel `NOTIFY`, once per spell of being refused. A config
+//!   asking for the size the desktop already has is applied however many
+//!   clients are connected, since that is all a client re-sending its
+//!   configuration on a window event is asking for.
 //! - **Clipboard.** The `CLIPBOARD` selection, as UTF-8 text, both ways.
 //!   Andris fetches eagerly: when the client grabs with text, andris asks
 //!   for it at once and puts it on the desktop; when the desktop's text
@@ -77,14 +83,17 @@ use shakenfist_spice_protocol::messages::vd_agent::{
     AnnounceCapabilities, Clipboard as ClipboardData, ClipboardGrab, ClipboardRelease,
     ClipboardRequest, ClipboardWireType, MonitorsConfig, VdAgentMessageHeader, VdAgentReply,
 };
-use shakenfist_spice_protocol::messages::{AgentTokens, WireType};
+use shakenfist_spice_protocol::messages::{AgentTokens, Notify, WireType};
+use shakenfist_spice_protocol::{NotifySeverity, SpiceVisibility};
 use tracing::{debug, info, warn};
 
 use super::channel::ChannelConn;
+use super::main_channel::SPICE_WARN_GENERAL;
 use super::opcodes::MainOpcode;
+use super::session::SessionRegistry;
 use crate::platform::{
-    Clipboard, ClipboardReceiver, DisplayControl, MAX_CLIPBOARD_TEXT, Platform, Resize, Size,
-    text_hash,
+    Clipboard, ClipboardReceiver, DisplayControl, DisplayGeometry, MAX_CLIPBOARD_TEXT, Platform,
+    Resize, Size, text_hash,
 };
 
 /// The agent chunks `MAIN_INIT` lets the client send before andris hands
@@ -350,6 +359,12 @@ impl Outgoing {
 pub struct Agent {
     session: u32,
     display_control: Arc<dyn DisplayControl>,
+    /// The desktop's size, read to tell a resize that would change it
+    /// from one that only asks for what it already has.
+    geometry: Arc<dyn DisplayGeometry>,
+    /// Every session the server holds, read only through
+    /// [`SessionRegistry::len`] to tell how many clients are connected.
+    registry: Arc<SessionRegistry>,
     /// The desktop's clipboard, or `None` with `--no-clipboard`.
     clipboard: Option<Arc<dyn Clipboard>>,
     /// The desktop's clipboard text, absent with `--no-clipboard`.
@@ -363,6 +378,20 @@ pub struct Agent {
     client_caps: Option<AnnounceCapabilities>,
     /// Whether a refused resize has been logged on this connection.
     refusal_logged: bool,
+    /// Whether a resize refused because other clients hold the desktop
+    /// has been logged at warning level on this connection.
+    sharing_logged: bool,
+    /// Whether the client has been told that the desktop's size is fixed
+    /// while others hold it, since the last resize that was applied.
+    ///
+    /// A client re-sends its whole monitors configuration on every window
+    /// event, so one notification per refusal would put one line in the
+    /// client's notification area per step of a window drag. Clearing it
+    /// on an applied resize instead gives one notification per spell
+    /// during which resizing does not work, which is what a user wants to
+    /// know; a client that tries again an hour later, after the other
+    /// client has come and gone and come back, is told again.
+    sharing_notified: bool,
     /// How many more resizes the client may ask for.
     resizes: ResizeBudget,
     /// Whether a resize refused for being too frequent has been logged at
@@ -379,11 +408,14 @@ pub struct Agent {
 }
 
 impl Agent {
-    /// The agent of session `session`, on `platform`'s desktop.
-    pub fn new(session: u32, platform: &Platform) -> Self {
+    /// The agent of session `session`, on `platform`'s desktop, with
+    /// `registry` to count the clients connected.
+    pub fn new(session: u32, platform: &Platform, registry: Arc<SessionRegistry>) -> Self {
         Self {
             session,
             display_control: platform.display_control.clone(),
+            geometry: platform.geometry.clone(),
+            registry,
             clipboard: platform.clipboard.clone(),
             desktop: platform.clipboard.as_ref().map(|c| c.changes()),
             window: ClientWindow::new(),
@@ -392,6 +424,8 @@ impl Agent {
             started: false,
             client_caps: None,
             refusal_logged: false,
+            sharing_logged: false,
+            sharing_notified: false,
             resizes: ResizeBudget::new(Instant::now()),
             throttle_logged: false,
             drop_logged: false,
@@ -446,7 +480,7 @@ impl Agent {
         self.window.take()?;
         for item in self.reassembler.push(chunk) {
             match item {
-                AgentStreamItem::Message(message) => self.handle(message).await?,
+                AgentStreamItem::Message(message) => self.handle(conn, message).await?,
                 AgentStreamItem::Oversized(header) if header.message_type == VD_AGENT_CLIPBOARD => {
                     warn!(
                         session = self.session,
@@ -580,11 +614,15 @@ impl Agent {
     }
 
     /// Handle one complete agent message from the client.
-    async fn handle(&mut self, message: AgentMessage) -> Result<()> {
+    async fn handle(
+        &mut self,
+        conn: &mut ChannelConn<MainOpcode>,
+        message: AgentMessage,
+    ) -> Result<()> {
         let AgentMessage { header, payload } = message;
         match header.message_type {
             VD_AGENT_ANNOUNCE_CAPABILITIES => self.announced(&payload),
-            VD_AGENT_MONITORS_CONFIG => self.monitors_config(&payload).await,
+            VD_AGENT_MONITORS_CONFIG => self.monitors_config(conn, &payload).await,
             VD_AGENT_CLIPBOARD_GRAB
             | VD_AGENT_CLIPBOARD
             | VD_AGENT_CLIPBOARD_REQUEST
@@ -645,7 +683,11 @@ impl Agent {
     }
 
     /// Apply a monitors config, and tell the client whether it was.
-    async fn monitors_config(&mut self, body: &[u8]) -> Result<()> {
+    async fn monitors_config(
+        &mut self,
+        conn: &mut ChannelConn<MainOpcode>,
+        body: &[u8],
+    ) -> Result<()> {
         let config = MonitorsConfig::decode(body).context("a malformed agent MONITORS_CONFIG")?;
         let applied = match requested_size(&config) {
             // The budget is spent here, in the arm, rather than in a
@@ -653,17 +695,30 @@ impl Agent {
             // reaches it, which a later arm or pattern could change.
             Ok(size) => {
                 if self.resizes.take(Instant::now()) {
-                    let outcome = self.resize(size).await;
-                    if outcome == Resized::Unchanged {
-                        // Several clients re-send their whole
-                        // configuration on every window event and on
-                        // reconnect. Asking for the size the desktop
-                        // already has is a RandR query and nothing else,
-                        // so charging for it would refuse such a client
-                        // its fourth identical request.
-                        self.resizes.refund();
+                    if self.others_hold_the_size(size).await {
+                        // Charged, though the desktop is not resized:
+                        // telling a resize that would change the size
+                        // from one that asks for what the desktop has
+                        // costs a size read, and a client sending
+                        // configurations as fast as the socket allows
+                        // would otherwise buy an unbounded number of
+                        // them. The budget is what paces that, as it
+                        // paces the resizes themselves.
+                        self.refuse_shared_resize(conn, size).await?;
+                        false
+                    } else {
+                        let outcome = self.resize(size).await;
+                        if outcome == Resized::Unchanged {
+                            // Several clients re-send their whole
+                            // configuration on every window event and on
+                            // reconnect. Asking for the size the desktop
+                            // already has is a RandR query and nothing
+                            // else, so charging for it would refuse such
+                            // a client its fourth identical request.
+                            self.resizes.refund();
+                        }
+                        outcome != Resized::Failed
                     }
-                    outcome != Resized::Failed
                 } else {
                     self.refuse_frequent_resize(size);
                     false
@@ -688,6 +743,96 @@ impl Agent {
         };
         self.queue(VD_AGENT_REPLY, &reply)?;
         Ok(())
+    }
+
+    /// Whether a resize to `size` has to be refused because other
+    /// clients are watching the same desktop.
+    ///
+    /// Two clients with differently-sized windows would otherwise fight
+    /// over the desktop's mode frame by frame, and a desktop that
+    /// thrashes is worse for both users than one that stays put. So while
+    /// more than one client is connected the size is whatever it was, and
+    /// the client is told why.
+    ///
+    /// A request for the size the desktop already has is not a change and
+    /// is not refused: clients re-send their whole monitors configuration
+    /// on every window event and on reconnect, and refusing those would
+    /// mean telling a client off, repeatedly, for asking for what it has.
+    /// That is the only reason the desktop's size is read here, so it is
+    /// read only once there is more than one client.
+    ///
+    /// The count is read as the request arrives, and a client that links
+    /// a moment later gets a desktop sized by someone else. Nothing is
+    /// broken by that: the desktop simply keeps a size, which is what
+    /// this rule is for. Holding the registry across the resize instead
+    /// would mean holding it across a call that blocks for as long as the
+    /// desktop takes to answer.
+    ///
+    /// An unreadable size refuses nothing. A desktop being resized can
+    /// fail a read, and a client that could not resize at all because
+    /// andris could not tell whether the size would change would be worse
+    /// off than one that resizes into the race above.
+    async fn others_hold_the_size(&self, size: Size) -> bool {
+        if self.registry.len() <= 1 {
+            return false;
+        }
+        let geometry = self.geometry.clone();
+        match tokio::task::spawn_blocking(move || geometry.size()).await {
+            Ok(Ok(current)) => current != size,
+            Ok(Err(error)) => {
+                debug!(
+                    session = self.session,
+                    error = format!("{error:#}"),
+                    "letting a resize to {size} through: the desktop's current size \
+                     cannot be read, so whether it would change is unknown"
+                );
+                false
+            }
+            Err(error) => {
+                debug!(
+                    session = self.session,
+                    error = %error,
+                    "letting a resize to {size} through: reading the desktop's current \
+                     size failed"
+                );
+                false
+            }
+        }
+    }
+
+    /// Say that a resize was refused because more than one client holds
+    /// the desktop, and tell the client so.
+    ///
+    /// Nothing is asked of the desktop, so the other client's screen is
+    /// left alone. The log line comes once per connection, like its
+    /// neighbours; the client is told once per spell of being refused,
+    /// which is what `sharing_notified` is for.
+    async fn refuse_shared_resize(
+        &mut self,
+        conn: &mut ChannelConn<MainOpcode>,
+        size: Size,
+    ) -> Result<()> {
+        let clients = self.registry.len();
+        if self.sharing_logged {
+            debug!(
+                session = self.session,
+                "refusing a resize to {size}: {clients} clients hold the desktop"
+            );
+        } else {
+            self.sharing_logged = true;
+            warn!(
+                session = self.session,
+                "refusing the client's resize to {size}: {clients} clients hold the \
+                 desktop, so it keeps its size until all but one disconnect, and the \
+                 client is sent an error (logged once per connection)"
+            );
+        }
+        if self.sharing_notified {
+            return Ok(());
+        }
+        self.sharing_notified = true;
+        let notify = shared_size_notify(conn.session().clock_ns(), clients);
+        conn.send_msg(MainOpcode::Notify, &notify).await
     }
 
     /// Say that a resize was refused for arriving too soon after others.
@@ -721,6 +866,11 @@ impl Agent {
                     session = self.session,
                     "resized the desktop to {size}, as the client asked"
                 );
+                // Resizing works again, so the next spell in which it
+                // does not is worth telling the client about. Only an
+                // applied resize clears this: one that failed or was
+                // refused leaves the client no better off than before.
+                self.sharing_notified = false;
                 Resized::Applied
             }
             Ok(Ok(Resize::Unchanged)) => {
@@ -1025,6 +1175,30 @@ impl Agent {
     }
 }
 
+/// The `NOTIFY` that tells a client its resize was refused because
+/// `clients` clients are watching the same desktop.
+///
+/// The `VD_AGENT_REPLY` error that goes with it is eight bytes of
+/// numbers and cannot carry a reason, and a client that shows the user
+/// nothing leaves them watching a desktop that will not resize with no
+/// way to find out why. Severity, visibility and `what` are those of the
+/// farewell a replaced client is sent, the only other `NOTIFY` andris
+/// sends: a warning the user should see, in the one warning code SPICE
+/// defines.
+fn shared_size_notify(timestamp: u64, clients: usize) -> Notify {
+    Notify {
+        timestamp,
+        severity: NotifySeverity::Warn as u32,
+        visibility: SpiceVisibility::High as u32,
+        what: SPICE_WARN_GENERAL,
+        message: format!(
+            "{clients} clients are sharing this desktop, so its size is fixed until all \
+             but one disconnect"
+        )
+        .into_bytes(),
+    }
+}
+
 /// `text` with each CRLF made LF.
 ///
 /// How long [`String::from_utf8_lossy`] would make `bytes`, without
@@ -1072,9 +1246,208 @@ fn lf_line_ends(text: Arc<str>) -> Arc<str> {
 
 #[cfg(test)]
 mod tests {
+    use std::num::NonZeroUsize;
+
+    use shakenfist_spice_protocol::messages::ReceiveBuffer;
     use shakenfist_spice_protocol::messages::vd_agent::MonConfig;
+    use tokio::io::{AsyncReadExt, DuplexStream};
 
     use super::*;
+    use crate::platform::synthetic::SyntheticPlatform;
+    use crate::server::opcodes::ServerOpcode;
+
+    /// An agent on a synthetic desktop, with the client end of its
+    /// channel for the test to read.
+    ///
+    /// The whole fixture is here rather than in the integration tests
+    /// because what these cases turn on -- how many sessions are live,
+    /// and whether the desktop's size was read -- is cheap to arrange
+    /// directly and expensive to arrange through two real clients.
+    struct Fixture {
+        platform: Arc<SyntheticPlatform>,
+        registry: Arc<SessionRegistry>,
+        agent: Agent,
+        conn: ChannelConn<MainOpcode>,
+        client: DuplexStream,
+    }
+
+    impl Fixture {
+        /// An agent for the first of `clients` sessions, on a desktop
+        /// that starts out `size`.
+        fn new(clients: usize, size: Size) -> Self {
+            let platform = SyntheticPlatform::new(size).unwrap();
+            let registry = Arc::new(SessionRegistry::new(
+                NonZeroUsize::new(clients).expect("a fixture needs a client"),
+            ));
+            let sessions: Vec<_> = (0..clients)
+                .map(|n| {
+                    let peer = format!("192.0.2.{}:5900", n + 1);
+                    registry.begin(peer.parse().unwrap()).unwrap()
+                })
+                .collect();
+            assert_eq!(registry.len(), clients, "every session is live");
+            let session = sessions[0].clone();
+            let agent = Agent::new(session.id(), &platform.platform(), registry.clone());
+            let (server_end, client) = tokio::io::duplex(64 * 1024);
+            let conn = ChannelConn::new(server_end, session);
+            Self {
+                platform,
+                registry,
+                agent,
+                conn,
+                client,
+            }
+        }
+
+        /// Hand the agent a monitors config asking for `size`.
+        async fn ask_for(&mut self, size: Size) {
+            let config = MonitorsConfig {
+                flags: 0,
+                monitors: vec![MonConfig {
+                    height: size.height,
+                    width: size.width,
+                    depth: 32,
+                    x: 0,
+                    y: 0,
+                }],
+                physical_sizes: Vec::new(),
+            };
+            let mut body = Vec::new();
+            config.write(&mut body);
+            self.agent
+                .monitors_config(&mut self.conn, &body)
+                .await
+                .unwrap();
+        }
+
+        /// The desktop's size now.
+        fn desktop(&self) -> Size {
+            DisplayGeometry::size(self.platform.as_ref()).unwrap()
+        }
+
+        /// Every message the channel wrote. Dropping the server end of
+        /// the pipe gives the read an end, so this takes the fixture.
+        async fn sent(self) -> Vec<Notify> {
+            let Self {
+                conn, mut client, ..
+            } = self;
+            drop(conn);
+            let mut bytes = Vec::new();
+            client.read_to_end(&mut bytes).await.unwrap();
+            let mut buf = ReceiveBuffer::new();
+            buf.extend_from_slice(&bytes);
+            let mut sent = Vec::new();
+            while let Some(message) = buf.take_message(1 << 20).unwrap() {
+                assert_eq!(
+                    message.header.message_type,
+                    MainOpcode::Notify.code(),
+                    "the agent sent the channel something other than NOTIFY"
+                );
+                sent.push(Notify::decode(message.payload()).unwrap());
+            }
+            sent
+        }
+    }
+
+    const SMALL: Size = Size {
+        width: 640,
+        height: 480,
+    };
+    const LARGE: Size = Size {
+        width: 1024,
+        height: 768,
+    };
+
+    #[tokio::test]
+    async fn a_second_client_fixes_the_desktops_size() {
+        let mut fixture = Fixture::new(2, SMALL);
+        fixture.ask_for(LARGE).await;
+        assert_eq!(fixture.desktop(), SMALL, "the desktop keeps its size");
+        let sent = fixture.sent().await;
+        assert_eq!(sent.len(), 1, "one NOTIFY, and only one");
+        let message = String::from_utf8(sent[0].message.clone()).unwrap();
+        assert!(
+            message.contains("2 clients") && message.contains("fixed"),
+            "the NOTIFY says why: {message}"
+        );
+        assert_eq!(sent[0].severity, NotifySeverity::Warn as u32);
+        assert_eq!(sent[0].visibility, SpiceVisibility::High as u32);
+        assert_eq!(sent[0].what, SPICE_WARN_GENERAL);
+    }
+
+    /// Clients re-send their whole monitors configuration on every
+    /// window event, so a request for the size the desktop already has
+    /// has to go through however many clients are connected: refusing it
+    /// would tell a client off, repeatedly, for asking for what it has.
+    #[tokio::test]
+    async fn asking_two_clients_desktop_for_the_size_it_has_is_not_refused() {
+        let mut fixture = Fixture::new(2, SMALL);
+        fixture.ask_for(SMALL).await;
+        assert_eq!(fixture.desktop(), SMALL);
+        assert!(fixture.sent().await.is_empty(), "nothing is sent");
+    }
+
+    #[tokio::test]
+    async fn one_client_may_still_resize_the_desktop() {
+        let mut fixture = Fixture::new(1, SMALL);
+        fixture.ask_for(LARGE).await;
+        assert_eq!(fixture.desktop(), LARGE, "the desktop was resized");
+        assert!(fixture.sent().await.is_empty(), "nothing is sent");
+    }
+
+    /// One notification per spell of being refused, not one per refusal:
+    /// a window being dragged across a shared desktop is a monitors
+    /// config per step, and every one of them is refused.
+    #[tokio::test]
+    async fn a_second_refusal_on_one_connection_is_silent() {
+        let mut fixture = Fixture::new(2, SMALL);
+        fixture.ask_for(LARGE).await;
+        fixture
+            .ask_for(Size {
+                width: 800,
+                height: 600,
+            })
+            .await;
+        fixture.ask_for(LARGE).await;
+        assert_eq!(fixture.desktop(), SMALL);
+        assert_eq!(fixture.sent().await.len(), 1, "one NOTIFY for three tries");
+    }
+
+    /// A client told once and then able to resize again is told again
+    /// when resizing next stops working: the notification says resizing
+    /// is not available now, not that it was not available once.
+    #[tokio::test]
+    async fn a_refusal_after_an_applied_resize_is_notified_again() {
+        let mut fixture = Fixture::new(2, SMALL);
+        fixture.ask_for(LARGE).await;
+        // As if the other client had gone.
+        for session in fixture.registry.sessions().into_iter().skip(1) {
+            fixture.registry.end(&session);
+        }
+        fixture.ask_for(LARGE).await;
+        assert_eq!(fixture.desktop(), LARGE, "one client, so it was applied");
+        // And as if it had come back.
+        fixture
+            .registry
+            .begin("192.0.2.9:5900".parse().unwrap())
+            .unwrap();
+        fixture.ask_for(SMALL).await;
+        assert_eq!(fixture.desktop(), LARGE, "and fixed again");
+        assert_eq!(fixture.sent().await.len(), 2, "told for each spell");
+    }
+
+    /// An unreadable size refuses nothing. A desktop being resized can
+    /// fail a size read, and a client that could not resize at all
+    /// because andris could not tell whether the size would change would
+    /// be worse off than one that resizes while another client watches.
+    #[tokio::test]
+    async fn an_unreadable_size_lets_a_resize_through() {
+        let mut fixture = Fixture::new(2, SMALL);
+        fixture.platform.fail_size_reads(1).unwrap();
+        fixture.ask_for(LARGE).await;
+        assert_eq!(fixture.desktop(), LARGE, "the resize was applied");
+        assert!(fixture.sent().await.is_empty(), "and nothing was sent");
+    }
 
     #[test]
     fn a_resize_burst_is_allowed_and_then_throttled() {

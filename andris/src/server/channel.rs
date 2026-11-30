@@ -31,7 +31,7 @@ use tracing::{debug, info, warn};
 
 use super::display::DisplayOptions;
 use super::opcodes::{AckedOpcode, ServerOpcode};
-use super::session::{ClosedFirst, Session};
+use super::session::{ClosedFirst, Session, SessionRegistry};
 use crate::platform::Platform;
 
 /// The ack window display and cursor ask for, as spice-server does.
@@ -116,6 +116,12 @@ pub struct ChannelContext {
     /// How a display channel paces its frames, and whether it may send
     /// JPEG.
     pub display: DisplayOptions,
+    /// Every session the server holds, so that a handler can tell how
+    /// many clients are connected. It is read only through
+    /// [`SessionRegistry::len`]: a handler that began or ended sessions
+    /// from inside a message would be deciding who is connected while
+    /// serving one of them.
+    pub registry: Arc<SessionRegistry>,
 }
 
 impl ChannelContext {

@@ -17,7 +17,7 @@ use std::io::Write;
 use std::net::{IpAddr, SocketAddr};
 use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use andris::config::Ticket;
 use andris::platform::synthetic::SyntheticPlatform;
@@ -360,12 +360,47 @@ impl TestServer {
         channel_type: ChannelType,
         channel_caps: u32,
     ) -> TestClient {
+        let opened = Instant::now();
         let mut client = TestClient::connect(self.addr()).await;
         let reply = client
             .link_with_caps(connection_id, channel_type, channel_caps)
             .await;
         assert_eq!(reply.error, SpiceError::Ok, "linking {channel_type:?}");
-        client.auth(ticket()).await.unwrap();
+        self.authenticate(client, channel_type, opened).await
+    }
+
+    /// Authenticate a linked channel, reporting what a refusal means.
+    ///
+    /// A secondary channel's session is looked up only after its ticket
+    /// has been read, and a session that has ended by then is refused
+    /// with the same `PermissionDenied` a wrong ticket gets. The ticket
+    /// here is never wrong, so the interesting case is the other one:
+    /// the open outlived the session's deadline. `opened` is when the
+    /// open began, and the live sessions say whether one is left, so a
+    /// failure says which of the two happened instead of leaving a bare
+    /// `PermissionDenied` to be guessed at.
+    async fn authenticate(
+        &self,
+        mut client: TestClient,
+        channel_type: ChannelType,
+        opened: Instant,
+    ) -> TestClient {
+        if let Err(error) = client.auth(ticket()).await {
+            let live = self.live_ids();
+            let took = opened.elapsed();
+            assert!(
+                !live.is_empty(),
+                "opening {channel_type:?} took {took:?} and was refused ({error}) with no \
+                 session left: the session passed its deadline during the open, which \
+                 nothing in a channel's handshake refreshes. The rig's deadline has to \
+                 exceed a whole open, and in a debug build an open is dominated by \
+                 generating the link reply's RSA key."
+            );
+            panic!(
+                "opening {channel_type:?} took {took:?} and was refused ({error}) \
+                 while sessions {live:?} were live"
+            );
+        }
         client
     }
 
@@ -380,6 +415,7 @@ impl TestServer {
         channel_caps: u32,
         recv_buffer: u32,
     ) -> TestClient {
+        let opened = Instant::now();
         let socket = TcpSocket::new_v4().unwrap();
         socket.set_recv_buffer_size(recv_buffer).unwrap();
         let tcp = tokio::time::timeout(WAIT, socket.connect(self.addr()))
@@ -395,8 +431,7 @@ impl TestServer {
             .link_with_caps(connection_id, channel_type, channel_caps)
             .await;
         assert_eq!(reply.error, SpiceError::Ok, "linking {channel_type:?}");
-        client.auth(ticket()).await.unwrap();
-        client
+        self.authenticate(client, channel_type, opened).await
     }
 
     /// A main channel, and the session it began.

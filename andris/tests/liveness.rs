@@ -31,10 +31,42 @@ const DEADLINE: Duration = Duration::from_secs(1);
 /// How many deadlines a client that is heard from must survive.
 const DEADLINES: u32 = 5;
 
+/// The deadline [`traffic_on_a_secondary_channel_keeps_the_session`]
+/// gives a session, which has to be far longer than [`DEADLINE`].
+///
+/// Nothing in a secondary channel's handshake refreshes the session's
+/// measure: `session.heard()` is reached only once the channel has been
+/// linked, its ticket read and its session looked up, and the lookup is
+/// what refuses a session that has already gone. So the whole open has
+/// to fit inside one deadline, and in a debug build the open is
+/// dominated by the RSA key generated for the link reply.
+///
+/// That open was measured at 174-516ms on an idle host, and the
+/// refusals separate cleanly on it: with a 1s deadline, every open
+/// slower than 1s was refused and every open faster than it was served.
+/// Five seconds covers every open seen at the load this suite actually
+/// runs under -- the whole file 40 times over in sequence, and eight
+/// copies of it at once on a 16-core host, were clean, where the 1s
+/// deadline failed 5 of those 24 concurrent runs.
+///
+/// It is a margin, not a guarantee: 24 copies at once have produced a
+/// single open of 5.4s, which this deadline still loses. No fixed
+/// deadline survives arbitrary load, so the rig reports an open's
+/// duration and whether a session was left when it refuses, and that
+/// report is what a future failure here should be read against.
+const OPEN_DEADLINE: Duration = Duration::from_secs(5);
+
+/// How many of [`OPEN_DEADLINE`] the secondary-channel test survives.
+/// Fewer than [`DEADLINES`], because each one is five times as long and
+/// the point is made by outliving the deadline more than once.
+const OPEN_DEADLINES: u32 = 2;
+
 /// How often a client that means to keep its session says something.
 ///
-/// A tenth of the deadline, so that the session is at risk only once a
-/// single send is late by nine times this gap. The deadline is measured
+/// A tenth of [`DEADLINE`], so that the session is at risk only once a
+/// single send is late by nine times this gap, and a fiftieth of
+/// [`OPEN_DEADLINE`], where the margin is wider still. The deadline is
+/// measured
 /// from the last message, not across a run of them, so what matters is
 /// the longest gap between two sends rather than how many were slow:
 /// one stalled sleep is enough if it stalls for long enough, and this
@@ -186,12 +218,14 @@ async fn a_client_that_keeps_answering_keeps_its_session() {
 /// is what counts.
 ///
 /// The one `PONG` is not what keeps the session: it starts the measure
-/// afresh so that opening the inputs channel, which generates an RSA key
-/// in a debug build, is not racing the first deadline. Everything the
-/// session survives after that is driven by the inputs channel alone.
+/// afresh before the inputs channel is opened. That open still has to
+/// finish inside a single deadline, because nothing within it refreshes
+/// the measure, which is why this test runs against [`OPEN_DEADLINE`]
+/// rather than [`DEADLINE`]. Everything the session survives after that
+/// is driven by the inputs channel alone.
 #[tokio::test]
 async fn traffic_on_a_secondary_channel_keeps_the_session() {
-    let server = TestServer::start_with_client_timeout(DEADLINE).await;
+    let server = TestServer::start_with_client_timeout(OPEN_DEADLINE).await;
     let (mut main, id) = server.open_main().await;
     let ping = opening_ping(&mut main).await;
     pong(&mut main, &ping).await;
@@ -208,7 +242,7 @@ async fn traffic_on_a_secondary_channel_keeps_the_session() {
     };
     let started = Instant::now();
     let mut sent = 0;
-    while started.elapsed() < DEADLINE * DEADLINES {
+    while started.elapsed() < OPEN_DEADLINE * OPEN_DEADLINES {
         inputs
             .send(inputs_client::MOUSE_POSITION, &body(&position))
             .await;

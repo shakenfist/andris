@@ -179,9 +179,11 @@ help:
 	@echo "  make lint-fix               - Run rustfmt and clippy with auto-fix"
 	@echo "  make clean                  - Remove build artifacts"
 
-# Build the devcontainer image
+# Build the devcontainer image. Through the retry wrapper, because the
+# base image comes from an upstream registry on every ephemeral CI
+# runner and one reset connection used to fail the job.
 devcontainer:
-	docker build -t $(ANDRIS_IMAGE) $(DEVCONTAINER_DIR)
+	./scripts/docker-build-retry.sh -t $(ANDRIS_IMAGE) $(DEVCONTAINER_DIR)
 
 # Create cargo cache directories
 $(CARGO_CACHE)/registry $(CARGO_CACHE)/git $(CARGO_CACHE)/ryll:

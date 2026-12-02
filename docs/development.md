@@ -45,6 +45,18 @@ make help       # list the targets
 `make devcontainer` builds the `andris-dev` image; the other targets
 depend on it.
 
+Every target and script that builds an image goes through
+[`scripts/docker-build-retry.sh`](https://github.com/shakenfist/andris/blob/develop/scripts/docker-build-retry.sh),
+which runs `docker build` again when it fails: three attempts, waiting
+five seconds and then ten. The CI runners are ephemeral, so each job
+pulls the base images again from their upstream registries and the
+images built on andris-dev run `apt-get`; one dropped connection used
+to fail the job, and in the merge queue that ejects the pull request.
+Every failure is retried, since the exit status does not say which were
+transient, so a genuinely broken Dockerfile takes fifteen seconds
+longer to report. `RETRIES` and `RETRY_DELAY` override the attempts and
+the first wait.
+
 ### The end-to-end test
 
 `make e2e` runs andris against a real X server and a real client.
@@ -463,6 +475,12 @@ hooks are:
   which runs `tools/release-version.sh check` against fixture
   `Cargo.toml` and `Cargo.lock` files. It runs only when one of the
   two scripts changes.
+- **The docker build retry wrapper**,
+  [`scripts/test-docker-build-retry.sh`](https://github.com/shakenfist/andris/blob/develop/scripts/test-docker-build-retry.sh),
+  which runs
+  [`scripts/docker-build-retry.sh`](https://github.com/shakenfist/andris/blob/develop/scripts/docker-build-retry.sh)
+  against a fake `docker` that fails as many times as each check asks
+  it to. It runs only when one of the two scripts changes.
 - **actionlint** over the workflows, using
   [`.github/actionlint.yaml`](https://github.com/shakenfist/andris/blob/develop/.github/actionlint.yaml)
   to declare the self-hosted runner labels in use.

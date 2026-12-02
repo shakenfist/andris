@@ -15,6 +15,13 @@ repos:
         language: script
         pass_filenames: false
         files: ^tools/(test-)?release-version\.sh$
+      # The docker build retry wrapper, against a fake docker.
+      - id: docker-build-retry
+        name: docker-build-retry.sh against a fake docker
+        entry: ./scripts/test-docker-build-retry.sh
+        language: script
+        pass_filenames: false
+        files: ^scripts/(test-)?docker-build-retry\.sh$
       # The source size ratchet, from shakenfist/development's
       # templates/source-size-ratchet/, kept byte-identical to the
       # template's copy of the script. The lint job in ci.yml runs

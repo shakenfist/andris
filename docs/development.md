@@ -404,6 +404,37 @@ every advisory ignore a URL and a rationale.
 [`.cargo/audit.toml`](https://github.com/shakenfist/andris/blob/develop/.cargo/audit.toml)
 repeats the same advisory ignores; change both together.
 
+### The source size ratchet
+
+A file that is already too long rarely got there in one pull request
+either, and the argument above applies again with the file as the unit.
+`tools/source-size-ratchet.py` lists every source file longer than
+1,500 lines in
+[`tools/source-size-baseline`](https://github.com/shakenfist/andris/blob/develop/tools/source-size-baseline)
+with its current length. A listed file may stay that long for ever. It
+may not grow, and no new file may cross the line, unless the pull
+request that does it also raises that file's entry by hand -- a
+one-line diff a reviewer cannot scroll past -- and says in its
+description why the file should grow rather than split. Two files are
+listed today, `server/agent.rs` and `server/updates/stream.rs`.
+
+Shrinking needs no edit at all: an entry higher than its file is noted
+and passes, and `tools/source-size-ratchet.py --update` tightens the
+baseline when you want it tightened. It never raises an entry, because
+that is the reviewable decision. Getting under the line by deleting a
+file's comments is not one of the fixes on offer.
+
+`tools/source-size-exclude` names the trees nobody reviews here, which
+is the generated keycode tables and nothing else: a file that is merely
+long belongs in the baseline, where its length is visible.
+
+The script is a byte-for-byte copy of
+[`templates/source-size-ratchet/`](https://github.com/shakenfist/development/tree/main/templates/source-size-ratchet)
+in shakenfist/development, as four of the release scripts are of their
+own template. Change it there and re-sync; its threshold is a constant
+rather than a flag so that one review of the template is a review of
+every copy.
+
 ## Pre-commit
 
 ```bash
@@ -418,6 +449,10 @@ hooks are:
   which calls `make lint` so the hook and the Makefile cannot drift.
   It runs only when a `.rs` file or a `Cargo.toml`/`Cargo.lock`
   changes.
+- **The source size ratchet**,
+  [`tools/source-size-ratchet.py`](https://github.com/shakenfist/andris/blob/develop/tools/source-size-ratchet.py),
+  described above. It always runs, since a source file, the baseline
+  and the exclude file can each change the verdict.
 - **The release version check's fixtures**,
   [`tools/test-release-version.sh`](https://github.com/shakenfist/andris/blob/develop/tools/test-release-version.sh),
   which runs `tools/release-version.sh check` against fixture

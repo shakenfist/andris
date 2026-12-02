@@ -46,6 +46,15 @@
 # - .github/exported-config/ is a snapshot of this repository's GitHub
 #   settings, written by the export workflow. It is a record of state
 #   configured in the GitHub UI, not an input to anything.
+# - tools/source-size-baseline is rewritten in full by
+#   `tools/source-size-ratchet.py --update`, so no mark on it would
+#   survive. The hand edits it does take -- raising an entry, or adding
+#   a file that has just crossed the threshold -- are one-line diffs
+#   reviewed in the pull request that makes them. Left in scope it would
+#   sit in the queue permanently stale. tools/source-size-exclude is the
+#   opposite case: hand-written reasoning about which trees nobody
+#   reviews here, so it is included, by a glob of its own since it has
+#   no extension for the glob list to catch.
 # - evdev_names.rs, testdata/*.names and qemu/qnums.rs are generated --
 #   the first two by scripts/gen-evdev-names.py from xkeyboard-config's
 #   keycode files, the third by scripts/gen-qemu-qnums.py from
@@ -164,6 +173,7 @@ include = [
     '*Makefile',
     '*Dockerfile',
     '.devcontainer/*',
+    'tools/source-size-exclude',
 ]
 exclude = [
     'docs/plans/*',
@@ -173,4 +183,5 @@ exclude = [
     'andris/src/platform/x11/evdev_names.rs',
     'andris/src/platform/x11/testdata/*.names',
     'andris/src/platform/qemu/qnums.rs',
+    'tools/source-size-baseline',
 ]

@@ -1,0 +1,14 @@
+# Generated source, excluded so it never enters
+# tools/source-size-baseline: a baseline entry is a statement that a
+# human chose to keep this file whole, and nobody chose the length of
+# a generator's output. The generators themselves are measured.
+#
+# The same files are excluded from human review tracking, for the same
+# reason; see .vscode/review-scope.toml.
+
+# Written by scripts/gen-evdev-names.py from xkeyboard-config's keycode
+# files.
+andris/src/platform/x11/evdev_names.rs
+
+# Written by scripts/gen-qemu-qnums.py from keycodemapdb.
+andris/src/platform/qemu/qnums.rs

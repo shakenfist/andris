@@ -376,6 +376,22 @@ environment to bound build parallelism on a small machine.
 not call `unwrap()`, while tests may (`clippy.toml` sets
 `allow-unwrap-in-tests`).
 
+`clippy::too_many_lines` is on for the workspace as well, so that a
+function growing past a length nobody chose is reported on the pull
+request that grows it rather than on none of them.
+[`clippy.toml`](https://github.com/shakenfist/andris/blob/develop/clippy.toml)
+sets the threshold to 100 lines -- clippy counts a function's lines
+with its blank and comment-only lines removed -- and records the
+distribution it was measured against, so the next person to change it
+can see what it was chosen for. A function that should stay long
+carries `#[expect(clippy::too_many_lines, reason = "...")]` saying why.
+`#[expect]` rather than `#[allow]`: rustc warns when an `expect` is
+unfulfilled, so the exemption goes when the function is shortened,
+while an `allow` would sit there licensing the function to grow back.
+Three functions carry one today -- the X11 backend's constructor, the
+SPICE link handshake, and the qemu backend's end-to-end test -- and
+each reason is beside the function it excuses.
+
 Dependencies are checked by `cargo deny` against
 [`deny.toml`](https://github.com/shakenfist/andris/blob/develop/deny.toml):
 a licence allowlist, yanked crates denied, and crates.io as the only

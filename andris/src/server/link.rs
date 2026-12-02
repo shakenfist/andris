@@ -220,6 +220,15 @@ where
 ///
 /// Refusals before the ticket is checked log at debug level only: an
 /// unauthenticated peer can provoke them as fast as it can connect.
+#[expect(
+    clippy::too_many_lines,
+    reason = "The SPICE link sequence, in the order the wire demands it, with \
+              each refusal beside the condition that provokes it and the \
+              comment explaining why that condition is checked where it is -- \
+              which is most of the length. Splitting the stages out would \
+              separate the refusals from their reasons, and the ordering \
+              between them is the security property this function carries."
+)]
 pub async fn handshake<S>(stream: &mut S, ctx: &HandshakeContext<'_>) -> Result<Option<Linked>>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send,

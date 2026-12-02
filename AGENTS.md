@@ -113,6 +113,12 @@ locally:
   checks them against `libpulse-sys`, a dev-dependency only.
 - **No `unwrap()` in production code.** `clippy::unwrap_used` is on
   for the workspace; tests may unwrap.
+- **No function over 100 lines without an `#[expect]`.**
+  `clippy::too_many_lines` is on for the workspace, with the threshold
+  and the measurement behind it in `clippy.toml`. A function that
+  should stay long carries `#[expect(clippy::too_many_lines, reason =
+  "...")]`, never an `#[allow]`, which rustc would never tell you had
+  gone stale.
 - **Commits go through `pre-commit run --all-files`.** Run it, and
   fix what it reports, before proposing a commit.
 - **Four of the release scripts in `tools/` are copies of the Rust

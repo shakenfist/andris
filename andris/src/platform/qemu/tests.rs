@@ -197,6 +197,16 @@ fn next_calls(calls: &Receiver<Call>, count: usize) -> Vec<Call> {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "One scenario against one fake qemu: sharing a screen, flushing \
+              damage, refusing a screen too short for its own geometry, \
+              refusing a pixel format, taking pixels in the message instead, \
+              an unaligned offset, and input. Every step asserts against the \
+              state the step before it left on that one fake, inside the \
+              block_on that owns its connections and channels, so the steps \
+              are not separable tests."
+)]
 fn a_fake_qemu_shares_its_screen_and_takes_input() {
     let (ours, theirs) = UnixStream::pair().unwrap();
     let (listener_sender, listeners) = mpsc::channel();

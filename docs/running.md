@@ -122,7 +122,21 @@ Andris must run as a user the X server will accept, which for an
 xrdp session is the session's user. The display comes from
 `--display`, or failing that `DISPLAY`; with neither, andris refuses
 to start. Authorisation uses the usual X mechanisms, so set
-`XAUTHORITY` if the session's cookie is not in `~/.Xauthority`.
+`XAUTHORITY` if the session's cookie is not in `~/.Xauthority`, which
+is read afresh on each attempt below, so a cookie written while andris
+waits is the one it uses.
+
+A display on this machine (`:10`, `unix:10` or `unix/:10`) that has not
+started yet is waited for rather than refused: andris logs one line
+saying so, repeats it once a minute, and connects as soon as the display
+appears, which is what makes starting andris before the session it
+exports harmless (see [xrdp.md](xrdp.md)). SIGINT or SIGTERM during the
+wait stops it with status 0, and nothing is listening on the SPICE port
+until the desktop is open. Everything else still refuses to start: a
+display that is there and will not have andris, one that fails the
+checks below, and a remote `host:N` display that cannot be reached. Run
+by hand with a display number that will never appear, andris therefore
+waits instead of exiting.
 
 To run andris as a service beside xrdp, see [xrdp.md](xrdp.md). To
 run it on a display and desktop it has to itself, see

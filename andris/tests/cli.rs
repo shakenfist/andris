@@ -4,10 +4,13 @@
 // allow-unwrap-in-tests covers only #[test] functions themselves.
 #![allow(clippy::unwrap_used)]
 
-use std::io::Write;
+use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::{Child, Command, Output, Stdio};
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use tempfile::NamedTempFile;
 
@@ -32,6 +35,110 @@ fn version_prints_banner_and_exits_successfully() {
     let stdout = String::from_utf8(output.stdout).unwrap();
     let expected = format!("andris {}\n", env!("CARGO_PKG_VERSION"));
     assert_eq!(stdout, expected);
+}
+
+/// A local display number nothing is serving, so that andris waits for
+/// it. Inside the devcontainer `make test` runs in there is no X server
+/// at all, but the number is checked rather than assumed, since these
+/// tests also run on a developer's host.
+fn absent_display() -> String {
+    for number in 70..100 {
+        if !Path::new(&format!("/tmp/.X11-unix/X{number}")).exists() {
+            return format!(":{number}");
+        }
+    }
+    panic!("every display from :70 to :99 has a socket");
+}
+
+/// Wait up to [`WAIT`] for `child` to stop, and say how it stopped.
+/// Kills it and fails if it does not.
+fn wait_for_exit(child: &mut Child, what: &str) -> std::process::ExitStatus {
+    let deadline = Instant::now() + WAIT;
+    while Instant::now() < deadline {
+        if let Some(status) = child.try_wait().unwrap() {
+            return status;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    let _ = child.kill();
+    panic!("andris did not {what} within {WAIT:?}");
+}
+
+/// How long any one wait in these tests may take.
+const WAIT: Duration = Duration::from_secs(20);
+
+/// Andris's user unit starts before the session's X server exists, so a
+/// display that is not there yet is waited for rather than a failure to
+/// restart into. The wait ends on SIGTERM, with status 0, so that
+/// systemd's stop is not taken for a failure.
+#[test]
+fn an_absent_local_display_is_waited_for_until_a_signal_ends_it() {
+    let ticket = ticket_file(b"waiting-for-a-display\n");
+    let display = absent_display();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_andris"))
+        .args([
+            "--ticket-file",
+            ticket.path().to_str().unwrap(),
+            "--display",
+            &display,
+        ])
+        .env_remove("DISPLAY")
+        .env_remove("RUST_LOG")
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("andris could not be run");
+
+    // The log, read on a thread of its own so that a line that never
+    // comes is a timeout here rather than a blocked test.
+    let stderr = child.stderr.take().unwrap();
+    let (lines, logged) = mpsc::channel();
+    thread::spawn(move || {
+        for line in BufReader::new(stderr).lines() {
+            let Ok(line) = line else { return };
+            if lines.send(line).is_err() {
+                return;
+            }
+        }
+    });
+
+    let mut said = None;
+    let deadline = Instant::now() + WAIT;
+    while said.is_none() && Instant::now() < deadline {
+        if let Ok(line) = logged.recv_timeout(Duration::from_millis(100))
+            && line.contains("waiting for X display")
+        {
+            said = Some(line);
+        }
+    }
+    let said = said.unwrap_or_else(|| {
+        let _ = child.kill();
+        panic!("andris logged no line about waiting for {display}");
+    });
+    assert!(
+        said.contains(&display),
+        "the line names the display: {said}"
+    );
+    assert!(
+        child.try_wait().unwrap().is_none(),
+        "andris exited instead of waiting for {display}"
+    );
+
+    // SIGTERM, as `systemctl --user stop` sends: status 0, which systemd
+    // does not restart.
+    //
+    // SAFETY-free: libc::kill is unsafe, which this crate denies, so the
+    // signal goes through kill(1), as a test may.
+    let killed = Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status()
+        .expect("kill could not be run");
+    assert!(killed.success(), "kill -TERM failed: {killed}");
+    let status = wait_for_exit(&mut child, "stop on SIGTERM");
+    assert_eq!(
+        status.code(),
+        Some(0),
+        "SIGTERM while waiting for a display stopped andris with {status}"
+    );
 }
 
 #[test]

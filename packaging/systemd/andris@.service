@@ -5,8 +5,10 @@
 [Unit]
 Description=Andris SPICE server for X display :%i
 Documentation=https://github.com/shakenfist/andris/blob/develop/docs/xrdp.md
-# Never give up restarting: the X server may not exist yet, or may be
-# between sessions.
+# Never give up restarting: the display may be between sessions, which
+# on a host where the user's systemd manager lingers can be any number
+# of times. A display that has not appeared yet is waited for in
+# andris, not restarted into.
 StartLimitIntervalSec=0
 
 [Service]

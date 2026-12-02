@@ -514,6 +514,43 @@ async fn resizes_past_the_burst_are_refused_without_touching_the_desktop() {
     );
 }
 
+/// A refused size is not dropped: the main channel applies it once the
+/// resize allowance refills, so a client that streams configurations
+/// while its window is dragged ends at the size it settled on rather than
+/// at the intermediate one that the last token bought. The arm that does
+/// it is in the main channel's select, so this waits for the real refill
+/// rather than driving the agent directly, as the agent's own tests do.
+#[tokio::test]
+async fn a_refused_resize_reaches_the_desktop_once_the_allowance_refills() {
+    let server = TestServer::start().await;
+    let mut agent = AgentClient::start(&server, u32::MAX).await;
+    agent.expect(VD_AGENT_ANNOUNCE_CAPABILITIES).await;
+
+    for width in [320, 400, 480] {
+        assert!(
+            agent.resize(width, 200).await,
+            "a {width} wide resize within the burst"
+        );
+    }
+    let settled = server.platform.size().unwrap();
+    assert!(!agent.resize(560, 200).await, "a resize past the burst");
+    assert_eq!(
+        server.platform.size().unwrap(),
+        settled,
+        "the refused size reached the desktop before the refill"
+    );
+
+    let wanted = Size {
+        width: 560,
+        height: 200,
+    };
+    let platform = server.platform.clone();
+    wait_until("the refused resize is applied", || {
+        platform.size().unwrap() == wanted
+    })
+    .await;
+}
+
 /// Several SPICE clients re-send their whole monitors configuration on
 /// every window event, and on reconnect. A request for the size the
 /// desktop already has reconfigures nothing and re-encodes nothing, so it

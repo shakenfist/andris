@@ -647,9 +647,14 @@ connection, so a client that relinks its main channel starts with a
 fresh three; a relink costs a full handshake, which is slower than the
 resizes it buys. A client that sends a configuration more
 than once as its window settles is unaffected. One that streams them
-while a window is dragged will have some refused, and the desktop
-then keeps the last size that was accepted rather than the last one
-asked for.
+while a window is dragged will have some refused, and the last size it
+was refused is applied once the allowance refills, so the desktop ends
+at the size the window settled on rather than at whichever intermediate
+size the last allowance bought. Only that one size waits, replaced by
+each later refusal, and a resize that is applied in the meantime
+discards it. The client is not told when it is applied: its request was
+answered with an error at the time, and the new size reaches it as any
+other resize does.
 
 ### Video streams
 

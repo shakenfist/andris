@@ -433,7 +433,12 @@ The script is a byte-for-byte copy of
 in shakenfist/development, as four of the release scripts are of their
 own template. Change it there and re-sync; its threshold is a constant
 rather than a flag so that one review of the template is a review of
-every copy.
+every copy. For the same reason there is no local harness over it, as
+there is over `tools/release-version.sh`: that script reads this
+repository's own version fields, so only a local fixture can pin its
+behaviour, while the ratchet has nothing repo-specific to pin and a
+test of it belongs beside the template. The template carries no test
+suite today, which is a gap there rather than here.
 
 ## Pre-commit
 

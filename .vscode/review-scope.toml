@@ -11,7 +11,11 @@
 # that the guide does not name: a file added later lands under a glob
 # at the end of the queue, so scope stays complete, and a renamed file
 # falls to the same globs, so a stale explicit path costs only its
-# position. Keep the explicit paths in step with the guide's headings.
+# position. A file the glob list cannot catch, having no extension,
+# needs an entry of its own; it goes after the globs rather than in the
+# explicit list, so that it queues where a glob would have put it
+# instead of among the reading guide's files.
+# Keep the explicit paths in step with the guide's headings.
 #
 # Rust, shell and Python are the executable artifacts, tests included:
 # much of andris's behaviour is pinned only by its tests, and

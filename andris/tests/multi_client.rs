@@ -21,7 +21,7 @@ use std::time::Duration;
 use andris::platform::{DisplayGeometry, Frame, LockState, Size};
 use shakenfist_spice_protocol::constants::vd_agent::{
     VD_AGENT_ANNOUNCE_CAPABILITIES, VD_AGENT_CLIPBOARD, VD_AGENT_CLIPBOARD_GRAB,
-    VD_AGENT_CLIPBOARD_NONE, VD_AGENT_CLIPBOARD_REQUEST, VD_AGENT_CLIPBOARD_SELECTION_CLIPBOARD,
+    VD_AGENT_CLIPBOARD_REQUEST, VD_AGENT_CLIPBOARD_SELECTION_CLIPBOARD,
     VD_AGENT_CLIPBOARD_UTF8_TEXT,
 };
 use shakenfist_spice_protocol::constants::{image_compression, keyboard_modifiers};
@@ -618,39 +618,124 @@ async fn one_clients_clipboard_text_reaches_the_desktop_and_not_its_sender() {
     first.sync(&server).await;
 }
 
-/// Text one client puts on the desktop is not offered to the other
-/// client. The desktop reports the text its own programs copy, and
-/// andris is offered nothing when it is itself the one that set the
-/// text: the synthetic desktop reports the text another program had as
-/// gone, and the X11 desktop does the same when andris takes the
-/// selection. So the second client's clipboard keeps whatever it held,
-/// and only a program on the desktop copying something moves text
-/// between the two clients.
-///
-/// This pins what andris does today rather than what it should do; a
-/// change that made text cross between clients would turn this test
-/// around.
+/// Text one client puts on the desktop is offered to the other client.
+/// The desktop cannot carry it there -- andris is not told about text it
+/// set itself, so the desktop reports the text another program had as
+/// gone -- and andris therefore hands it to the other sessions directly.
 #[tokio::test]
-async fn one_clients_clipboard_text_is_not_offered_to_the_other_client() {
+async fn one_clients_clipboard_text_is_offered_to_the_other_client() {
     let server = TestServer::start_with_max_clients(2).await;
     let (mut first, mut second) = two_clipboard_agents(&server).await;
 
     put_on_the_desktop(&server, &mut first, "copied on the first client").await;
 
-    // The second client asks the desktop for its text, as a client whose
-    // user pressed paste would, and is answered with none: it was never
-    // offered any, so andris holds none for it.
+    // The second client is offered the text, and answered with it when
+    // its user presses paste.
+    let grab =
+        ClipboardGrab::decode_with(&second.expect(VD_AGENT_CLIPBOARD_GRAB).await, true).unwrap();
+    assert_eq!(grab.selection, VD_AGENT_CLIPBOARD_SELECTION_CLIPBOARD);
+    assert_eq!(grab.types, vec![VD_AGENT_CLIPBOARD_UTF8_TEXT]);
+    second
+        .send_agent(VD_AGENT_CLIPBOARD_REQUEST, &clip(&text_request()))
+        .await;
+    let data = Clipboard::decode_with(&second.expect(VD_AGENT_CLIPBOARD).await, true).unwrap();
+    assert_eq!(data.clipboard_type, VD_AGENT_CLIPBOARD_UTF8_TEXT);
+    assert_eq!(data.data, b"copied on the first client");
+}
+
+/// A text standing on the desktop does not cost the crossing. Andris
+/// taking the clipboard for the copying client reports the desktop's own
+/// text gone, and whether the other client's agent sees that before or
+/// after the text it is offered is not fixed, so what that client ends
+/// up holding must not depend on it: it may be sent a release for the
+/// desktop's text first, but it holds the new text either way.
+#[tokio::test]
+async fn a_crossing_outlives_the_desktops_text_going_away() {
+    let server = TestServer::start_with_max_clients(2).await;
+    let (mut first, mut second) = two_clipboard_agents(&server).await;
+
+    server.platform.copy_text(Some("copied on the desktop"));
+    first.expect(VD_AGENT_CLIPBOARD_GRAB).await;
+    second.expect(VD_AGENT_CLIPBOARD_GRAB).await;
+
+    put_on_the_desktop(&server, &mut first, "copied on the first client").await;
+
+    second.expect_eventually(VD_AGENT_CLIPBOARD_GRAB).await;
     second
         .send_agent(VD_AGENT_CLIPBOARD_REQUEST, &clip(&text_request()))
         .await;
     let data = Clipboard::decode_with(&second.expect(VD_AGENT_CLIPBOARD).await, true).unwrap();
     assert_eq!(
-        data.clipboard_type,
-        VD_AGENT_CLIPBOARD_NONE,
-        "the second client was answered with text: {:?}",
-        String::from_utf8_lossy(&data.data)
+        data.clipboard_type, VD_AGENT_CLIPBOARD_UTF8_TEXT,
+        "the second client was left with no text"
     );
-    assert!(data.data.is_empty());
+    assert_eq!(data.data, b"copied on the first client");
+}
+
+/// The text goes to every other client, not to whichever andris reaches
+/// first, and the one that copied it is still not sent its own text
+/// back.
+#[tokio::test]
+async fn one_clients_text_reaches_both_the_other_clients() {
+    let server = TestServer::start_with_max_clients(3).await;
+    let (mut first, mut second) = two_clipboard_agents(&server).await;
+    let (mut third, _) = AgentClient::start_new(&server, u32::MAX).await;
+    third.expect(VD_AGENT_ANNOUNCE_CAPABILITIES).await;
+    third
+        .send_agent(VD_AGENT_ANNOUNCE_CAPABILITIES, &body(&ryll_caps(0)))
+        .await;
+
+    put_on_the_desktop(&server, &mut first, "copied on the first client").await;
+
+    for (client, who) in [(&mut second, "the second"), (&mut third, "the third")] {
+        let grab = ClipboardGrab::decode_with(&client.expect(VD_AGENT_CLIPBOARD_GRAB).await, true)
+            .unwrap();
+        assert_eq!(
+            grab.types,
+            vec![VD_AGENT_CLIPBOARD_UTF8_TEXT],
+            "{who} client was not offered the text"
+        );
+    }
+    first.expect_quiet().await;
+    first.sync(&server).await;
+}
+
+/// Text crossing between clients cannot loop. The client it is offered
+/// to may hand it straight back, as a clipboard manager that takes a
+/// grab and offers what it now holds does; andris recognises the text it
+/// offered coming home, so it is neither put on the desktop again nor
+/// crossed back to the client that copied it.
+#[tokio::test]
+async fn text_crossing_between_clients_does_not_loop() {
+    let server = TestServer::start_with_max_clients(2).await;
+    let (mut first, mut second) = two_clipboard_agents(&server).await;
+    let copied = "copied on the first client";
+
+    put_on_the_desktop(&server, &mut first, copied).await;
+    second.expect(VD_AGENT_CLIPBOARD_GRAB).await;
+
+    // The second client's clipboard manager offers the text back.
+    second
+        .send_agent(VD_AGENT_CLIPBOARD_GRAB, &clip(&text_grab()))
+        .await;
+    let request =
+        ClipboardRequest::decode_with(&second.expect(VD_AGENT_CLIPBOARD_REQUEST).await, true)
+            .unwrap();
+    assert_eq!(request.clipboard_type, VD_AGENT_CLIPBOARD_UTF8_TEXT);
+    second
+        .send_agent(VD_AGENT_CLIPBOARD, &clip(&text_data(copied)))
+        .await;
+
+    // Nothing comes back to either client, and the desktop was set once.
+    second.expect_quiet().await;
+    second.sync(&server).await;
+    first.expect_quiet().await;
+    first.sync(&server).await;
+    assert_eq!(
+        server.platform.clipboard_sets().unwrap(),
+        1,
+        "the text went to the desktop more than once"
+    );
 }
 
 /// The loop two clipboard bridges on one desktop would otherwise make:

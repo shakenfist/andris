@@ -237,6 +237,28 @@ impl AgentClient {
         message.payload
     }
 
+    /// The next agent message of `message_type`, skipping any that
+    /// arrive before it. For a case where andris may legitimately send
+    /// another message first and the order is not fixed; [`expect`]
+    /// is the one to use wherever it is.
+    ///
+    /// [`expect`]: AgentClient::expect
+    pub async fn expect_eventually(&mut self, message_type: u32) -> Vec<u8> {
+        let message = tokio::time::timeout(WAIT, async {
+            loop {
+                while let Some(message) = self.messages.pop_front() {
+                    if message.header.message_type == message_type {
+                        return message;
+                    }
+                }
+                self.next(WAIT).await.expect("no agent message arrived");
+            }
+        })
+        .await
+        .expect("no agent message of that type arrived");
+        message.payload
+    }
+
     /// Assert that no agent data arrives for [`QUIET`].
     pub async fn expect_quiet(&mut self) {
         self.expect_quiet_for(QUIET).await;

@@ -535,13 +535,17 @@ and every finding it raises.
 - **Clipboard text crossing from one client to another**,
   [shakenfist/andris#128](https://github.com/shakenfist/andris/issues/128),
   found while phase 3 confirmed the clipboard rules. Text copied in
-  one client reaches the desktop but not the other client, because
+  one client reached the desktop but not the other client, because
   andris is not told about text it set itself -- the platform
   clipboard's documented contract, which both backends implement
-  deliberately. Fixing it means an agent offering inbound text to
+  deliberately. Fixing it meant an agent offering inbound text to
   the other sessions directly, keeping the echo suppression that
-  stops N agents looping, so it is a mechanism rather than a
-  repair and was out of phase 3's scope.
+  stops N agents looping, so it was a mechanism rather than a
+  repair and was out of phase 3's scope. Since fixed outside this
+  plan, in a themed batch of clipboard fixes: each session now has a
+  mailbox of text the other clients copied. A client that connects
+  after a copy is still not offered that text, which is the limit
+  that remains.
 
 ### Bugs fixed during this work
 

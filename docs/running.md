@@ -583,16 +583,20 @@ desktop's clipboard owner does not answer a request for its text within
 10 seconds, andris gives up on that fetch and offers the client
 nothing.
 
-**More than one client.** With more than one client connected, three
+**More than one client.** With more than one client connected, four
 rules apply. The desktop's text is offered to every client. A client's
-text goes to the desktop, and the last client to set it wins. Text
-does not come back to the client that sent it. There is one limit, and
-it will surprise anyone who assumes a shared clipboard: text one
-client copies does not reach the other client. Andris is not told
-about text it set on the desktop itself, so that text can be pasted on
-the desktop and in the client that copied it, and reaches a second
-client only once a program on the desktop copies something. This is
-[shakenfist/andris#128](https://github.com/shakenfist/andris/issues/128).
+text goes to the desktop, and the last client to set it wins. A
+client's text is also offered to every *other* client, so a copy on one
+machine pastes on another; andris hands it to them itself, because the
+desktop cannot report back text andris put there. And text does not
+come back to the client that sent it. Text identical to what last
+crossed is not sent again, in any of those directions, so the text
+cannot go round between clients.
+
+One limit is worth knowing: a client that connects after another has
+copied is not offered that text. It is on the desktop's clipboard, so
+pasting on the desktop still works, and the next copy anywhere reaches
+it.
 
 **What the clipboard shares.** Because andris offers each copy as it
 is made, and ryll fetches what it is offered at once, every text copied

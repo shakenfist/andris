@@ -63,7 +63,10 @@
 //! [`SyntheticPlatform::refuse_resizes`] has made it refuse, as an X
 //! server that does not let clients resize it does.
 //! [`SyntheticPlatform::copy_text`] puts text on the clipboard as if
-//! another program had copied it, and reports it; text the server sets
+//! another program had copied it, and reports it once
+//! [`Clipboard::follow`] has been called; before that the text sits on
+//! the desktop unread, as a real desktop's does, and is reported when
+//! the first client asks for the clipboard. Text the server sets
 //! through [`Clipboard::set`] is kept for
 //! [`SyntheticPlatform::clipboard_set`] and is not reported back; it
 //! replaces what was copied, so `None` is reported in its place.
@@ -186,6 +189,13 @@ struct State {
     /// it has set any.
     clipboard_set: Option<Arc<str>>,
     clipboard_sets: u64,
+    /// Whether a client has asked for the clipboard, after which what is
+    /// copied on the desktop is reported.
+    clipboard_followed: bool,
+    /// What was copied on the desktop before the first client asked for
+    /// the clipboard, which is reported when one does. A real desktop's
+    /// clipboard owner holds it; nothing of it has been read.
+    clipboard_unread: Option<Arc<str>>,
 }
 
 /// The synthetic platform. Create it with [`SyntheticPlatform::new`] and
@@ -237,6 +247,8 @@ impl SyntheticPlatform {
                 holding_input: false,
                 clipboard_set: None,
                 clipboard_sets: 0,
+                clipboard_followed: false,
+                clipboard_unread: None,
             }),
             events: Mutex::new(VecDeque::new()),
             backlog: Backlog::new("synthetic"),
@@ -446,8 +458,21 @@ impl SyntheticPlatform {
     /// Put `text` on the clipboard, or empty it with `None`, as another
     /// program on the desktop would, and report it to
     /// [`Clipboard::changes`]. The same text again is reported again.
+    ///
+    /// Until [`Clipboard::follow`], the text is held unread instead: the
+    /// X11 backend converts nothing before a client asks for the
+    /// clipboard, and this backend reports nothing.
     pub fn copy_text(&self, text: Option<&str>) {
-        self.clipboard.send_replace(text.map(Arc::from));
+        let text = text.map(Arc::from);
+        let Ok(mut state) = self.state() else {
+            return;
+        };
+        if !state.clipboard_followed {
+            state.clipboard_unread = text;
+            return;
+        }
+        drop(state);
+        self.clipboard.send_replace(text);
     }
 
     /// The text the server last put on the clipboard with
@@ -707,6 +732,24 @@ impl DisplayControl for SyntheticPlatform {
 impl Clipboard for SyntheticPlatform {
     fn changes(&self) -> ClipboardReceiver {
         self.clipboard.subscribe()
+    }
+
+    /// Reports what [`SyntheticPlatform::copy_text`] held unread, as the
+    /// X11 backend fetches what the clipboard's owner holds when the
+    /// first client asks for it. Calling it again does nothing.
+    fn follow(&self) {
+        let Ok(mut state) = self.state() else {
+            return;
+        };
+        if state.clipboard_followed {
+            return;
+        }
+        state.clipboard_followed = true;
+        let unread = state.clipboard_unread.take();
+        drop(state);
+        if let Some(text) = unread {
+            self.clipboard.send_replace(Some(text));
+        }
     }
 
     /// Keeps the text for [`SyntheticPlatform::clipboard_set`], and does

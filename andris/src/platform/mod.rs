@@ -711,11 +711,31 @@ pub type ClipboardReceiver = watch::Receiver<Option<Arc<str>>>;
 /// text another program put there has gone.
 /// A program that copies the same text again is reported again, as a
 /// change to the same value.
+///
+/// Nothing is read from the desktop until [`Clipboard::follow`] is
+/// called, which is a client asking to share the clipboard. Until then
+/// the desktop's text is the desktop's: it is not converted, not held in
+/// andris's memory, and not fingerprinted in its log.
 pub trait Clipboard: Send + Sync {
     /// A receiver that holds the desktop's current text and sees every
     /// later change. Never blocks. Intermediate texts may be skipped;
     /// only the latest matters.
+    ///
+    /// Subscribing does not start reading the clipboard: until
+    /// [`Clipboard::follow`], the receiver holds `None` and never
+    /// changes.
     fn changes(&self) -> ClipboardReceiver;
+
+    /// Start reading the desktop's clipboard, because a client has asked
+    /// to share it. Never blocks, and calling it again does nothing: the
+    /// first call reads what the desktop holds now, and every later
+    /// change follows.
+    ///
+    /// Reading only on demand is what keeps the desktop's text out of a
+    /// network server with no client connected: the server calls this
+    /// once a client has presented its ticket, linked its main channel
+    /// and announced that it shares the clipboard, and never before.
+    fn follow(&self);
 
     /// Put `text` on the desktop's clipboard, for other programs to paste.
     /// Never blocks: the text is queued. An error means the clipboard can

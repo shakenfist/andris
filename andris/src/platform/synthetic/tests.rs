@@ -541,6 +541,7 @@ fn the_clipboard_reports_copies_and_keeps_what_is_set() {
         .expect("the synthetic platform shares a clipboard");
     let mut changes = clipboard.changes();
     assert!(changes.borrow_and_update().is_none());
+    clipboard.follow();
 
     platform.copy_text(Some("copied"));
     assert!(changes.has_changed().unwrap());
@@ -564,6 +565,63 @@ fn the_clipboard_reports_copies_and_keeps_what_is_set() {
     assert!(!changes.has_changed().unwrap(), "nothing more has gone");
 
     platform.copy_text(None);
+    assert!(changes.borrow_and_update().is_none());
+}
+
+/// The desktop's clipboard is not read until a client asks for it, which
+/// is what keeps the operator's text out of andris with nobody
+/// connected. What was copied before the ask is still on the desktop, so
+/// it is reported when the ask comes, as the X11 backend fetches
+/// whatever owns `CLIPBOARD` then.
+#[test]
+fn the_clipboard_reports_nothing_until_it_is_followed() {
+    let platform = SyntheticPlatform::new(SIZE).unwrap();
+    let clipboard = platform
+        .platform()
+        .clipboard
+        .expect("the synthetic platform shares a clipboard");
+    let mut changes = clipboard.changes();
+
+    platform.copy_text(Some("copied with nobody connected"));
+    platform.copy_text(Some("and again"));
+    assert!(
+        !changes.has_changed().unwrap(),
+        "the desktop's text was reported before a client asked for it"
+    );
+    assert!(changes.borrow_and_update().is_none());
+
+    clipboard.follow();
+    assert!(changes.has_changed().unwrap());
+    assert_eq!(
+        changes.borrow_and_update().as_deref(),
+        Some("and again"),
+        "what the desktop holds now, not what it held before"
+    );
+
+    // Asking again changes nothing, and following carries on.
+    clipboard.follow();
+    assert!(!changes.has_changed().unwrap());
+    platform.copy_text(Some("copied after"));
+    assert!(changes.has_changed().unwrap());
+    assert_eq!(changes.borrow_and_update().as_deref(), Some("copied after"));
+}
+
+/// Nothing held unread is reported by a follow that comes after the
+/// desktop's clipboard was emptied: `None` is the absence of text, not a
+/// text to report.
+#[test]
+fn a_clipboard_emptied_before_it_is_followed_reports_nothing() {
+    let platform = SyntheticPlatform::new(SIZE).unwrap();
+    let clipboard = platform
+        .platform()
+        .clipboard
+        .expect("the synthetic platform shares a clipboard");
+    let mut changes = clipboard.changes();
+
+    platform.copy_text(Some("copied with nobody connected"));
+    platform.copy_text(None);
+    clipboard.follow();
+    assert!(!changes.has_changed().unwrap());
     assert!(changes.borrow_and_update().is_none());
 }
 

@@ -613,6 +613,14 @@ impl Agent {
             .map(|caps| caps.has_capability(VD_AGENT_CAP_CLIPBOARD_SELECTION))
     }
 
+    /// Whether the client takes clipboard grabs, and so can be offered
+    /// the desktop's text at all. False until it has announced.
+    fn takes_clipboard_grabs(&self) -> bool {
+        self.client_caps
+            .as_ref()
+            .is_some_and(|caps| caps.has_capability(VD_AGENT_CAP_CLIPBOARD_BY_DEMAND))
+    }
+
     /// Handle one complete agent message from the client.
     async fn handle(
         &mut self,
@@ -674,7 +682,20 @@ impl Agent {
                 &capabilities(0, self.clipboard.is_some()),
             )?;
         }
-        // Clipboard messages can flow now; offer what the desktop holds.
+        // The first moment any of the desktop's text is wanted: this
+        // client has presented its ticket, linked its main channel and
+        // said that it takes clipboard grabs, so the desktop's clipboard
+        // is read from here on. Before it, andris read none of it. A
+        // client that takes no grabs is never offered text, so it does
+        // not start the reading either.
+        if self.takes_clipboard_grabs()
+            && let Some(clipboard) = self.clipboard.as_ref()
+        {
+            clipboard.follow();
+        }
+        // Clipboard messages can flow now; offer what the desktop holds,
+        // which is nothing until the read this announcement just started
+        // answers. The answer arrives as a change, and is offered then.
         let Some(desktop) = self.desktop.as_ref() else {
             return Ok(());
         };
@@ -1138,11 +1159,7 @@ impl Agent {
             );
             return Ok(());
         }
-        let by_demand = self
-            .client_caps
-            .as_ref()
-            .is_some_and(|caps| caps.has_capability(VD_AGENT_CAP_CLIPBOARD_BY_DEMAND));
-        if !by_demand {
+        if !self.takes_clipboard_grabs() {
             debug!(
                 session = self.session,
                 "the client does not take clipboard grabs; the desktop's text is not offered"

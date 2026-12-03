@@ -36,7 +36,8 @@
 
 use std::io::Write as _;
 use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, OnceLock};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use andris::platform::x11::{CaptureMethod, X11Options, X11Platform};
@@ -49,11 +50,12 @@ use x11rb::connection::Connection;
 use x11rb::protocol::Event;
 use x11rb::protocol::randr::ConnectionExt as _;
 use x11rb::protocol::xproto::{
-    self, AtomEnum, ConnectionExt as _, CreateGCAux, CreateWindowAux, SubwindowMode, Window,
-    WindowClass,
+    self, AtomEnum, ConnectionExt as _, CreateGCAux, CreateWindowAux, EventMask, SubwindowMode,
+    Window, WindowClass,
 };
 use x11rb::protocol::{res, shm as xshm};
 use x11rb::rust_connection::RustConnection;
+use x11rb::wrapper::ConnectionExt as _;
 
 /// Held by each test while it uses the display, which they cannot share:
 /// one resizes it under the other's captures.
@@ -605,6 +607,11 @@ impl Copier {
         let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
+            // xclip announces itself on stderr and counts the requests
+            // it serves there. Inherited, that lands in the middle of
+            // libtest's own lines, which makes a failure harder to read
+            // and stops anything parsing the test output.
+            .stderr(Stdio::null())
             .spawn()
             .unwrap();
         // Dropping stdin closes it, and xclip then takes the selection.
@@ -782,6 +789,7 @@ async fn copies_on_the_display_are_reported() {
     let _turn = DISPLAY_TURN.lock().await;
     let platform = X11Platform::connect(&display).unwrap();
     let mut changes = platform.changes();
+    platform.follow();
 
     let _first = Copier::new(&display, None, b"first copy");
     assert_eq!(reported(&mut changes).await.as_deref(), Some("first copy"));
@@ -824,6 +832,12 @@ async fn text_set_through_the_seam_is_pasted() {
 
     platform.set(Arc::from("café")).unwrap();
     pasted_eventually(&display, "café");
+    // Followed only now, with andris itself owning the selection, so
+    // that the assertion at the end -- that andris's own text is not
+    // reported back -- is about the contract rather than about nothing
+    // being read at all, and covers a client asking for the clipboard
+    // while andris holds it.
+    platform.follow();
     assert_eq!(paste(&display, "STRING").unwrap(), b"caf\xe9");
     assert_eq!(
         paste(&display, "text/plain;charset=utf-8").unwrap(),
@@ -907,6 +921,7 @@ async fn another_owner_takes_the_clipboard_from_andris() {
     let _turn = DISPLAY_TURN.lock().await;
     let platform = X11Platform::connect(&display).unwrap();
     let mut changes = platform.changes();
+    platform.follow();
 
     platform.set(Arc::from("andris's text")).unwrap();
     pasted_eventually(&display, "andris's text");
@@ -930,6 +945,128 @@ async fn another_owner_takes_the_clipboard_from_andris() {
     assert_eq!(reported(&mut changes).await, None);
     assert_eq!(paste(&display, "UTF8_STRING"), None);
     eprintln!("andris gave X display {display}'s clipboard up to another program");
+}
+
+/// The target an X password manager offers to mark its text a secret.
+/// Spelt out here rather than taken from andris, so that a test of
+/// andris honouring the convention cannot be satisfied by andris
+/// honouring some name of its own.
+const SECRET_HINT: &str = "x-kde-passwordManagerHint";
+
+/// A program that owns `CLIPBOARD` offering its text as `UTF8_STRING`
+/// *and* offering [`SECRET_HINT`], as an X password manager does for a
+/// password it has copied. `xclip` offers one target at a time, so this
+/// serves conversions itself, on a thread of its own, and records the
+/// targets it was asked for: a test can then say not only that andris
+/// reported no text, but that it never asked for any.
+struct SecretOwner {
+    stop: Arc<AtomicBool>,
+    asked: Arc<Mutex<Vec<String>>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl SecretOwner {
+    /// Take `CLIPBOARD` on `display`, serving `text` to whoever asks for
+    /// `UTF8_STRING`. Returns once the selection is held, so that a
+    /// platform started after it sees it as the owner.
+    fn new(display: &str, text: &str) -> Self {
+        let stop = Arc::new(AtomicBool::new(false));
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let (held, taken) = std::sync::mpsc::channel();
+        let thread = {
+            let (display, text) = (display.to_string(), text.to_string());
+            let (stop, asked) = (stop.clone(), asked.clone());
+            std::thread::spawn(move || {
+                let (conn, window, clipboard) = client(&display, "CLIPBOARD");
+                let intern = |name: &str| {
+                    conn.intern_atom(false, name.as_bytes())
+                        .unwrap()
+                        .reply()
+                        .unwrap()
+                        .atom
+                };
+                let targets = intern("TARGETS");
+                let utf8 = intern("UTF8_STRING");
+                let hint = intern(SECRET_HINT);
+                conn.set_selection_owner(window, clipboard, x11rb::CURRENT_TIME)
+                    .unwrap();
+                conn.flush().unwrap();
+                held.send(()).unwrap();
+                while !stop.load(Ordering::Acquire) {
+                    let Some(Event::SelectionRequest(request)) = conn.poll_for_event().unwrap()
+                    else {
+                        std::thread::sleep(Duration::from_millis(10));
+                        continue;
+                    };
+                    let name = conn
+                        .get_atom_name(request.target)
+                        .unwrap()
+                        .reply()
+                        .unwrap()
+                        .name;
+                    asked.lock().unwrap().push(String::from_utf8(name).unwrap());
+                    // TARGETS says the text is there and that it is a
+                    // secret; UTF8_STRING hands it over to anyone who
+                    // asks anyway.
+                    let property = if request.target == targets {
+                        conn.change_property32(
+                            xproto::PropMode::REPLACE,
+                            request.requestor,
+                            request.property,
+                            AtomEnum::ATOM,
+                            &[targets, utf8, hint],
+                        )
+                        .unwrap();
+                        request.property
+                    } else if request.target == utf8 {
+                        conn.change_property8(
+                            xproto::PropMode::REPLACE,
+                            request.requestor,
+                            request.property,
+                            utf8,
+                            text.as_bytes(),
+                        )
+                        .unwrap();
+                        request.property
+                    } else {
+                        x11rb::NONE
+                    };
+                    let notify = xproto::SelectionNotifyEvent {
+                        response_type: xproto::SELECTION_NOTIFY_EVENT,
+                        sequence: 0,
+                        time: request.time,
+                        requestor: request.requestor,
+                        selection: request.selection,
+                        target: request.target,
+                        property,
+                    };
+                    conn.send_event(false, request.requestor, EventMask::NO_EVENT, notify)
+                        .unwrap();
+                    conn.flush().unwrap();
+                }
+            })
+        };
+        taken.recv().unwrap();
+        Self {
+            stop,
+            asked,
+            thread: Some(thread),
+        }
+    }
+
+    /// The names of the targets andris has asked this owner for.
+    fn asked_for(&self) -> Vec<String> {
+        self.asked.lock().unwrap().clone()
+    }
+}
+
+impl Drop for SecretOwner {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
 }
 
 /// Whether `owner`, which owns a selection, is asked for it within
@@ -975,15 +1112,111 @@ async fn with_the_clipboard_off_andris_never_reads_it() {
         "andris asked for the clipboard with the clipboard off"
     );
 
-    // The same owner is asked as soon as a platform with the clipboard on
-    // starts, so the silence above was andris's, not the test's.
+    // With the clipboard on, the owner is still left alone until a
+    // client asks for the clipboard: the threads run, but nothing is
+    // converted. So the silence above is checked twice over.
     let on = X11Platform::connect(&display).unwrap();
     assert!(on.platform().clipboard.is_some());
     assert!(
-        asked_within(&owner, CLIPBOARD_BOUND),
-        "andris did not ask for the clipboard with the clipboard on"
+        !asked_within(&owner, Duration::from_secs(1)),
+        "andris asked for the clipboard before any client asked for it"
     );
-    eprintln!("with the clipboard off, andris left X display {display}'s alone");
+
+    // And the same owner is asked as soon as one does, so neither
+    // silence was the test's.
+    on.follow();
+    assert!(
+        asked_within(&owner, CLIPBOARD_BOUND),
+        "andris did not ask for the clipboard once a client asked for it"
+    );
+    eprintln!(
+        "with the clipboard off, and with it on but unasked for, andris left X display \
+         {display}'s alone"
+    );
+}
+
+/// A copy made while andris is running, but before any client has asked
+/// for the clipboard, is not read either: the gate is about every fetch,
+/// not only the one at startup. It is read when the ask comes.
+#[tokio::test]
+async fn a_copy_made_before_a_client_asks_is_read_only_once_one_does() {
+    let Some(display) = display() else {
+        return;
+    };
+    let _turn = DISPLAY_TURN.lock().await;
+    let platform = X11Platform::connect(&display).unwrap();
+    let mut changes = platform.changes();
+
+    let _copier = Copier::new(&display, None, b"copied before anyone asked");
+    // As long as `asked_within` gives andris to ask for a clipboard it
+    // is not following.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(
+        !changes.has_changed().unwrap(),
+        "a copy was read before any client asked for the clipboard"
+    );
+
+    platform.follow();
+    assert_eq!(
+        reported(&mut changes).await.as_deref(),
+        Some("copied before anyone asked")
+    );
+    eprintln!("a copy on X display {display} waited for a client to ask for it");
+}
+
+/// Text a password manager marked a secret is not read: andris asks for
+/// `TARGETS`, sees the hint, and asks for nothing else, so the password
+/// reaches neither andris's memory nor a client's clipboard.
+#[tokio::test]
+async fn text_marked_a_secret_is_not_read() {
+    let Some(display) = display() else {
+        return;
+    };
+    let _turn = DISPLAY_TURN.lock().await;
+    let secret = SecretOwner::new(&display, "hunter2");
+    let platform = X11Platform::connect(&display).unwrap();
+    let mut changes = platform.changes();
+    platform.follow();
+
+    // Asked for TARGETS, and then left alone. The bound is the one a
+    // copy is reported within, so the wait is as long as a test that
+    // expects text waits for it.
+    let start = Instant::now();
+    while start.elapsed() < CLIPBOARD_BOUND && secret.asked_for().is_empty() {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(
+        secret.asked_for(),
+        vec!["TARGETS".to_string()],
+        "andris asked the owner for more than its targets"
+    );
+    assert!(
+        changes.borrow_and_update().is_none(),
+        "the secret was offered to clients"
+    );
+    assert!(!changes.has_changed().unwrap());
+    drop(platform);
+
+    // The same owner, the same hint, and --share-clipboard-secrets: the
+    // text is read like any other, so the silence above was the hint's
+    // doing and not the owner's.
+    let sharing = X11Platform::connect_with(
+        &display,
+        X11Options {
+            clipboard_secrets: true,
+            ..X11Options::default()
+        },
+    )
+    .unwrap();
+    let mut changes = sharing.changes();
+    sharing.follow();
+    assert_eq!(reported(&mut changes).await.as_deref(), Some("hunter2"));
+    assert!(
+        secret.asked_for().contains(&"UTF8_STRING".to_string()),
+        "the text was reported without being asked for: {:?}",
+        secret.asked_for()
+    );
+    eprintln!("a secret copied on X display {display} was left unread");
 }
 
 #[tokio::test]
@@ -994,6 +1227,7 @@ async fn an_owner_that_never_answers_times_out_and_stalls_nothing() {
     let _turn = DISPLAY_TURN.lock().await;
     let platform = X11Platform::connect(&display).unwrap();
     let mut changes = platform.changes();
+    platform.follow();
     let copier = Copier::new(&display, None, b"before");
     assert_eq!(reported(&mut changes).await.as_deref(), Some("before"));
 

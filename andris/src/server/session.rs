@@ -33,6 +33,8 @@ use shakenfist_spice_protocol::{MOUSE_MODE_CLIENT, MOUSE_MODE_SERVER};
 use tokio::sync::watch;
 use tracing::info;
 
+use crate::platform::ClipboardReceiver;
+
 use super::link::ServedChannel;
 use super::stats::{Stats, StatsSnapshot};
 
@@ -164,6 +166,13 @@ pub struct Session {
     /// would make the channels wait on each other for a single store.
     last_heard: AtomicU64,
     mouse_mode: watch::Sender<MouseMode>,
+    /// Text another client put on the desktop's clipboard, for this
+    /// session's agent to offer its own client. Written by the other
+    /// sessions' agents and read only by this one's, and a `watch`
+    /// rather than a queue because only the latest text matters: a
+    /// clipboard holds one text, so a text not yet offered is replaced
+    /// rather than queued behind.
+    crossed: watch::Sender<Option<Arc<str>>>,
     cancel: Cancel,
     /// Fired once a new client replaces this session.
     replaced: Cancel,
@@ -190,6 +199,7 @@ impl Session {
             heard_from: tokio::time::Instant::now(),
             last_heard: AtomicU64::new(0),
             mouse_mode: watch::Sender::new(MouseMode::Client),
+            crossed: watch::Sender::new(None),
             cancel: Cancel::new(),
             replaced: Cancel::new(),
             secondary_closed: Cancel::new(),
@@ -199,6 +209,23 @@ impl Session {
             channels: Mutex::new(HashMap::new()),
             stats: Stats::default(),
         }
+    }
+
+    /// A receiver of text other clients put on the desktop's clipboard.
+    /// It sees only what crosses from now on, since `subscribe` marks
+    /// what was sent before it as seen: text that crossed before this
+    /// session began went to the clients that were connected then, and
+    /// is on the desktop for this one to paste rather than being
+    /// offered to it again.
+    pub fn crossings(&self) -> ClipboardReceiver {
+        self.crossed.subscribe()
+    }
+
+    /// Offer this session's client `text`, which another client put on
+    /// the desktop's clipboard. Never blocks, and replaces any text this
+    /// session's agent has not offered yet.
+    pub fn cross(&self, text: Arc<str>) {
+        self.crossed.send_replace(Some(text));
     }
 
     fn channels(&self) -> MutexGuard<'_, HashMap<ServedChannel, Arc<Cancel>>> {

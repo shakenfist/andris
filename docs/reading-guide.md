@@ -466,7 +466,11 @@ clipboard: the client's announcement is what starts andris reading the
 desktop's clipboard at all (`Clipboard::follow`), text is then fetched
 eagerly, compared with the last text that crossed in either direction
 to break loops between two clipboard bridges, and normalised to LF line
-ends before comparing because RDP carries CRLF. The module comment names the known gap in that comparison.
+ends before comparing because RDP carries CRLF. Look at
+`clipboard_changed()` and `Offer::from_client`: a client's text reaches
+the other clients through `Session::cross` rather than through the
+desktop, and the two sources arrive in no fixed order, so what the
+client ends up holding must not depend on which the agent sees first. The module comment names the known gap in that comparison.
 A monitors config resizes through `DisplayControl` on the blocking pool,
 and the main channel waits for the answer. `ResizeBudget` is consulted
 first, so a client that asks too often is refused before the desktop is

@@ -90,7 +90,7 @@ use tracing::{debug, info, warn};
 use super::channel::ChannelConn;
 use super::main_channel::SPICE_WARN_GENERAL;
 use super::opcodes::MainOpcode;
-use super::session::SessionRegistry;
+use super::session::{Session, SessionRegistry};
 use crate::platform::{
     Clipboard, ClipboardReceiver, DisplayControl, DisplayGeometry, MAX_CLIPBOARD_TEXT, Platform,
     Resize, Size, text_hash,
@@ -355,6 +355,29 @@ impl Outgoing {
     }
 }
 
+/// Which source of clipboard text [`Agent::clipboard_changed`] woke
+/// for, and so which of the two methods that offer it to call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClipboardChange {
+    /// A program on the desktop copied something, or the desktop's
+    /// clipboard is now empty.
+    Desktop,
+    /// Another client copied something, which andris has put on the
+    /// desktop's clipboard.
+    Crossed,
+}
+
+/// Wait for `receiver` to report a change, or for ever where there is
+/// none to come: no clipboard is shared, or the sender has gone.
+async fn reported(receiver: &mut Option<ClipboardReceiver>) {
+    let Some(receiver) = receiver else {
+        return std::future::pending().await;
+    };
+    if receiver.changed().await.is_err() {
+        std::future::pending::<()>().await;
+    }
+}
+
 /// One main channel's guest agent. See the module documentation.
 pub struct Agent {
     session: u32,
@@ -362,8 +385,9 @@ pub struct Agent {
     /// The desktop's size, read to tell a resize that would change it
     /// from one that only asks for what it already has.
     geometry: Arc<dyn DisplayGeometry>,
-    /// Every session the server holds, read only through
-    /// [`SessionRegistry::len`] to tell how many clients are connected.
+    /// Every session the server holds: [`SessionRegistry::len`] to tell
+    /// how many clients are connected, and [`SessionRegistry::sessions`]
+    /// to hand the others text this client copied.
     registry: Arc<SessionRegistry>,
     /// The desktop's clipboard, or `None` with `--no-clipboard`.
     clipboard: Option<Arc<dyn Clipboard>>,
@@ -402,17 +426,36 @@ pub struct Agent {
     drop_logged: bool,
     /// The last text that crossed the clipboard bridge, either way.
     last_crossed: Option<Arc<str>>,
-    /// The desktop text andris grabbed the client's clipboard with, while
-    /// that grab stands.
-    offered: Option<Arc<str>>,
+    /// What andris grabbed the client's clipboard with, while that grab
+    /// stands.
+    offered: Option<Offer>,
+    /// Text another client put on the desktop's clipboard, absent with
+    /// `--no-clipboard`. See [`Session::crossings`].
+    crossed: Option<ClipboardReceiver>,
+}
+
+/// Text andris has grabbed a client's clipboard with, and where it came
+/// from.
+#[derive(Debug, Clone)]
+struct Offer {
+    text: Arc<str>,
+    /// Whether another client copied it, rather than a program on the
+    /// desktop. The desktop never reports back text andris put on it, so
+    /// the desktop reporting no text does not mean this text has gone,
+    /// and must not withdraw it.
+    from_client: bool,
 }
 
 impl Agent {
-    /// The agent of session `session`, on `platform`'s desktop, with
-    /// `registry` to count the clients connected.
-    pub fn new(session: u32, platform: &Platform, registry: Arc<SessionRegistry>) -> Self {
+    /// The agent of `session`, on `platform`'s desktop, with `registry`
+    /// to count the clients connected and to reach the other sessions'.
+    pub fn new(
+        session: &Arc<Session>,
+        platform: &Platform,
+        registry: Arc<SessionRegistry>,
+    ) -> Self {
         Self {
-            session,
+            session: session.id(),
             display_control: platform.display_control.clone(),
             geometry: platform.geometry.clone(),
             registry,
@@ -431,6 +474,7 @@ impl Agent {
             drop_logged: false,
             last_crossed: None,
             offered: None,
+            crossed: platform.clipboard.is_some().then(|| session.crossings()),
         }
     }
 
@@ -517,18 +561,29 @@ impl Agent {
             .await
     }
 
-    /// Wait until the desktop's clipboard changes. Cancel-safe. Never
-    /// returns if the platform can no longer report changes.
-    pub async fn desktop_clipboard_changed(&mut self) {
-        let Some(desktop) = self.desktop.as_mut() else {
-            return std::future::pending().await;
-        };
-        if desktop.changed().await.is_err() {
-            std::future::pending::<()>().await;
+    /// Wait until there is clipboard text to offer the client: a change
+    /// to the desktop's clipboard, or text another client put on it.
+    /// Cancel-safe, since both arms are. Never returns with no clipboard
+    /// shared, nor once neither source can report again.
+    ///
+    /// The two sources are waited on together rather than as two arms of
+    /// the channel's own select, because each needs the agent mutably
+    /// and the channel can only borrow it once. Which is reported when
+    /// both have something is not fixed: the loser stays marked changed
+    /// and is reported next time round, and `Offer::from_client` is what
+    /// keeps the order from deciding what the client ends up holding.
+    pub async fn clipboard_changed(&mut self) -> ClipboardChange {
+        // Disjoint field borrows, so that both arms can be waited on.
+        let desktop = &mut self.desktop;
+        let crossed = &mut self.crossed;
+        tokio::select! {
+            () = reported(desktop) => ClipboardChange::Desktop,
+            () = reported(crossed) => ClipboardChange::Crossed,
         }
     }
 
-    /// Offer the client the desktop's clipboard as it is now.
+    /// Offer the client the desktop's clipboard as it is now. Only to
+    /// be called for [`ClipboardChange::Desktop`].
     pub async fn desktop_clipboard(&mut self, conn: &mut ChannelConn<MainOpcode>) -> Result<()> {
         // Only reached when desktop_clipboard_changed() woke, which with
         // no clipboard it never does.
@@ -542,7 +597,27 @@ impl Agent {
             hash = text.as_deref().map(text_hash),
             "the desktop's clipboard changed"
         );
-        self.offer(text)?;
+        self.offer(text, false)?;
+        self.flush(conn).await
+    }
+
+    /// Offer the client the text another client just put on the
+    /// desktop's clipboard. Only to be called for
+    /// [`ClipboardChange::Crossed`].
+    pub async fn crossed_clipboard(&mut self, conn: &mut ChannelConn<MainOpcode>) -> Result<()> {
+        // Only reached when crossed_clipboard_changed() woke, which with
+        // no clipboard it never does.
+        let Some(crossed) = self.crossed.as_mut() else {
+            return Ok(());
+        };
+        let text = crossed.borrow_and_update().clone();
+        debug!(
+            session = self.session,
+            bytes = text.as_ref().map_or(0, |text| text.len()),
+            hash = text.as_deref().map(text_hash),
+            "another client put text on the desktop's clipboard"
+        );
+        self.offer(text, true)?;
         self.flush(conn).await
     }
 
@@ -700,7 +775,7 @@ impl Agent {
             return Ok(());
         };
         let text = desktop.borrow().clone();
-        self.offer(text)
+        self.offer(text, false)
     }
 
     /// Apply a monitors config, and tell the client whether it was.
@@ -990,10 +1065,14 @@ impl Agent {
             VD_AGENT_CLIPBOARD_REQUEST => {
                 let request = ClipboardRequest::decode_with(body, has_selection)
                     .context("a malformed agent CLIPBOARD_REQUEST")?;
-                let text = self.offered.clone().filter(|_| {
-                    request.selection == VD_AGENT_CLIPBOARD_SELECTION_CLIPBOARD
-                        && request.clipboard_type == VD_AGENT_CLIPBOARD_UTF8_TEXT
-                });
+                let text = self
+                    .offered
+                    .as_ref()
+                    .map(|offer| offer.text.clone())
+                    .filter(|_| {
+                        request.selection == VD_AGENT_CLIPBOARD_SELECTION_CLIPBOARD
+                            && request.clipboard_type == VD_AGENT_CLIPBOARD_UTF8_TEXT
+                    });
                 // Before the text is copied into a body: a client asking
                 // again and again for large text it does not take would
                 // otherwise cost a copy of it each time, only to drop it.
@@ -1110,6 +1189,16 @@ impl Agent {
         let Some(clipboard) = self.clipboard.as_ref() else {
             return;
         };
+        // The desktop will not report this text back, since andris is
+        // not told about text it sets itself, so the other sessions are
+        // handed it directly. Each recognises the text it offers coming
+        // home, as it does for the desktop's, so N clients cannot pass
+        // one text around for ever.
+        for other in self.registry.sessions() {
+            if other.id() != self.session {
+                other.cross(text.clone());
+            }
+        }
         if let Err(error) = clipboard.set(text) {
             warn!(
                 session = self.session,
@@ -1121,13 +1210,24 @@ impl Agent {
 
     /// Offer the client the desktop's clipboard `text`, with LF line
     /// ends, unless it is the text that last crossed. `None` withdraws an
-    /// offer standing.
-    fn offer(&mut self, text: Option<Arc<str>>) -> Result<()> {
+    /// offer standing. `from_client` says whether another client copied
+    /// the text, rather than a program on the desktop.
+    fn offer(&mut self, text: Option<Arc<str>>, from_client: bool) -> Result<()> {
         let Some(has_selection) = self.has_selection() else {
             // Offered once the client announces its capabilities.
             return Ok(());
         };
         let Some(text) = text.filter(|text| !text.is_empty()) else {
+            // Another client's text is not withdrawn by the desktop
+            // having none: andris put that text on the desktop itself
+            // and is not told about text it set, so "the desktop has no
+            // text" is what taking the selection looks like from here,
+            // not the text having gone. Without this, which of the two
+            // clipboard sources the channel's select happened to poll
+            // first would decide whether the text reached the client.
+            if self.offered.as_ref().is_some_and(|offer| offer.from_client) {
+                return Ok(());
+            }
             if self.offered.take().is_some() {
                 let release = ClipboardRelease {
                     selection: VD_AGENT_CLIPBOARD_SELECTION_CLIPBOARD,
@@ -1186,7 +1286,7 @@ impl Agent {
         // crossed.
         if self.queue_clipboard(VD_AGENT_CLIPBOARD_GRAB, &grab, has_selection)? {
             self.last_crossed = Some(text.clone());
-            self.offered = Some(text);
+            self.offered = Some(Offer { text, from_client });
         }
         Ok(())
     }
@@ -1283,6 +1383,10 @@ mod tests {
     struct Fixture {
         platform: Arc<SyntheticPlatform>,
         registry: Arc<SessionRegistry>,
+        /// Every session the registry holds, the agent's first, so that
+        /// a test can hand the agent's session text another client
+        /// copied.
+        sessions: Vec<Arc<Session>>,
         agent: Agent,
         conn: ChannelConn<MainOpcode>,
         client: DuplexStream,
@@ -1304,16 +1408,41 @@ mod tests {
                 .collect();
             assert_eq!(registry.len(), clients, "every session is live");
             let session = sessions[0].clone();
-            let agent = Agent::new(session.id(), &platform.platform(), registry.clone());
+            let agent = Agent::new(&session, &platform.platform(), registry.clone());
             let (server_end, client) = tokio::io::duplex(64 * 1024);
             let conn = ChannelConn::new(server_end, session);
             Self {
                 platform,
                 registry,
+                sessions,
                 agent,
                 conn,
                 client,
             }
+        }
+
+        /// [`Fixture::new`] with the client's capabilities announced,
+        /// which is what makes andris read the desktop's clipboard and
+        /// offer the client text at all. `request` is zero in them, so
+        /// the announcement itself sends nothing back.
+        fn sharing_the_clipboard(clients: usize) -> Self {
+            let mut fixture = Self::new(clients, SMALL);
+            let mut body = Vec::new();
+            capabilities(0, true).write(&mut body);
+            fixture.agent.announced(&body).unwrap();
+            fixture
+        }
+
+        /// The text andris has grabbed the client's clipboard with, if
+        /// any: what it would answer the client's next paste with.
+        fn offered(&self) -> Option<Arc<str>> {
+            self.agent.offered.as_ref().map(|offer| offer.text.clone())
+        }
+
+        /// Hand the agent's session `text`, as another client's agent
+        /// does when its client copies.
+        fn crossed(&self, text: &str) {
+            self.sessions[0].cross(Arc::from(text));
         }
 
         /// Hand the agent a monitors config asking for `size`.
@@ -1364,6 +1493,70 @@ mod tests {
             }
             sent
         }
+    }
+
+    /// Another client's text is not withdrawn by the desktop having
+    /// none. Andris put that text on the desktop itself, and is not told
+    /// about text it sets, so the desktop reporting no text is what
+    /// taking the selection looks like from here rather than the text
+    /// having gone. The two reach the agent together and in no fixed
+    /// order, so if this withdrew, whichever the channel's select polled
+    /// first would decide whether the client kept the text.
+    #[tokio::test]
+    async fn the_desktop_having_no_text_does_not_withdraw_another_clients() {
+        let mut fixture = Fixture::sharing_the_clipboard(2);
+        fixture.crossed("copied on another client");
+        fixture
+            .agent
+            .crossed_clipboard(&mut fixture.conn)
+            .await
+            .unwrap();
+        assert_eq!(
+            fixture.offered().as_deref(),
+            Some("copied on another client"),
+            "the text another client copied was not offered"
+        );
+
+        fixture.platform.copy_text(None);
+        fixture
+            .agent
+            .desktop_clipboard(&mut fixture.conn)
+            .await
+            .unwrap();
+        assert_eq!(
+            fixture.offered().as_deref(),
+            Some("copied on another client"),
+            "the desktop having no text withdrew another client's"
+        );
+    }
+
+    /// The desktop's own text is still withdrawn when it goes, which is
+    /// what the rule above has to leave alone.
+    #[tokio::test]
+    async fn the_desktops_text_is_withdrawn_when_the_desktop_loses_it() {
+        let mut fixture = Fixture::sharing_the_clipboard(2);
+        fixture.platform.copy_text(Some("copied on the desktop"));
+        fixture
+            .agent
+            .desktop_clipboard(&mut fixture.conn)
+            .await
+            .unwrap();
+        assert_eq!(
+            fixture.offered().as_deref(),
+            Some("copied on the desktop"),
+            "the desktop's text was not offered"
+        );
+
+        fixture.platform.copy_text(None);
+        fixture
+            .agent
+            .desktop_clipboard(&mut fixture.conn)
+            .await
+            .unwrap();
+        assert!(
+            fixture.offered().is_none(),
+            "the desktop's own text was kept after the desktop lost it"
+        );
     }
 
     const SMALL: Size = Size {

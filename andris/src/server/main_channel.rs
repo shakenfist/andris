@@ -55,7 +55,7 @@ use shakenfist_spice_protocol::{
 use tokio::time::{Instant, MissedTickBehavior};
 use tracing::{debug, info};
 
-use super::agent::{AGENT_WINDOW, Agent};
+use super::agent::{AGENT_WINDOW, Agent, ClipboardChange};
 use super::channel::{ChannelConn, ChannelContext};
 use super::opcodes::MainOpcode;
 use super::session::{MouseMode, Session};
@@ -165,7 +165,7 @@ pub async fn serve_reporting(
     stats_interval: Duration,
 ) -> Result<()> {
     let session = ctx.session.clone();
-    let mut agent = Agent::new(session.id(), &ctx.platform, ctx.registry.clone());
+    let mut agent = Agent::new(&session, &ctx.platform, ctx.registry.clone());
 
     let init = MainInit {
         session_id: session.id(),
@@ -249,11 +249,14 @@ pub async fn serve_reporting(
             () = std::future::ready(()), if agent.owes_tokens() && !conn.has_unread() => {
                 agent.return_tokens(&mut conn).await?;
             }
-            () = agent.desktop_clipboard_changed() => {
+            change = agent.clipboard_changed() => {
                 if session.is_replaced() {
                     return farewell(&mut conn, &session).await;
                 }
-                agent.desktop_clipboard(&mut conn).await?;
+                match change {
+                    ClipboardChange::Desktop => agent.desktop_clipboard(&mut conn).await?,
+                    ClipboardChange::Crossed => agent.crossed_clipboard(&mut conn).await?,
+                }
             }
             _ = reports.tick() => {
                 let now = Instant::now();

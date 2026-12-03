@@ -240,6 +240,13 @@ pub struct Args {
     #[arg(long)]
     pub no_clipboard: bool,
 
+    /// Share text a password manager marked as a secret, which andris
+    /// otherwise does not read at all. Use it where pasting a password
+    /// copied in the session onto the client's own machine matters more
+    /// than keeping it off that machine.
+    #[arg(long, conflicts_with = "no_clipboard")]
+    pub share_clipboard_secrets: bool,
+
     /// The PulseAudio source to capture the desktop's sound from, for
     /// `--platform x11`. The default, @DEFAULT_MONITOR@, is the monitor of
     /// the session's default sink: whatever the desktop plays. PipeWire's
@@ -270,6 +277,34 @@ pub enum AudioConfig {
     /// The synthetic platform's tone: the default for `--platform
     /// synthetic`.
     Tone,
+}
+
+/// Whether the desktop's clipboard is shared with clients, and what of
+/// it. An enum rather than two flags so that "shared with secrets" and
+/// "not shared" cannot both be asked for; `--share-clipboard-secrets`
+/// conflicts with `--no-clipboard`, which is where that is refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClipboardConfig {
+    /// Nothing, in either direction: `--no-clipboard`.
+    Off,
+    /// Shared, as it is by default.
+    On {
+        /// Whether text the desktop's clipboard owner marked as a secret
+        /// is read and offered too: `--share-clipboard-secrets`.
+        secrets: bool,
+    },
+}
+
+impl ClipboardConfig {
+    /// Whether any clipboard is shared.
+    pub fn is_on(self) -> bool {
+        self != Self::Off
+    }
+
+    /// Whether text marked as a secret is shared, which `Off` never is.
+    pub fn secrets(self) -> bool {
+        self == Self::On { secrets: true }
+    }
 }
 
 /// The SPICE ticket. Its `Debug` output does not show it.
@@ -322,9 +357,8 @@ pub struct Config {
     /// for `--client-timeout 0`.
     pub client_timeout: Option<Duration>,
     pub audio: AudioConfig,
-    /// Whether to share the desktop's clipboard with clients. False for
-    /// `--no-clipboard`.
-    pub clipboard: bool,
+    /// What of the desktop's clipboard to share with clients.
+    pub clipboard: ClipboardConfig,
 }
 
 impl Args {
@@ -443,7 +477,13 @@ impl Args {
             client_timeout: (self.client_timeout != 0)
                 .then(|| Duration::from_secs(self.client_timeout)),
             audio,
-            clipboard: !self.no_clipboard,
+            clipboard: if self.no_clipboard {
+                ClipboardConfig::Off
+            } else {
+                ClipboardConfig::On {
+                    secrets: self.share_clipboard_secrets,
+                }
+            },
         })
     }
 }
@@ -1249,16 +1289,57 @@ mod tests {
     fn the_clipboard_is_shared_unless_no_clipboard_says_otherwise() {
         let ticket = ticket_file(b"secret", 0o600);
         let config = parse(&ticket, &[]).validate().unwrap();
-        assert!(config.clipboard, "shared by default");
+        assert_eq!(
+            config.clipboard,
+            ClipboardConfig::On { secrets: false },
+            "shared by default, and secrets are not"
+        );
         let config = parse(&ticket, &["--no-clipboard"]).validate().unwrap();
-        assert!(!config.clipboard);
+        assert_eq!(config.clipboard, ClipboardConfig::Off);
         // It stands alone, so it does not disturb sound either way.
         let config = parse_x11(&ticket, &["--no-clipboard"])
             .unwrap()
             .validate()
             .unwrap();
-        assert!(!config.clipboard);
+        assert_eq!(config.clipboard, ClipboardConfig::Off);
         assert_ne!(config.audio, AudioConfig::Off, "sound is untouched");
+    }
+
+    #[test]
+    fn share_clipboard_secrets_shares_them() {
+        let ticket = ticket_file(b"secret", 0o600);
+        let config = parse(&ticket, &["--share-clipboard-secrets"])
+            .validate()
+            .unwrap();
+        assert_eq!(config.clipboard, ClipboardConfig::On { secrets: true });
+        assert!(config.clipboard.is_on());
+        assert!(config.clipboard.secrets());
+        // Off is off, whatever is asked of the clipboard's contents.
+        assert!(!ClipboardConfig::Off.is_on());
+        assert!(!ClipboardConfig::Off.secrets());
+        assert!(!ClipboardConfig::On { secrets: false }.secrets());
+    }
+
+    /// Sharing secrets is a choice about what crosses a clipboard that is
+    /// shared, so asking for it with no clipboard at all is a
+    /// contradiction rather than a setting with no effect.
+    #[test]
+    fn no_clipboard_and_share_clipboard_secrets_conflict() {
+        let ticket = ticket_file(b"secret", 0o600);
+        let path = ticket.path().to_str().unwrap();
+        let message = Args::try_parse_from([
+            "andris",
+            "--ticket-file",
+            path,
+            "--platform",
+            "synthetic",
+            "--no-clipboard",
+            "--share-clipboard-secrets",
+        ])
+        .unwrap_err()
+        .to_string();
+        assert!(message.contains("--no-clipboard"), "{message}");
+        assert!(message.contains("--share-clipboard-secrets"), "{message}");
     }
 
     #[test]

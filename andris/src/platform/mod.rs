@@ -735,6 +735,12 @@ pub trait Clipboard: Send + Sync {
     /// network server with no client connected: the server calls this
     /// once a client has presented its ticket, linked its main channel
     /// and announced that it shares the clipboard, and never before.
+    ///
+    /// There is no way back: this is a latch, and nothing re-arms it
+    /// when the last client leaves, so the property holds before the
+    /// first client of a run and not after the last one. Re-arming it
+    /// is <https://github.com/shakenfist/andris/issues/140>, and takes
+    /// the session registry's lifecycle rather than this seam alone.
     fn follow(&self);
 
     /// Put `text` on the desktop's clipboard, for other programs to paste.

@@ -466,11 +466,14 @@ clipboard: the client's announcement is what starts andris reading the
 desktop's clipboard at all (`Clipboard::follow`), text is then fetched
 eagerly, compared with the last text that crossed in either direction
 to break loops between two clipboard bridges, and normalised to LF line
-ends before comparing because RDP carries CRLF. Look at
-`clipboard_changed()` and `Offer::from_client`: a client's text reaches
-the other clients through `Session::cross` rather than through the
-desktop, and the two sources arrive in no fixed order, so what the
-client ends up holding must not depend on which the agent sees first. The module comment names the known gap in that comparison.
+ends before comparing because RDP carries CRLF. The module comment
+names the known gap in that comparison. Look at `clipboard_changed()`
+and `Offer::from_client`: a client's text reaches the other clients
+through `Session::cross` rather than through the desktop, and the two
+sources arrive in no fixed order, so what the client ends up holding
+must not depend on which the agent sees first; a crossing read before
+the client has announced would have nowhere to be read from again, so
+it waits for the announcement instead.
 A monitors config resizes through `DisplayControl` on the blocking pool,
 and the main channel waits for the answer. `ResizeBudget` is consulted
 first, so a client that asks too often is refused before the desktop is
@@ -703,11 +706,10 @@ the clipboard, and the first ask queries the X server for the owner
 rather than trusting one remembered while nothing was followed. Look at
 `received()` for `TARGETS`: an owner that offers `PASSWORD_HINT` has
 marked its text a secret and is asked for nothing more. Look at "The
-event loop":
-the thread never waits on another client, keeps a deadline on every
-conversion and transfer, and a separate timer thread wakes it when one
-passes. Look at `acquire()`: the selection is taken with a server
-timestamp got from a zero-length property append, and checked
+event loop": the thread never waits on another client, keeps a deadline
+on every conversion and transfer, and a separate timer thread wakes it
+when one passes. Look at `acquire()`: the selection is taken with a
+server timestamp got from a zero-length property append, and checked
 afterwards. Andris's own text is never published back; taking the
 selection publishes `None`. Text either way is capped at
 `MAX_CLIPBOARD_TEXT`, and at most `MAX_TRANSFERS` large transfers out

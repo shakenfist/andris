@@ -884,6 +884,18 @@ impl ClipboardThread {
             return Ok(());
         }
         if event.property == NONE {
+            if fetch.target == self.atoms.targets {
+                // The secret hint is a target, so an owner that will not
+                // list its targets cannot be honoured and its text is
+                // fetched like any other. Said here, at the refusal
+                // itself, so that an operator asking later how a secret
+                // reached a client can see which path fetched it.
+                debug!(
+                    "the X clipboard's owner refused TARGETS, so its text is asked for \
+                     directly: a secret hint is one of those targets, so an owner that \
+                     lists none cannot have marked its text a secret in a way andris sees"
+                );
+            }
             return self.ask_next();
         }
         let (property, target) = (fetch.property, fetch.target);

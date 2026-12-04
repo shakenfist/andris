@@ -436,7 +436,7 @@ pub struct Agent {
 
 /// Text andris has grabbed a client's clipboard with, and where it came
 /// from.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 struct Offer {
     text: Arc<str>,
     /// Whether another client copied it, rather than a program on the
@@ -444,6 +444,20 @@ struct Offer {
     /// the desktop reporting no text does not mean this text has gone,
     /// and must not withdraw it.
     from_client: bool,
+}
+
+/// Shows the text as its hash and length, never its bytes, as every log
+/// line that mentions clipboard text does and as `Ticket` does for the
+/// ticket. A derived `Debug` would put a password in the log the first
+/// time anyone wrote `offer = ?self.offered`.
+impl std::fmt::Debug for Offer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Offer")
+            .field("hash", &text_hash(&self.text))
+            .field("bytes", &self.text.len())
+            .field("from_client", &self.from_client)
+            .finish()
+    }
 }
 
 impl Agent {
@@ -572,21 +586,39 @@ impl Agent {
     /// both have something is not fixed: the loser stays marked changed
     /// and is reported next time round, and `Offer::from_client` is what
     /// keeps the order from deciding what the client ends up holding.
+    ///
+    /// A crossing is not taken before the client has announced its
+    /// capabilities, because taking one is what would lose it: reading a
+    /// source marks it seen, and [`Agent::offer`] can send nothing until
+    /// the announcement says which of the two clipboard layouts the
+    /// client speaks. The two sources need different handling because
+    /// they hold different things. The desktop's channel holds a
+    /// standing text, which a client that links while it stands is owed
+    /// whenever it announces -- so [`Agent::announced`] reads it there,
+    /// as it must anyway, since subscribing marks what the desktop
+    /// already held as seen. A session's crossings deliberately carry
+    /// nothing from before the session began (see [`Session::crossings`])
+    /// and there is no record of them anywhere else, so a crossing taken
+    /// and dropped here would be gone for good; leaving it unread keeps
+    /// it pending until the announcement enables this arm. The desktop
+    /// arm carries no precondition, so the select always has one branch
+    /// enabled and cannot panic for having none.
     pub async fn clipboard_changed(&mut self) -> ClipboardChange {
+        let announced = self.has_selection().is_some();
         // Disjoint field borrows, so that both arms can be waited on.
         let desktop = &mut self.desktop;
         let crossed = &mut self.crossed;
         tokio::select! {
             () = reported(desktop) => ClipboardChange::Desktop,
-            () = reported(crossed) => ClipboardChange::Crossed,
+            () = reported(crossed), if announced => ClipboardChange::Crossed,
         }
     }
 
     /// Offer the client the desktop's clipboard as it is now. Only to
     /// be called for [`ClipboardChange::Desktop`].
     pub async fn desktop_clipboard(&mut self, conn: &mut ChannelConn<MainOpcode>) -> Result<()> {
-        // Only reached when desktop_clipboard_changed() woke, which with
-        // no clipboard it never does.
+        // Only reached when clipboard_changed() woke on this source,
+        // which with no clipboard it never does.
         let Some(desktop) = self.desktop.as_mut() else {
             return Ok(());
         };
@@ -603,10 +635,12 @@ impl Agent {
 
     /// Offer the client the text another client just put on the
     /// desktop's clipboard. Only to be called for
-    /// [`ClipboardChange::Crossed`].
+    /// [`ClipboardChange::Crossed`], which is only reported once the
+    /// client has announced: taking the text is what would lose it, so
+    /// the crossing waits instead. See [`Agent::clipboard_changed`].
     pub async fn crossed_clipboard(&mut self, conn: &mut ChannelConn<MainOpcode>) -> Result<()> {
-        // Only reached when crossed_clipboard_changed() woke, which with
-        // no clipboard it never does.
+        // Only reached when clipboard_changed() woke on this source,
+        // which with no clipboard it never does.
         let Some(crossed) = self.crossed.as_mut() else {
             return Ok(());
         };
@@ -1214,7 +1248,13 @@ impl Agent {
     /// the text, rather than a program on the desktop.
     fn offer(&mut self, text: Option<Arc<str>>, from_client: bool) -> Result<()> {
         let Some(has_selection) = self.has_selection() else {
-            // Offered once the client announces its capabilities.
+            // Nothing can be sent until the client has said which of the
+            // two clipboard layouts it speaks. The desktop's text is
+            // offered again from `announced()`, which re-reads it; a
+            // crossing cannot reach here at all before the
+            // announcement, since `clipboard_changed()` leaves it
+            // pending rather than taking it, there being nowhere to
+            // re-read it from.
             return Ok(());
         };
         let Some(text) = text.filter(|text| !text.is_empty()) else {
@@ -1557,6 +1597,30 @@ mod tests {
             fixture.offered().is_none(),
             "the desktop's own text was kept after the desktop lost it"
         );
+    }
+
+    /// Nothing logs an `Offer` today, and this is what keeps a line that
+    /// does from being a password in the log: the text is shown as the
+    /// same hash every other clipboard log line uses, never as itself.
+    /// Deriving `Debug` instead would compile and pass every other test.
+    #[test]
+    fn an_offers_debug_output_does_not_show_the_text() {
+        let secret = "correct horse battery staple";
+        let offer = Offer {
+            text: Arc::from(secret),
+            from_client: true,
+        };
+        let shown = format!("{offer:?}");
+        assert!(!shown.contains(secret), "the text itself is shown: {shown}");
+        assert!(
+            !shown.contains("horse"),
+            "part of the text is shown: {shown}"
+        );
+        assert!(
+            shown.contains(&text_hash(secret)),
+            "the hash every clipboard log line uses is not shown: {shown}"
+        );
+        assert!(shown.contains("from_client: true"), "{shown}");
     }
 
     const SMALL: Size = Size {

@@ -521,14 +521,32 @@ fn text_data(text: &str) -> Clipboard {
 /// andris holds clipboard traffic back until a client has said which of
 /// the two clipboard layouts it speaks. The desktop has no text yet, so
 /// neither client has been offered anything.
+///
+/// Each announcement asks for andris's in return, and the reply is read
+/// before the next step, so a caller knows the announcement has been
+/// handled rather than only sent: a copy on one client and an
+/// announcement on another are on separate connections, with no order
+/// between them, so a test that copies straight after announcing would
+/// otherwise be asserting on a race. Asking for the reply is the sync
+/// point rather than [`AgentClient::sync`] because it costs only the
+/// agent round trip the test is waiting on, with no resize request that
+/// the tests counting those would have to account for.
 async fn two_clipboard_agents(server: &TestServer) -> (AgentClient, AgentClient) {
     let ((mut first, _), (mut second, _)) = two_agents(server).await;
     for agent in [&mut first, &mut second] {
-        agent
-            .send_agent(VD_AGENT_ANNOUNCE_CAPABILITIES, &body(&ryll_caps(0)))
-            .await;
+        announce_clipboard(agent).await;
     }
     (first, second)
+}
+
+/// Announce `agent`'s clipboard capabilities and read andris's
+/// announcement back, which is what proves andris has handled them. See
+/// [`two_clipboard_agents`].
+async fn announce_clipboard(agent: &mut AgentClient) {
+    agent
+        .send_agent(VD_AGENT_ANNOUNCE_CAPABILITIES, &body(&ryll_caps(1)))
+        .await;
+    agent.expect(VD_AGENT_ANNOUNCE_CAPABILITIES).await;
 }
 
 /// The desktop's text is offered to every client, not to whichever one
@@ -681,9 +699,7 @@ async fn one_clients_text_reaches_both_the_other_clients() {
     let (mut first, mut second) = two_clipboard_agents(&server).await;
     let (mut third, _) = AgentClient::start_new(&server, u32::MAX).await;
     third.expect(VD_AGENT_ANNOUNCE_CAPABILITIES).await;
-    third
-        .send_agent(VD_AGENT_ANNOUNCE_CAPABILITIES, &body(&ryll_caps(0)))
-        .await;
+    announce_clipboard(&mut third).await;
 
     put_on_the_desktop(&server, &mut first, "copied on the first client").await;
 
@@ -698,6 +714,49 @@ async fn one_clients_text_reaches_both_the_other_clients() {
     }
     first.expect_quiet().await;
     first.sync(&server).await;
+}
+
+/// A crossing that arrives before the client has announced waits for the
+/// announcement rather than being lost.
+///
+/// A client can link its main channel and start its agent a while before
+/// it announces its clipboard capabilities, and andris can send it no
+/// clipboard message until it has. The desktop's clipboard recovers from
+/// that by itself -- its channel holds a standing text, which announcing
+/// re-reads -- but a crossing is an event, and a session's mailbox
+/// carries nothing from before the session began, so a crossing read
+/// during that window and dropped would be gone for good: on the desktop
+/// to paste there, but never reaching the client that was connecting.
+#[tokio::test]
+async fn text_crossing_before_a_client_announces_reaches_it_once_it_does() {
+    let server = TestServer::start_with_max_clients(2).await;
+    let ((mut first, _), (mut second, _)) = two_agents(&server).await;
+    // Only the first client announces, so the second is one andris
+    // cannot yet send anything to.
+    announce_clipboard(&mut first).await;
+    let copied = "copied before the second client announced";
+
+    put_on_the_desktop(&server, &mut first, copied).await;
+    second.expect_quiet().await;
+
+    // And now it can be sent something, which is the text it missed.
+    announce_clipboard(&mut second).await;
+    let grab = ClipboardGrab::decode_with(
+        &second.expect_eventually(VD_AGENT_CLIPBOARD_GRAB).await,
+        true,
+    )
+    .unwrap();
+    assert_eq!(
+        grab.types,
+        vec![VD_AGENT_CLIPBOARD_UTF8_TEXT],
+        "the crossing was dropped while the second client was still announcing"
+    );
+    second
+        .send_agent(VD_AGENT_CLIPBOARD_REQUEST, &clip(&text_request()))
+        .await;
+    let data = Clipboard::decode_with(&second.expect(VD_AGENT_CLIPBOARD).await, true).unwrap();
+    assert_eq!(data.clipboard_type, VD_AGENT_CLIPBOARD_UTF8_TEXT);
+    assert_eq!(data.data, copied.as_bytes());
 }
 
 /// Text crossing between clients cannot loop. The client it is offered

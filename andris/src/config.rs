@@ -241,9 +241,11 @@ pub struct Args {
     pub no_clipboard: bool,
 
     /// Share text a password manager marked as a secret, which andris
-    /// otherwise does not read at all. Use it where pasting a password
-    /// copied in the session onto the client's own machine matters more
-    /// than keeping it off that machine.
+    /// otherwise does not read at all, for `--platform x11`: no other
+    /// backend reads the hint, and they refuse it rather than ignore it.
+    /// Use it where pasting a password copied in the session onto the
+    /// client's own machine matters more than keeping it off that
+    /// machine.
     #[arg(long, conflicts_with = "no_clipboard")]
     pub share_clipboard_secrets: bool,
 
@@ -283,6 +285,8 @@ pub enum AudioConfig {
 /// it. An enum rather than two flags so that "shared with secrets" and
 /// "not shared" cannot both be asked for; `--share-clipboard-secrets`
 /// conflicts with `--no-clipboard`, which is where that is refused.
+/// `On { secrets: true }` only reaches a backend that can honour it,
+/// since [`Args::validate`] refuses the flag for any platform but X11.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClipboardConfig {
     /// Nothing, in either direction: `--no-clipboard`.
@@ -429,6 +433,20 @@ impl Args {
                 "--qmp {} names qemu's QMP socket, which only --platform qemu uses: leave --qmp \
                  out, or use --platform qemu",
                 qmp.display()
+            );
+        }
+
+        // Only the X11 backend reads a secret hint, so on any other
+        // platform the flag would parse and then do nothing; it is
+        // refused rather than ignored, as --audio-source is on a
+        // platform that cannot honour it, because an operator who asked
+        // for secrets to be shared and had the ask dropped would have no
+        // way to tell.
+        if self.share_clipboard_secrets && self.platform != PlatformKind::X11 {
+            bail!(
+                "--share-clipboard-secrets is about text an X clipboard owner marked a secret, \
+                 which only --platform x11 reads: leave --share-clipboard-secrets out, or use \
+                 --platform x11"
             );
         }
 
@@ -1308,7 +1326,11 @@ mod tests {
     #[test]
     fn share_clipboard_secrets_shares_them() {
         let ticket = ticket_file(b"secret", 0o600);
-        let config = parse(&ticket, &["--share-clipboard-secrets"])
+        // Under --platform x11, since that is the only backend that
+        // reads a secret hint and so the only one the flag is accepted
+        // for.
+        let config = parse_x11(&ticket, &["--share-clipboard-secrets"])
+            .unwrap()
             .validate()
             .unwrap();
         assert_eq!(config.clipboard, ClipboardConfig::On { secrets: true });
@@ -1350,6 +1372,20 @@ mod tests {
             .to_string();
         assert!(message.contains("--no-audio"), "{message}");
         assert!(message.contains("--audio-source"), "{message}");
+    }
+
+    /// A secret hint is something only the X11 backend can see, so a
+    /// platform that cannot see one refuses to be asked about secrets
+    /// rather than ignoring the ask, as it refuses `--audio-source` it
+    /// cannot honour. Silently dropping it would leave an operator who
+    /// asked for secrets to be shared with no way to tell that nothing
+    /// came of it.
+    #[test]
+    fn a_platform_that_reads_no_secret_hint_refuses_to_share_secrets() {
+        let ticket = ticket_file(b"secret", 0o600);
+        let message = error(parse(&ticket, &["--share-clipboard-secrets"]));
+        assert!(message.contains("--share-clipboard-secrets"), "{message}");
+        assert!(message.contains("--platform x11"), "{message}");
     }
 
     #[test]

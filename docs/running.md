@@ -69,7 +69,7 @@ andris --ticket-file PATH [options]
 | `--no-audio` | off | Capture no sound, and offer clients no playback channel (see [Audio](#audio)) |
 | `--audio-source NAME` | `@DEFAULT_MONITOR@` | The PulseAudio source to capture the desktop's sound from; used by `--platform x11`, and refused with `--no-audio` and with `--platform synthetic` |
 | `--no-clipboard` | off | Share no clipboard in either direction, and announce no clipboard capability (see [Clipboard](#clipboard)) |
-| `--share-clipboard-secrets` | off | Read and share text a password manager marked as a secret, which andris otherwise leaves on the desktop; refused with `--no-clipboard` (see [Clipboard](#clipboard)) |
+| `--share-clipboard-secrets` | off | Read and share text a password manager marked as a secret, which andris otherwise leaves on the desktop; used by `--platform x11`, and refused with `--no-clipboard` and with any other platform (see [Clipboard](#clipboard)) |
 
 `andris --help` prints the same list. Logs go to stderr at `info`
 level; set `RUST_LOG` (for example `RUST_LOG=andris=debug`) to
@@ -614,6 +614,15 @@ fingerprinted in its log. The first client to announce starts the
 reading, which then continues for as long as andris runs, and that
 first read is of whatever is on the clipboard then -- so text copied
 before anyone connected does reach the first client that does.
+
+That is a latch, and it does not re-arm: once a client has asked, andris
+goes on reading every copy made on the desktop after every client has
+disconnected, and the last text read stays in its memory until another
+copy replaces it. So "not read with no client connected" holds before the
+first client of andris's run, and not after the last one leaves; restart
+andris to get it back. Re-arming the latch when the last sharing client
+goes is
+[shakenfist/andris#140](https://github.com/shakenfist/andris/issues/140).
 
 **Text a password manager marked as a secret.** Several X password
 managers -- KeePassXC among them -- offer an `x-kde-passwordManagerHint`

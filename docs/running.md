@@ -122,9 +122,12 @@ Andris must run as a user the X server will accept, which for an
 xrdp session is the session's user. The display comes from
 `--display`, or failing that `DISPLAY`; with neither, andris refuses
 to start. Authorisation uses the usual X mechanisms, so set
-`XAUTHORITY` if the session's cookie is not in `~/.Xauthority`, which
-is read afresh on each attempt below, so a cookie written while andris
-waits is the one it uses.
+`XAUTHORITY` if the session's cookie is not in `~/.Xauthority`. It is
+read afresh on each attempt below, so a cookie written while the display
+is still absent is the one andris uses; a display that is already
+listening and refuses andris's credentials is a display that is there,
+though, so that exits rather than waiting for a cookie, and systemd
+restarts into it.
 
 A display on this machine (`:10`, `unix:10` or `unix/:10`) that has not
 started yet is waited for rather than refused: andris logs one line

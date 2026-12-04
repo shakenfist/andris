@@ -146,8 +146,13 @@ export COMPOSE_FILE=$demo/docker-compose.yml:$here/kerbside-lane/compose.overrid
 export KERBSIDE_LANE_SOURCES=$run/sources.yaml
 export KERBSIDE_SOURCE=kerbside==$KERBSIDE_VERSION
 
+# Kept as an array as well as a function, so that the build can be run
+# through scripts/docker-build-retry.sh, which takes a command rather
+# than wrapping a shell function.
+compose_args=(compose --project-directory "$demo")
+
 compose() {
-    docker compose --project-directory "$demo" "$@"
+    docker "${compose_args[@]}" "$@"
 }
 
 token=
@@ -249,9 +254,13 @@ EOF
 
 compose config --quiet
 
-# 2. Build with the network up, then start on the internal network.
+# 2. Build with the network up, then start on the internal network. The
+# build is retried, as every other image build here is: it pulls the
+# demo's base images from upstream registries and installs packages on
+# top, which is what one dropped connection used to fail a job with
+# (shakenfist/andris#84), and this lane is a required check.
 say "building the demo's images"
-compose build --quiet
+"$here/docker-build-retry.sh" "${compose_args[@]}" build --quiet
 say "starting the stack on its internal network"
 if ! timeout "$UP_BOUND" docker compose --project-directory "$demo" up -d --no-build --wait; then
     say "FAIL: the stack did not become healthy within ${UP_BOUND}s"

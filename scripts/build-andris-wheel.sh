@@ -51,7 +51,7 @@ if [ -L "${REPO_ROOT}/target" ]; then
     exit 1
 fi
 
-"${REPO_ROOT}/scripts/docker-build-retry.sh" -t "${IMAGE}" \
+"${REPO_ROOT}/scripts/docker-build-retry.sh" build -t "${IMAGE}" \
     --build-arg "ARCH=${ARCH}" "${REPO_ROOT}/.devcontainer/wheel"
 
 # Created here, as the invoking user, so that docker does not create them

@@ -5,7 +5,9 @@
 #![allow(clippy::unwrap_used)]
 
 use std::io::{BufRead, BufReader, Write};
+use std::os::linux::net::SocketAddrExt;
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::{SocketAddr, UnixStream};
 use std::path::Path;
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::mpsc;
@@ -43,11 +45,28 @@ fn version_prints_banner_and_exits_successfully() {
 /// tests also run on a developer's host.
 fn absent_display() -> String {
     for number in 70..100 {
-        if !Path::new(&format!("/tmp/.X11-unix/X{number}")).exists() {
+        if !served(number) {
             return format!(":{number}");
         }
     }
-    panic!("every display from :70 to :99 has a socket");
+    panic!("every display from :70 to :99 is being served");
+}
+
+/// Whether anything is serving display `number` on this machine.
+///
+/// Both the socket in `/tmp/.X11-unix` and the abstract socket of the
+/// same name are looked for, because a server that could not create that
+/// directory -- Xvfb in the devcontainer, for one -- listens on the
+/// abstract socket alone and leaves no filesystem entry at all. Andris
+/// would connect to such a display and never log the line this test
+/// waits for.
+fn served(number: u32) -> bool {
+    let name = format!("/tmp/.X11-unix/X{number}");
+    if Path::new(&name).exists() {
+        return true;
+    }
+    SocketAddr::from_abstract_name(name.as_bytes())
+        .is_ok_and(|address| UnixStream::connect_addr(&address).is_ok())
 }
 
 /// Wait up to [`WAIT`] for `child` to stop, and say how it stopped.

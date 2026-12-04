@@ -183,7 +183,7 @@ help:
 # base image comes from an upstream registry on every ephemeral CI
 # runner and one reset connection used to fail the job.
 devcontainer:
-	./scripts/docker-build-retry.sh -t $(ANDRIS_IMAGE) $(DEVCONTAINER_DIR)
+	./scripts/docker-build-retry.sh build -t $(ANDRIS_IMAGE) $(DEVCONTAINER_DIR)
 
 # Create cargo cache directories
 $(CARGO_CACHE)/registry $(CARGO_CACHE)/git $(CARGO_CACHE)/ryll:

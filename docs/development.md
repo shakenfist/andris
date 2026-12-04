@@ -47,15 +47,22 @@ depend on it.
 
 Every target and script that builds an image goes through
 [`scripts/docker-build-retry.sh`](https://github.com/shakenfist/andris/blob/develop/scripts/docker-build-retry.sh),
-which runs `docker build` again when it fails: three attempts, waiting
-five seconds and then ten. The CI runners are ephemeral, so each job
-pulls the base images again from their upstream registries and the
-images built on andris-dev run `apt-get`; one dropped connection used
-to fail the job, and in the merge queue that ejects the pull request.
-Every failure is retried, since the exit status does not say which were
-transient, so a genuinely broken Dockerfile takes fifteen seconds
-longer to report. `RETRIES` and `RETRY_DELAY` override the attempts and
-the first wait.
+which runs the build again when it fails: three attempts, waiting five
+seconds and then ten. That is `make devcontainer`,
+`scripts/build-andris-wheel.sh`, `scripts/wheel-smoke.sh`,
+`scripts/e2e-xrdp.sh`, and the `docker compose build` of kerbside's demo
+stack in `scripts/e2e-kerbside.sh` -- the wrapper takes a docker command
+that names a build, so the compose form goes through it too. The CI
+runners are ephemeral, so each job pulls the base images again from their
+upstream registries and the images built on andris-dev run `apt-get`;
+one dropped connection used to fail the job, and in the merge queue that
+ejects the pull request. Every failure is retried, since the exit status
+does not say which were transient, so a genuinely broken Dockerfile takes
+fifteen seconds longer to report; the wrapper then exits what docker
+exited, keeping a daemon-level failure (125) distinct from a build that
+failed. `RETRIES` and `RETRY_DELAY` override the attempts and the first
+wait, and a value of either that is not a number is refused with exit 2
+rather than taken as an attempt count.
 
 ### The end-to-end test
 

@@ -812,11 +812,20 @@ impl Agent {
     /// Apply the last size the budget refused, the budget having refilled
     /// ([`Agent::resize_due_at`] says when).
     ///
-    /// The client is not told: its request was answered with an error
-    /// when it was refused, and it learns the desktop's new size the way
-    /// it learns of any other resize, from the display channel. Refused
-    /// again, because another client has since taken the desktop or the
-    /// budget is spent once more, the size stays pending.
+    /// Nothing says that it was applied: the client's request was
+    /// answered with an error when it was refused, and it learns the
+    /// desktop's new size the way it learns of any other resize, from the
+    /// display channel.
+    ///
+    /// The retry spends a token, as every resize does, so nothing stays
+    /// pending afterwards. A size refused again because other clients
+    /// have since taken the desktop is therefore dropped rather than
+    /// applied later -- the client was told when it was refused, and is
+    /// told again by the main-channel `NOTIFY` that a shared desktop's
+    /// size is fixed, at most once per spell of refusal. The budget
+    /// cannot be what refuses it: [`Agent::resize_due_at`] is the instant
+    /// a token is earned, and a take at or after that instant always
+    /// earns one.
     pub async fn apply_due_resize(&mut self, conn: &mut ChannelConn<MainOpcode>) -> Result<()> {
         let Some(size) = self.pending_resize.take() else {
             return Ok(());
@@ -1649,6 +1658,43 @@ mod tests {
             .await
             .is_err(),
             "the superseded size was still waiting"
+        );
+    }
+
+    /// A second client holding the desktop's size when the refill comes
+    /// drops the refused size rather than keeping it pending: the retry
+    /// spends a token like any other resize, so nothing is left to apply
+    /// at a later refill, and the desktop another client is watching does
+    /// not move. The client was told when the size was refused, and the
+    /// shared-desktop NOTIFY tells it why once per spell of refusal.
+    #[tokio::test(start_paused = true)]
+    async fn a_refused_size_is_dropped_when_other_clients_hold_the_desktop() {
+        let mut fixture = Fixture::new(2, SMALL);
+        for size in BURST_SIZES {
+            fixture.ask_for(size).await;
+        }
+        fixture.ask_for(LARGE).await;
+        assert_eq!(fixture.desktop(), SMALL, "two clients fix the size");
+
+        Agent::until_due(fixture.agent.resize_due_at()).await;
+        fixture
+            .agent
+            .apply_due_resize(&mut fixture.conn)
+            .await
+            .unwrap();
+        assert_eq!(
+            fixture.desktop(),
+            SMALL,
+            "the refused size did not move a shared desktop"
+        );
+        assert!(
+            fixture.agent.resize_due_at().is_none(),
+            "the refused size was still waiting for another refill"
+        );
+        assert_eq!(
+            fixture.sent().await.len(),
+            1,
+            "one NOTIFY for the whole spell of refusal"
         );
     }
 

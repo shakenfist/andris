@@ -639,6 +639,13 @@ fn open(display: &str, role: &str) -> Result<(RustConnection, usize)> {
 /// An attempt on a display that is not there fails in microseconds, and
 /// four a second is short next to the second or more a session takes to
 /// start, so the wait costs nothing and ends promptly.
+///
+/// Flat, with no back-off, however long the wait runs: a host sitting at
+/// its login screen for a week is a few microseconds of work a second,
+/// and a timer that fires four times a second is not what keeps such a
+/// host busy. Stepping the interval up would buy nothing measurable and
+/// would make when the display is noticed depend on how long andris has
+/// been waiting, which is harder to reason about than one number.
 pub const DISPLAY_POLL: Duration = Duration::from_millis(250);
 
 /// Whether `name` names a display on this machine, reached over a Unix

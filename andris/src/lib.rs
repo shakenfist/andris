@@ -107,6 +107,19 @@ pub fn run(config: Config) -> Result<()> {
 /// Returns `None` when a signal arrived while waiting, so that andris
 /// stops with status 0 rather than being restarted.
 ///
+/// A signal is answered between attempts, not during one. An attempt on
+/// a display that is not there fails in microseconds, so that is no wait
+/// at all; one on a display whose socket exists while its X server is
+/// wedged, or on a remote `host:N` behind a filter that drops packets,
+/// can block for much longer, and a SIGTERM sent then only takes effect
+/// when the attempt returns, since the handlers are installed before
+/// this is called and so nothing takes the signal's default action.
+/// Systemd escalates such a stop to SIGKILL, and fixing it properly
+/// needs more than racing a `spawn_blocking` against the signals --
+/// dropping the runtime waits for a blocking task that has started, so
+/// the runtime would have to be shut down without waiting and the stuck
+/// thread left for process exit. See shakenfist/andris#139.
+///
 /// Everything else still fails as it did: a display that is there and
 /// refuses andris, one whose root window andris cannot export, one that
 /// lacks an extension it needs, and a remote `host:N` display that

@@ -537,7 +537,7 @@ async fn a_refused_resize_reaches_the_desktop_once_the_allowance_refills() {
     assert_eq!(
         server.platform.size().unwrap(),
         settled,
-        "the refused size reached the desktop before the refill"
+        "the refused size has not reached the desktop before the refill"
     );
 
     let wanted = Size {

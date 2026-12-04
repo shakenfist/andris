@@ -253,6 +253,12 @@ desktop. If the new session lands on a different display number, the
 instance name no longer matches: enable the instance for the new
 number, and disable the old one with
 `systemctl --user disable --now andris@N`, where `N` is the old number.
+An instance on a number that will never appear now looks healthy, since
+it waits there rather than failing: the unit stays `active (running)`
+while exporting nothing, where it used to restart and fail over and
+over. Something watching unit state will not notice it, so the thing to
+look for is the repeated `waiting for X display N to appear` line in
+`journalctl --user -u andris@N`.
 An instance left pointing at the old number is kept off another user's
 session there only by X access control, since that session's cookie is
 not the one andris holds. For the same reason, never pair andris with

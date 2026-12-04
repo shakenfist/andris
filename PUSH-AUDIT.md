@@ -311,20 +311,30 @@ copy lives in shakenfist/development at
 
 !!! note "In this project"
 
-    Andris has not adopted shakenfist/development's
-    `templates/source-size-ratchet/`, so there is no baseline file
-    of oversize files and no pre-commit check: the push auditor
-    applies the ratchet by hand, against the list of touched files
-    wave 1 produces. A branch that grows a file already over 1,500
-    lines, or that pushes one across 1,500, needs its reason in the
-    pull request description -- that is where a reviewed baseline
-    entry would otherwise have recorded it. Lines are counted
-    whole, an inline `#[cfg(test)]` module included, as the
-    ratchet's own count is; growth that is only new tests still
-    needs its reason, though one line usually gives it. As a
-    master plan's closing phase, whose phase pull requests have
-    already merged, the reason goes in the master plan instead,
-    beside the audit's other declined or accepted findings.
+    Andris has adopted shakenfist/development's
+    `templates/source-size-ratchet/`. The baseline of oversize
+    files is `tools/source-size-baseline`, and
+    `tools/source-size-ratchet.py` runs as a pre-commit hook, so
+    wave 1's `pre-commit run --all-files` already applies the
+    ratchet: the auditor does not re-derive it by hand from the
+    touched-file list. The same hook runs in CI's `lint` job,
+    which the `Can enqueue` gate requires, so growth past an entry
+    and a new file crossing 1,500 lines each fail the pull request
+    that does it. What is left for the auditor is the judgement
+    the hook cannot make. A raised baseline entry is reviewed as
+    the decision it is, with its reason in the pull request
+    description -- the entry records that a decision was made, not
+    what it was for. A baselined file that shrank is checked for
+    rationale comments deleted to buy the line count, which the
+    ratchet reports as a pass. And the touched-file list wave 1
+    produces still carries the 800-line question, which is below
+    anything the ratchet sees. Lines are counted whole, an inline
+    `#[cfg(test)]` module included, as the ratchet's own count is;
+    growth that is only new tests still needs its reason, though
+    one line usually gives it. As a master plan's closing phase,
+    whose phase pull requests have already merged, the reason goes
+    in the master plan instead, beside the audit's other declined
+    or accepted findings.
 
 <!-- shared-block: python-version-discipline v1 -->
 Python version and typing (shared block; do not edit -- the

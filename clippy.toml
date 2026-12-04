@@ -1,1 +1,11 @@
 allow-unwrap-in-tests = true
+
+# The function-length threshold, measured on 2026-12-02 across the
+# workspace with both feature sets (clippy counts a function's lines
+# with blank and comment-only lines removed, and andris's code is
+# heavily commented): of 1,684 functions, 40 are over 50 lines, 12 over
+# 75 and 3 over 100. Clippy's own default of 100 is where the knee is --
+# the longest function under it is 99 lines and the shortest over it is
+# 116 -- and it costs three #[expect]s rather than the dozen a threshold
+# of 75 would. See docs/development.md.
+too-many-lines-threshold = 100

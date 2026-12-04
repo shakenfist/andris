@@ -247,6 +247,16 @@ impl X11Platform {
     }
 
     /// [`X11Platform::connect`], set up as `options` says.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "The X11 backend's constructor, and a sequence rather than a \
+                  composition: it opens one X connection per concern, asks the \
+                  server what it supports, builds the capture, cursor, damage \
+                  and clipboard state in the order those checks allow, and \
+                  only then spawns a thread for each. Every step consumes what \
+                  the step before it produced, so splitting it would mean a \
+                  struct per intermediate stage, each with one caller."
+    )]
     pub fn connect_with(name: &str, options: X11Options) -> Result<Arc<Self>> {
         // The input and capture connections first: the checks need the
         // input connection's XKB handshake, and the capture connection's

@@ -3,6 +3,7 @@ resolver = "3"
 members = ["andris"]
 
 [workspace.lints.clippy]
+too_many_lines = "warn"
 unwrap_used = "warn"
 
 [workspace.package]

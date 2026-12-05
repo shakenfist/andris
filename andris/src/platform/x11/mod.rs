@@ -123,6 +123,12 @@ use super::{
 };
 use capture::{CaptureRequest, Capturer, serve_capture};
 use checks::ServerFacts;
+// No caller outside this module: it is public so that
+// `X11Options::clipboard_secrets` can link to it, the convention being
+// what that flag is about. The x11 integration test spells the target
+// name itself rather than importing this, so that a test of the
+// convention cannot be satisfied by andris honouring a name of its own.
+pub use clipboard::PASSWORD_HINT;
 use clipboard::{ClipboardHandle, serve_clipboard, serve_timer, start_clipboard};
 use cursor::{serve_cursor, start_cursor};
 use damage::{DamageThread, serve_damage, start_damage};
@@ -145,7 +151,14 @@ pub struct X11Options {
     /// threads are never started: andris does not watch `CLIPBOARD`,
     /// fetches no text from it and logs nothing about it, and
     /// [`X11Platform::platform`] offers no [`Clipboard`].
+    ///
+    /// With `true` the threads start, but no text is fetched until a
+    /// client asks for the clipboard through [`Clipboard::follow`].
     pub clipboard: bool,
+    /// Whether text whose owner marked it a secret is read like any
+    /// other, as under `--share-clipboard-secrets`. With `false` such
+    /// text is never converted; see [`PASSWORD_HINT`].
+    pub clipboard_secrets: bool,
 }
 
 impl Default for X11Options {
@@ -153,6 +166,7 @@ impl Default for X11Options {
         Self {
             shm: true,
             clipboard: true,
+            clipboard_secrets: false,
         }
     }
 }
@@ -320,8 +334,13 @@ impl X11Platform {
         let clipboard = if options.clipboard {
             let (clipboard_conn, _) = open(name, "the clipboard")?;
             let clipboard_conn = Arc::new(clipboard_conn);
-            let started = start_clipboard(clipboard_conn.clone(), root, gone_sender.clone())
-                .with_context(|| format!("following the clipboard on X display {name}"))?;
+            let started = start_clipboard(
+                clipboard_conn.clone(),
+                root,
+                gone_sender.clone(),
+                options.clipboard_secrets,
+            )
+            .with_context(|| format!("following the clipboard on X display {name}"))?;
             Some((clipboard_conn, started))
         } else {
             None
@@ -502,11 +521,21 @@ impl DisplayControl for X11Platform {
 /// no text and refuses to set any.
 impl Clipboard for X11Platform {
     /// The text the clipboard thread fetched from the program that last
-    /// took `CLIPBOARD`; see [`clipboard`].
+    /// took `CLIPBOARD`; see [`clipboard`]. Nothing is fetched before
+    /// [`Clipboard::follow`].
     fn changes(&self) -> ClipboardReceiver {
         match &self.clipboard {
             Some(clipboard) => clipboard.handle.changes(),
             None => watch::channel(None).1,
+        }
+    }
+
+    /// Tells the clipboard thread to follow `CLIPBOARD`, which it does
+    /// not until asked. Nothing to do with the clipboard off: the thread
+    /// was never started.
+    fn follow(&self) {
+        if let Some(clipboard) = &self.clipboard {
+            clipboard.handle.follow();
         }
     }
 

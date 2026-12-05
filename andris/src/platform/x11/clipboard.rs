@@ -4,10 +4,20 @@
 //!
 //! # Following the desktop's clipboard
 //!
+//! Nothing is followed until [`ClipboardHandle::follow`], which the
+//! server calls once a client has announced that it shares the
+//! clipboard. Until then the thread serves andris's own text and
+//! watches ownership, but converts nothing: no program's text is read,
+//! and none reaches andris's memory or its log. The first call asks the
+//! X server who owns `CLIPBOARD` then, and fetches that owner's text.
+//!
 //! XFixes reports each new owner of `CLIPBOARD`. For an owner other than
 //! andris, the thread asks for `TARGETS`, then for `UTF8_STRING` if the
 //! owner offers it, or else `STRING`, which is Latin-1. An owner that
 //! refuses `TARGETS` is asked for `UTF8_STRING` and then `STRING` anyway.
+//! An owner that offers [`PASSWORD_HINT`] in its `TARGETS` has marked its
+//! text a secret, and is not asked for it at all unless andris was
+//! started with `--share-clipboard-secrets`.
 //! Each answer arrives in a property of the thread's own window, whole or
 //! in pieces (INCR). The text, at most [`MAX_CLIPBOARD_TEXT`] bytes, is
 //! published on a `watch` channel; a copy of the same text is published
@@ -53,9 +63,11 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use anyhow::{Context, Result};
 use tokio::sync::watch;
-use tracing::{debug, warn};
+use tracing::{debug, info, warn};
 use x11rb::connection::{Connection, RequestConnection};
 use x11rb::protocol::Event;
 use x11rb::protocol::xfixes;
@@ -78,6 +90,17 @@ pub const CONVERSION_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long a requestor has to take each piece of an INCR transfer from
 /// andris before the transfer is dropped.
 pub const TRANSFER_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The target a password manager offers to say that its text is a secret
+/// a clipboard manager should not keep or pass on. KDE's Klipper defined
+/// it and honours it, and the X password managers that mark secrets at
+/// all use this one; there is no second convention to follow.
+///
+/// Its presence in the owner's `TARGETS` is the whole signal andris
+/// reads: the value (`secret`) is not fetched, since fetching it to
+/// decide whether to fetch the text would ask the owner for one more
+/// conversion to learn nothing andris acts on differently.
+pub const PASSWORD_HINT: &str = "x-kde-passwordManagerHint";
 
 /// The most text andris writes in one property: larger text goes by INCR.
 /// Well under the 16 MiB a request can carry with BIG-REQUESTS, so that
@@ -107,13 +130,15 @@ struct Atoms {
     incr: Atom,
     /// The property andris appends nothing to, to learn the time.
     stamp: Atom,
+    /// [`PASSWORD_HINT`].
+    password_hint: Atom,
     /// The properties conversions arrive in.
     slots: [Atom; SLOTS],
 }
 
 impl Atoms {
     fn intern(conn: &RustConnection) -> Result<Self> {
-        let names: [&str; 7 + SLOTS] = [
+        let names: [&str; 8 + SLOTS] = [
             "CLIPBOARD",
             "TARGETS",
             "TIMESTAMP",
@@ -121,6 +146,7 @@ impl Atoms {
             "text/plain;charset=utf-8",
             "INCR",
             "ANDRIS_CLIPBOARD_STAMP",
+            PASSWORD_HINT,
             "ANDRIS_CLIPBOARD_0",
             "ANDRIS_CLIPBOARD_1",
             "ANDRIS_CLIPBOARD_2",
@@ -130,7 +156,7 @@ impl Atoms {
             .iter()
             .map(|name| xproto::intern_atom(conn, false, name.as_bytes()))
             .collect::<Result<Vec<_>, _>>()?;
-        let mut atoms = [NONE; 7 + SLOTS];
+        let mut atoms = [NONE; 8 + SLOTS];
         for ((atom, cookie), name) in atoms.iter_mut().zip(cookies).zip(names) {
             *atom = cookie
                 .reply()
@@ -145,6 +171,7 @@ impl Atoms {
             text_plain,
             incr,
             stamp,
+            password_hint,
             slot0,
             slot1,
             slot2,
@@ -158,6 +185,7 @@ impl Atoms {
             text_plain,
             incr,
             stamp,
+            password_hint,
             slots: [slot0, slot1, slot2, slot3],
         })
     }
@@ -355,6 +383,11 @@ pub(super) struct ClipboardHandle {
     texts: Sender<Arc<str>>,
     pokes: Sender<Poke>,
     changes: ClipboardReceiver,
+    /// Set once a client has asked to share the clipboard, after which
+    /// the thread follows the desktop's. Shared with the thread, which
+    /// reads it when woken rather than being sent a message, so that
+    /// asking twice costs nothing.
+    wanted: Arc<AtomicBool>,
     /// The thread's window, which the platform's drop wakes it through.
     pub(super) window: Window,
 }
@@ -365,6 +398,18 @@ impl ClipboardHandle {
         let mut receiver = self.changes.clone();
         receiver.mark_unchanged();
         receiver
+    }
+
+    /// Start following the desktop's clipboard, waking the thread for the
+    /// first caller only. Never blocks, and never fails: a thread that
+    /// has stopped reports that through [`ClipboardHandle::set`] and the
+    /// `gone` signal.
+    pub(super) fn follow(&self) {
+        if !self.wanted.swap(true, Ordering::Release) {
+            debug!("a client shares the clipboard, so the desktop's is now followed");
+            // The thread blocks on X events, so the timer wakes it.
+            let _ = self.pokes.send(Poke::Now);
+        }
     }
 
     /// Queue `text` for the thread to put on the clipboard, and wake it.
@@ -462,8 +507,14 @@ pub(super) struct ClipboardThread {
     atoms: Atoms,
     /// The most text written in one property.
     chunk: usize,
-    /// Who owned the selection when the thread started.
-    initial_owner: Window,
+    /// Whether text an owner marked a secret is read like any other:
+    /// `--share-clipboard-secrets`.
+    secrets: bool,
+    /// Set by [`ClipboardHandle::follow`]; see the module documentation.
+    wanted: Arc<AtomicBool>,
+    /// Whether the gate `wanted` opens has been acted on, so that the
+    /// owner is asked who it is once rather than on every wake.
+    following: bool,
     published: watch::Sender<Option<Arc<str>>>,
     texts: Receiver<Arc<str>>,
     timer: Sender<Poke>,
@@ -494,6 +545,7 @@ pub(super) fn start_clipboard(
     conn: Arc<RustConnection>,
     root: Window,
     gone: GoneSender,
+    secrets: bool,
 ) -> Result<Started> {
     xfixes::query_version(&*conn, 5, 0)?
         .reply()
@@ -514,20 +566,19 @@ pub(super) fn start_clipboard(
             | xfixes::SelectionEventMask::SELECTION_CLIENT_CLOSE,
     )?;
     let chunk = chunk_size(conn.maximum_request_bytes());
-    let initial_owner = xproto::get_selection_owner(&*conn, atoms.clipboard)?
-        .reply()
-        .context("asking who owns CLIPBOARD")?
-        .owner;
     let (published, changes) = watch::channel(None);
     let (texts, queued) = mpsc::channel();
     let (pokes, poked) = mpsc::channel();
+    let wanted = Arc::new(AtomicBool::new(false));
     Ok(Started {
         thread: ClipboardThread {
             conn: conn.clone(),
             window,
             atoms,
             chunk,
-            initial_owner,
+            secrets,
+            wanted: wanted.clone(),
+            following: false,
             published,
             texts: queued,
             timer: pokes.clone(),
@@ -542,6 +593,7 @@ pub(super) fn start_clipboard(
             texts,
             pokes,
             changes,
+            wanted,
             window,
         },
         timer: Timer {
@@ -570,11 +622,6 @@ impl ClipboardThread {
     /// The event loop. Returns `Ok` when woken to stop, and the error when
     /// the connection fails.
     fn run(&mut self) -> Result<(), anyhow::Error> {
-        if self.initial_owner != NONE && self.initial_owner != self.window {
-            // No event gave a time to ask at.
-            let asked = self.start_fetch(CURRENT_TIME);
-            tolerate(asked)?;
-        }
         loop {
             let kept = self.housekeeping(Instant::now());
             tolerate(kept)?;
@@ -631,6 +678,7 @@ impl ClipboardThread {
     /// Take queued text, expire what has run out of time, and tell the
     /// timer the next deadline.
     fn housekeeping(&mut self, now: Instant) -> Result<(), Fault> {
+        self.start_following()?;
         if let Some(text) = self.texts.try_iter().last()
             && self.acquiring.replace(text).is_none()
         {
@@ -670,6 +718,34 @@ impl ClipboardThread {
         );
         // The timer stops only after this thread has.
         let _ = self.timer.send(Poke::At(next));
+        Ok(())
+    }
+
+    /// Begin following the desktop's clipboard, if a client has asked to
+    /// and this is the first wake since. The X server is asked who owns
+    /// `CLIPBOARD` now rather than a remembered owner being used: no
+    /// event gave a time to ask at, and ownership may have changed any
+    /// number of times while nothing was being followed.
+    ///
+    /// The latch is set last, once there is a fetch under way or nothing
+    /// to fetch, and not on the way in. Every X call here is fallible
+    /// and the caller tolerates a failure, so a latch set first would
+    /// leave andris following in name only: nothing read until the next
+    /// ownership change, which a long-standing owner never makes. Set
+    /// last, a tolerated failure is retried on the next wake instead,
+    /// and the thread blocks on X events, so that is one round trip per
+    /// wake rather than a spin.
+    fn start_following(&mut self) -> Result<(), Fault> {
+        if self.following || !self.wanted.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        let owner = xproto::get_selection_owner(&*self.conn, self.atoms.clipboard)?
+            .reply()?
+            .owner;
+        if owner != NONE && owner != self.window {
+            self.start_fetch(CURRENT_TIME)?;
+        }
+        self.following = true;
         Ok(())
     }
 
@@ -726,6 +802,10 @@ impl ClipboardThread {
         self.fetch = None;
         if event.owner == NONE {
             self.publish(None);
+            return Ok(());
+        }
+        if !self.following {
+            // Whoever owns it now will be asked by start_following.
             return Ok(());
         }
         self.start_fetch(event.timestamp)
@@ -813,6 +893,18 @@ impl ClipboardThread {
             return Ok(());
         }
         if event.property == NONE {
+            if fetch.target == self.atoms.targets {
+                // The secret hint is a target, so an owner that will not
+                // list its targets cannot be honoured and its text is
+                // fetched like any other. Said here, at the refusal
+                // itself, so that an operator asking later how a secret
+                // reached a client can see which path fetched it.
+                debug!(
+                    "the X clipboard's owner refused TARGETS, so its text is asked for \
+                     directly: a secret hint is one of those targets, so an owner that \
+                     lists none cannot have marked its text a secret in a way andris sees"
+                );
+            }
             return self.ask_next();
         }
         let (property, target) = (fetch.property, fetch.target);
@@ -858,7 +950,16 @@ impl ClipboardThread {
         bytes: &[u8],
     ) -> Result<(), Fault> {
         if target == self.atoms.targets {
-            let wanted = wanted_targets(&self.atoms, &atoms_in(format, bytes));
+            let offered = atoms_in(format, bytes);
+            if !self.secrets && offered.contains(&self.atoms.password_hint) {
+                info!(
+                    "the program that owns the X clipboard marked its text a secret, so it \
+                     is not read; --share-clipboard-secrets reads it like any other text"
+                );
+                self.finish(None);
+                return Ok(());
+            }
+            let wanted = wanted_targets(&self.atoms, &offered);
             if let Some(fetch) = &mut self.fetch {
                 fetch.then = wanted;
             }
@@ -1166,6 +1267,7 @@ mod tests {
             text_plain: 304,
             incr: 305,
             stamp: 306,
+            password_hint: 311,
             slots: [307, 308, 309, 310],
         }
     }

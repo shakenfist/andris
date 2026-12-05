@@ -237,6 +237,39 @@ impl AgentClient {
         message.payload
     }
 
+    /// The next agent message of `message_type`, skipping any that
+    /// arrive before it. For a case where andris may legitimately send
+    /// another message first and the order is not fixed; [`expect`]
+    /// is the one to use wherever it is.
+    ///
+    /// The messages skipped are dropped, so a later assertion cannot
+    /// have them; their types are collected and named in the panic, so
+    /// that a test which times out here says what andris sent instead of
+    /// only that nothing came.
+    ///
+    /// [`expect`]: AgentClient::expect
+    pub async fn expect_eventually(&mut self, message_type: u32) -> Vec<u8> {
+        let mut skipped: Vec<u32> = Vec::new();
+        // Two statements, so that the future holding `skipped` mutably
+        // is dropped before the panic reads it.
+        let found = tokio::time::timeout(WAIT, async {
+            loop {
+                while let Some(message) = self.messages.pop_front() {
+                    if message.header.message_type == message_type {
+                        return message;
+                    }
+                    skipped.push(message.header.message_type);
+                }
+                self.next(WAIT).await.expect("no agent message arrived");
+            }
+        })
+        .await;
+        let message = found.unwrap_or_else(|_| {
+            panic!("no agent message of type {message_type} arrived; skipped {skipped:?}")
+        });
+        message.payload
+    }
+
     /// Assert that no agent data arrives for [`QUIET`].
     pub async fn expect_quiet(&mut self) {
         self.expect_quiet_for(QUIET).await;

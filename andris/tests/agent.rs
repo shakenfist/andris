@@ -8,7 +8,7 @@
 
 mod support;
 
-use andris::platform::{DisplayGeometry, MAX_CLIPBOARD_TEXT, Size};
+use andris::platform::{ClipboardReceiver, DisplayGeometry, MAX_CLIPBOARD_TEXT, Size};
 use andris::server::agent::{MAX_AGENT_MESSAGE, MAX_CHUNK, RESIZE_BURST};
 use shakenfist_spice_protocol::constants::vd_agent::{
     VD_AGENT_ANNOUNCE_CAPABILITIES, VD_AGENT_CAP_CLIPBOARD_BY_DEMAND,
@@ -56,6 +56,30 @@ fn caps_without_selection(request: u32) -> AnnounceCapabilities {
         .filter(|cap| *cap != VD_AGENT_CAP_CLIPBOARD_SELECTION)
         .collect();
     announce(request, &without)
+}
+
+/// [`ryll_caps`] without `CLIPBOARD_BY_DEMAND`: a client that does not
+/// take clipboard grabs, and so is never offered the desktop's text.
+/// Filtered from the same list, so a capability added there is
+/// announced here too.
+fn caps_without_by_demand(request: u32) -> AnnounceCapabilities {
+    let without: Vec<u32> = RYLL_CAPS
+        .into_iter()
+        .filter(|cap| *cap != VD_AGENT_CAP_CLIPBOARD_BY_DEMAND)
+        .collect();
+    announce(request, &without)
+}
+
+/// A receiver of the desktop's clipboard as the platform publishes it,
+/// which is how a test sees whether andris has read it at all rather
+/// than only whether a client was offered the text.
+fn desktop_clipboard(server: &TestServer) -> ClipboardReceiver {
+    server
+        .platform
+        .platform()
+        .clipboard
+        .expect("the synthetic platform shares a clipboard")
+        .changes()
 }
 
 /// A clipboard message body in the no-selection layout.
@@ -614,6 +638,69 @@ async fn desktop_text_from_before_the_announce_is_offered_after_it() {
         .send_agent(VD_AGENT_ANNOUNCE_CAPABILITIES, &body(&ryll_caps(0)))
         .await;
     agent.expect(VD_AGENT_CLIPBOARD_GRAB).await;
+}
+
+/// Nothing of the desktop's clipboard is read before a client has
+/// linked its main channel and announced that it takes grabs. Until
+/// then the text is the desktop's: it is not in andris at all, which is
+/// what stops a password copied in the session reaching a server with
+/// nobody connected.
+#[tokio::test]
+async fn the_desktop_clipboard_is_not_read_until_a_client_announces() {
+    let server = TestServer::start().await;
+    let desktop = desktop_clipboard(&server);
+    server
+        .platform
+        .copy_text(Some("copied with nobody connected"));
+    assert!(
+        desktop.borrow().is_none(),
+        "the desktop's text was read with no client connected"
+    );
+
+    // Linked and started, but not yet announced: still nothing.
+    let mut agent = AgentClient::start(&server, u32::MAX).await;
+    agent.expect(VD_AGENT_ANNOUNCE_CAPABILITIES).await;
+    agent.expect_quiet().await;
+    assert!(
+        desktop.borrow().is_none(),
+        "the desktop's text was read before the client announced"
+    );
+
+    // The announcement is the ask, and the text follows it.
+    agent
+        .send_agent(VD_AGENT_ANNOUNCE_CAPABILITIES, &body(&ryll_caps(0)))
+        .await;
+    agent.expect(VD_AGENT_CLIPBOARD_GRAB).await;
+    assert_eq!(
+        desktop.borrow().as_deref(),
+        Some("copied with nobody connected"),
+        "the text was not read once the client asked for it"
+    );
+}
+
+/// A client that takes no clipboard grabs is never offered the
+/// desktop's text, so it does not start the reading either: its
+/// announcement leaves the desktop's clipboard as unread as no client
+/// at all.
+#[tokio::test]
+async fn a_client_that_takes_no_grabs_leaves_the_desktop_clipboard_unread() {
+    let server = TestServer::start().await;
+    let desktop = desktop_clipboard(&server);
+    server.platform.copy_text(Some("copied on the desktop"));
+
+    let mut agent = AgentClient::start(&server, u32::MAX).await;
+    agent.expect(VD_AGENT_ANNOUNCE_CAPABILITIES).await;
+    agent
+        .send_agent(
+            VD_AGENT_ANNOUNCE_CAPABILITIES,
+            &body(&caps_without_by_demand(0)),
+        )
+        .await;
+    agent.expect_quiet().await;
+    assert!(
+        desktop.borrow().is_none(),
+        "the desktop's text was read for a client that cannot be offered it"
+    );
 }
 
 #[tokio::test]

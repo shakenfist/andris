@@ -69,6 +69,7 @@ andris --ticket-file PATH [options]
 | `--no-audio` | off | Capture no sound, and offer clients no playback channel (see [Audio](#audio)) |
 | `--audio-source NAME` | `@DEFAULT_MONITOR@` | The PulseAudio source to capture the desktop's sound from; used by `--platform x11`, and refused with `--no-audio` and with `--platform synthetic` |
 | `--no-clipboard` | off | Share no clipboard in either direction, and announce no clipboard capability (see [Clipboard](#clipboard)) |
+| `--share-clipboard-secrets` | off | Read and share text a password manager marked as a secret, which andris otherwise leaves on the desktop; used by `--platform x11`, and refused with `--no-clipboard` and with any other platform (see [Clipboard](#clipboard)) |
 
 `andris --help` prints the same list. Logs go to stderr at `info`
 level; set `RUST_LOG` (for example `RUST_LOG=andris=debug`) to
@@ -565,30 +566,67 @@ desktop's clipboard owner does not answer a request for its text within
 10 seconds, andris gives up on that fetch and offers the client
 nothing.
 
-**More than one client.** With more than one client connected, three
+**More than one client.** With more than one client connected, four
 rules apply. The desktop's text is offered to every client. A client's
-text goes to the desktop, and the last client to set it wins. Text
-does not come back to the client that sent it. There is one limit, and
-it will surprise anyone who assumes a shared clipboard: text one
-client copies does not reach the other client. Andris is not told
-about text it set on the desktop itself, so that text can be pasted on
-the desktop and in the client that copied it, and reaches a second
-client only once a program on the desktop copies something. This is
-[shakenfist/andris#128](https://github.com/shakenfist/andris/issues/128).
+text goes to the desktop, and the last client to set it wins. A
+client's text is also offered to every *other* client, so a copy on one
+machine pastes on another; andris hands it to them itself, because the
+desktop cannot report back text andris put there. And text does not
+come back to the client that sent it. Text identical to what last
+crossed is not sent again, in any of those directions, so the text
+cannot go round between clients.
+
+One limit is worth knowing: a client that connects after another has
+copied is not offered that text. It is on the desktop's clipboard, so
+pasting on the desktop still works, and the next copy anywhere reaches
+it.
 
 **What the clipboard shares.** Because andris offers each copy as it
 is made, and ryll fetches what it is offered at once, every text copied
 on the desktop reaches the connected SPICE client whether or not anyone
-pastes it there: text copied from a password manager included. A
-password manager that clears the clipboard later withdraws the offer,
-but the client already has the text. Connect only clients you would
-trust with the session's clipboard. Andris offers nothing to a client
-that does not announce clipboard sharing.
+pastes it there. Connect only clients you would trust with the
+session's clipboard. Andris offers nothing to a client that does not
+announce clipboard sharing.
+
+**When andris reads the desktop's clipboard.** Not until a client asks
+for it. The clipboard is read once a client has presented its ticket,
+linked its main channel and announced that it takes clipboard grabs;
+before that andris watches who owns the desktop's `CLIPBOARD` but
+converts nothing, so no text it holds is in andris's memory or
+fingerprinted in its log. The first client to announce starts the
+reading, which then continues for as long as andris runs, and that
+first read is of whatever is on the clipboard then -- so text copied
+before anyone connected does reach the first client that does.
+
+That is a latch, and it does not re-arm: once a client has asked, andris
+goes on reading every copy made on the desktop after every client has
+disconnected, and the last text read stays in its memory until another
+copy replaces it. So "not read with no client connected" holds before the
+first client of andris's run, and not after the last one leaves; restart
+andris to get it back. Re-arming the latch when the last sharing client
+goes is
+[shakenfist/andris#140](https://github.com/shakenfist/andris/issues/140).
+
+**Text a password manager marked as a secret.** Several X password
+managers -- KeePassXC among them -- offer an `x-kde-passwordManagerHint`
+target beside the text, which is how they tell a clipboard manager not
+to keep or pass the text on. Andris honours it: an owner that offers
+that target is not asked for its text at all, and the client is offered
+nothing, with one `info` line in the log saying so. The hint lives in
+the owner's target list, so a password manager that does not answer
+`TARGETS` cannot be honoured, and its text is read like any other.
+
+`--share-clipboard-secrets` turns that off, and hinted text is read and
+offered like any other text. Use it where pasting a password copied in
+the session onto the client's own machine matters more than keeping it
+off that machine; it is refused together with `--no-clipboard`, which
+shares nothing either way.
 
 `--no-clipboard` shares none, in either direction, and andris does
 not read the desktop's clipboard at all: under `--platform x11` it
-does not watch `CLIPBOARD` or fetch what is copied, so neither its
-memory nor its log ever holds a fingerprint of the text. Andris then
+does not even watch `CLIPBOARD`, and its clipboard connection, window
+and threads are never started, so neither its memory nor its log ever
+holds a fingerprint of the text. Andris then
 announces no clipboard capability, so a client's "share clipboard"
 has nothing to act on rather than appearing to work while the text
 goes nowhere, and a clipboard message from a client that sends one

@@ -37,7 +37,7 @@ use anyhow::{Context, Result, bail};
 use tokio::signal::unix::{Signal, SignalKind, signal};
 use tracing::{error, info, warn};
 
-use config::{AudioConfig, Config, PlatformConfig};
+use config::{AudioConfig, ClipboardConfig, Config, PlatformConfig};
 use platform::pulse::{self, PulseSource};
 use platform::synthetic::{SyntheticPlatform, ToneSource};
 use platform::x11::{X11Options, X11Platform};
@@ -71,13 +71,13 @@ pub fn run(config: Config) -> Result<()> {
     runtime.block_on(serve(config, platform))
 }
 
-/// Open the desktop `desktop` names, with `audio` as its sound and its
-/// clipboard shared with clients only if `clipboard`: the platform
-/// [`run`] serves. Apart from [`run`] so that `--no-clipboard` can be
-/// tested on the path that applies it.
+/// Open the desktop `desktop` names, with `audio` as its sound and
+/// `clipboard` deciding what of its clipboard clients may share: the
+/// platform [`run`] serves. Apart from [`run`] so that
+/// `--no-clipboard` can be tested on the path that applies it.
 fn open_platform(
     desktop: &PlatformConfig,
-    clipboard: bool,
+    clipboard: ClipboardConfig,
     audio: Option<Arc<dyn AudioSource>>,
 ) -> Result<Platform> {
     let mut platform = match desktop {
@@ -88,7 +88,8 @@ fn open_platform(
         PlatformConfig::X11 { display: name } => {
             info!("exporting X display {name}");
             let options = X11Options {
-                clipboard,
+                clipboard: clipboard.is_on(),
+                clipboard_secrets: clipboard.secrets(),
                 ..X11Options::default()
             };
             X11Platform::connect_with(name, options)?.platform()
@@ -103,7 +104,7 @@ fn open_platform(
     // with is replaced, so --no-audio and a missing libpulse apply to
     // every backend alike.
     platform.audio = audio;
-    if !clipboard {
+    if !clipboard.is_on() {
         // The X11 backend has not started its clipboard at all, so it
         // offers none already. The others read nothing from a desktop's
         // clipboard, so withholding theirs from the server is enough.
@@ -290,9 +291,9 @@ mod tests {
                 height: 48,
             },
         };
-        let shared = open_platform(&desktop, true, None).unwrap();
+        let shared = open_platform(&desktop, ClipboardConfig::On { secrets: false }, None).unwrap();
         assert!(shared.clipboard.is_some(), "the clipboard is on by default");
-        let withheld = open_platform(&desktop, false, None).unwrap();
+        let withheld = open_platform(&desktop, ClipboardConfig::Off, None).unwrap();
         assert!(
             withheld.clipboard.is_none(),
             "--no-clipboard left the clipboard shared"
@@ -330,7 +331,7 @@ mod tests {
             max_clients: NonZeroUsize::new(2).unwrap(),
             client_timeout: Some(Duration::from_secs(45)),
             audio: AudioConfig::Off,
-            clipboard: false,
+            clipboard: ClipboardConfig::Off,
         };
 
         let options = server_options(config);

@@ -11,9 +11,9 @@
 # - `andris --platform synthetic` starts, says it is listening, and exits
 #   0 on SIGTERM;
 # - `andris --platform x11`, with no libpulse here, warns that it serves
-#   without sound, rather than failing at exec, and then fails to open the
-#   display (there is no X server) with andris's own exit status for a
-#   runtime failure, 1, not a crash.
+#   without sound, rather than failing at exec, and then waits for the
+#   display (there is no X server) rather than failing, and exits 0 on
+#   SIGTERM.
 #
 # Every log is printed when a check fails.
 
@@ -109,22 +109,32 @@ wait "${PID}" || STATUS=$?
 pass 'andris --platform synthetic listened, and exited 0 on SIGTERM'
 
 # The X11 platform with no libpulse and no X server. Sound is resolved
-# before the display is opened, so the warning comes first; then opening
-# :99 fails, and andris exits 1, as for any runtime failure. A status of 2
-# would be a refused configuration, 101 a panic, and above 128 a signal.
-STATUS=0
-timeout 30 "${ANDRIS}" --platform x11 --display :99 --ticket-file "${TICKET}" \
-    > "${WORK}/x11.log" 2>&1 || STATUS=$?
+# before the display is opened, so the warning comes first. A local display
+# that is not there yet is waited for, with no timeout, so andris must say
+# that it is waiting, and then exit 0 on SIGTERM, as for the synthetic
+# platform. A panic would be 101, a refused configuration 2.
+"${ANDRIS}" --platform x11 --display :99 --ticket-file "${TICKET}" \
+    > "${WORK}/x11.log" 2>&1 &
+PID=$!
+WAITING='waiting for X display :99'
+for _ in $(seq 100); do
+    grep -q "${WAITING}" "${WORK}/x11.log" && break
+    kill -0 "${PID}" 2> /dev/null || break
+    sleep 0.1
+done
 WARNING='cannot load libpulse, so andris serves without sound'
+grep -q "${WAITING}" "${WORK}/x11.log" || fail "andris never said '${WAITING}'"
 grep -q "${WARNING}" "${WORK}/x11.log" || fail "andris did not warn '${WARNING}'"
-grep -q 'exporting X display :99' "${WORK}/x11.log" || fail 'andris never tried to open the display'
 WARNED_AT="$(grep -n -m1 "${WARNING}" "${WORK}/x11.log" | cut -d: -f1)"
-OPENED_AT="$(grep -n -m1 'exporting X display :99' "${WORK}/x11.log" | cut -d: -f1)"
-[ "${WARNED_AT}" -lt "${OPENED_AT}" ] || fail 'andris warned about libpulse only after opening the display'
+WAITED_AT="$(grep -n -m1 "${WAITING}" "${WORK}/x11.log" | cut -d: -f1)"
+[ "${WARNED_AT}" -lt "${WAITED_AT}" ] || fail 'andris warned about libpulse only after waiting for the display'
 if grep -q 'panicked' "${WORK}/x11.log"; then
     fail 'andris panicked'
 fi
-[ "${STATUS}" -eq 1 ] || fail "andris exited ${STATUS} when the display could not be opened, not 1"
-pass 'andris --platform x11 warned that it serves without sound, then exited 1 for want of a display'
+kill -TERM "${PID}"
+STATUS=0
+wait "${PID}" || STATUS=$?
+[ "${STATUS}" -eq 0 ] || fail "the x11 andris exited ${STATUS} on SIGTERM while waiting for the display, not 0"
+pass 'andris --platform x11 warned that it serves without sound, waited for a display, and exited 0 on SIGTERM'
 
 echo 'The wheel passed every check.'

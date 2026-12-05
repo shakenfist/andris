@@ -1,10 +1,15 @@
 #!/bin/bash
 # Runs inside the andris-wheel-smoke container (python:3-slim, with no
 # network), as scripts/wheel-smoke.sh starts it; it is not meant to be run
-# on a normal host. It installs the wheel named by $WHEEL into a virtual
-# environment, as pipx does, and checks that:
+# on a normal host. It has two modes. With $WHEEL, it installs that wheel
+# into a virtual environment, as pipx does, and checks the binary the wheel
+# put on PATH. With $ANDRIS_BIN and $VERSION instead, it checks that
+# unpackaged binary directly, as the pull request tier does with the debug
+# build it already has; that skips the packaging checks (the wheel's
+# platform tag and install) and keeps every check of the binary's
+# behaviour. In either mode it checks that:
 #
-# - `andris --version` names the wheel's version;
+# - `andris --version` names the expected version (the wheel's, or $VERSION);
 # - `andris install-unit` writes a unit whose ExecStart names the
 #   installed binary, and otherwise matches the template at $TEMPLATE, and
 #   a private ticket;
@@ -19,8 +24,16 @@
 
 set -euo pipefail
 
-: "${WHEEL:?WHEEL must name the wheel}"
 : "${TEMPLATE:?TEMPLATE must name the unit template}"
+if [ -n "${WHEEL:-}" ]; then
+    if [ -n "${ANDRIS_BIN:-}" ]; then
+        echo 'set WHEEL or ANDRIS_BIN, not both' >&2
+        exit 1
+    fi
+elif [ -z "${ANDRIS_BIN:-}" ]; then
+    echo 'WHEEL must name the wheel, or ANDRIS_BIN the binary' >&2
+    exit 1
+fi
 
 WORK="$(mktemp -d)"
 mkdir -p "${HOME}"
@@ -39,21 +52,28 @@ pass() {
     echo "ok: $*"
 }
 
-# The version is the wheel's, from its file name:
-# andris-<version>-py3-none-<platform>.whl.
-WHEEL_NAME="$(basename "${WHEEL}")"
-VERSION="${WHEEL_NAME#andris-}"
-VERSION="${VERSION%%-*}"
+if [ -n "${WHEEL:-}" ]; then
+    # The version is the wheel's, from its file name:
+    # andris-<version>-py3-none-<platform>.whl.
+    WHEEL_NAME="$(basename "${WHEEL}")"
+    VERSION="${WHEEL_NAME#andris-}"
+    VERSION="${VERSION%%-*}"
 
-# --no-index: there is no network, and the wheel has no dependencies. pip
-# also refuses a wheel whose platform tag this interpreter cannot run,
-# which checks the tag against a stock glibc host.
-python3 -m venv "${WORK}/venv"
-"${WORK}/venv/bin/pip" install --quiet --no-index --no-deps --disable-pip-version-check "${WHEEL}" \
-    > "${WORK}/pip.log" 2>&1 || fail "pip could not install ${WHEEL_NAME}"
-ANDRIS="${WORK}/venv/bin/andris"
-[ -x "${ANDRIS}" ] || fail "the wheel installed no andris at ${ANDRIS}"
-pass "pip installed ${WHEEL_NAME}"
+    # --no-index: there is no network, and the wheel has no dependencies.
+    # pip also refuses a wheel whose platform tag this interpreter cannot
+    # run, which checks the tag against a stock glibc host.
+    python3 -m venv "${WORK}/venv"
+    "${WORK}/venv/bin/pip" install --quiet --no-index --no-deps --disable-pip-version-check "${WHEEL}" \
+        > "${WORK}/pip.log" 2>&1 || fail "pip could not install ${WHEEL_NAME}"
+    ANDRIS="${WORK}/venv/bin/andris"
+    [ -x "${ANDRIS}" ] || fail "the wheel installed no andris at ${ANDRIS}"
+    pass "pip installed ${WHEEL_NAME}"
+else
+    : "${VERSION:?VERSION must name the expected version}"
+    ANDRIS="${ANDRIS_BIN}"
+    [ -x "${ANDRIS}" ] || fail "no executable andris at ${ANDRIS}"
+    pass "checking the unpackaged binary ${ANDRIS}"
+fi
 
 # A check is only worth something if libpulse really is missing here.
 # The list is captured first: under pipefail, grep -q exiting on its
@@ -127,4 +147,4 @@ fi
 [ "${STATUS}" -eq 1 ] || fail "andris exited ${STATUS} when the display could not be opened, not 1"
 pass 'andris --platform x11 warned that it serves without sound, then exited 1 for want of a display'
 
-echo 'The wheel passed every check.'
+echo 'andris passed every check.'

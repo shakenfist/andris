@@ -372,6 +372,7 @@ impl Args {
     /// needs is read here, so that a bad one is a refused configuration
     /// (exit status 2), which a supervisor does not retry.
     pub fn validate(self) -> Result<Config> {
+        let clipboard = self.clipboard()?;
         let tls = match (self.tls_listen, self.tls_cert, self.tls_key) {
             (Some(listen), Some(cert), Some(key)) => Some(TlsOptions {
                 listen,
@@ -436,20 +437,6 @@ impl Args {
             );
         }
 
-        // Only the X11 backend reads a secret hint, so on any other
-        // platform the flag would parse and then do nothing; it is
-        // refused rather than ignored, as --audio-source is on a
-        // platform that cannot honour it, because an operator who asked
-        // for secrets to be shared and had the ask dropped would have no
-        // way to tell.
-        if self.share_clipboard_secrets && self.platform != PlatformKind::X11 {
-            bail!(
-                "--share-clipboard-secrets is about text an X clipboard owner marked a secret, \
-                 which only --platform x11 reads: leave --share-clipboard-secrets out, or use \
-                 --platform x11"
-            );
-        }
-
         // 0 means no deadline; anything else must leave a client a ping it
         // can answer in time, which clap's range cannot express.
         if self.client_timeout != 0 && self.client_timeout < MIN_CLIENT_TIMEOUT_SECS {
@@ -495,13 +482,33 @@ impl Args {
             client_timeout: (self.client_timeout != 0)
                 .then(|| Duration::from_secs(self.client_timeout)),
             audio,
-            clipboard: if self.no_clipboard {
-                ClipboardConfig::Off
-            } else {
-                ClipboardConfig::On {
-                    secrets: self.share_clipboard_secrets,
-                }
-            },
+            clipboard,
+        })
+    }
+
+    /// What of the clipboard to share, refusing `--share-clipboard-secrets`
+    /// on a platform that cannot honour it.
+    fn clipboard(&self) -> Result<ClipboardConfig> {
+        // Only the X11 backend reads a secret hint, so on any other
+        // platform the flag would parse and then do nothing; it is
+        // refused rather than ignored, as --audio-source is on a
+        // platform that cannot honour it, because an operator who asked
+        // for secrets to be shared and had the ask dropped would have no
+        // way to tell.
+        if self.share_clipboard_secrets && self.platform != PlatformKind::X11 {
+            bail!(
+                "--share-clipboard-secrets is about text an X clipboard owner marked a secret, \
+                 which only --platform x11 reads: leave --share-clipboard-secrets out, or use \
+                 --platform x11"
+            );
+        }
+
+        Ok(if self.no_clipboard {
+            ClipboardConfig::Off
+        } else {
+            ClipboardConfig::On {
+                secrets: self.share_clipboard_secrets,
+            }
         })
     }
 }

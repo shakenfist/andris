@@ -249,6 +249,17 @@ checks that the binary runs, that `install-unit` writes a unit naming
 it, and that andris serves without sound. How a release publishes
 the wheels is in [releasing.md](releasing.md).
 
+Most of those checks are about what the binary does, not how it is
+packaged, so `scripts/wheel-smoke.sh --binary [BINARY]` runs them
+against an unpackaged binary (by default `target/debug/andris`, as
+`make build` leaves it), in the same container. CI runs that in the
+`Build and test` job, on the debug build the job already has, so a
+change that alters andris's behaviour in a bare container, such as its
+exit status, fails at "Can enqueue". Only the wheel's packaging checks
+(the platform tag and the pip install) wait for the merge tier's
+`Build the wheel` job, which compiles a release build of the whole
+tree and costs about four minutes of an `l` runner.
+
 ### The xrdp test bed
 
 `make e2e-xrdp` runs andris against a real xrdp session. It builds

@@ -726,18 +726,27 @@ impl ClipboardThread {
     /// `CLIPBOARD` now rather than a remembered owner being used: no
     /// event gave a time to ask at, and ownership may have changed any
     /// number of times while nothing was being followed.
+    ///
+    /// The latch is set last, once there is a fetch under way or nothing
+    /// to fetch, and not on the way in. Every X call here is fallible
+    /// and the caller tolerates a failure, so a latch set first would
+    /// leave andris following in name only: nothing read until the next
+    /// ownership change, which a long-standing owner never makes. Set
+    /// last, a tolerated failure is retried on the next wake instead,
+    /// and the thread blocks on X events, so that is one round trip per
+    /// wake rather than a spin.
     fn start_following(&mut self) -> Result<(), Fault> {
         if self.following || !self.wanted.load(Ordering::Acquire) {
             return Ok(());
         }
-        self.following = true;
         let owner = xproto::get_selection_owner(&*self.conn, self.atoms.clipboard)?
             .reply()?
             .owner;
-        if owner == NONE || owner == self.window {
-            return Ok(());
+        if owner != NONE && owner != self.window {
+            self.start_fetch(CURRENT_TIME)?;
         }
-        self.start_fetch(CURRENT_TIME)
+        self.following = true;
+        Ok(())
     }
 
     /// Publish the desktop's text: a text always, as a copy of the same

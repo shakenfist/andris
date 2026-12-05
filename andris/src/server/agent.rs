@@ -474,6 +474,16 @@ struct Offer {
     /// desktop. The desktop never reports back text andris put on it, so
     /// the desktop reporting no text does not mean this text has gone,
     /// and must not withdraw it.
+    ///
+    /// That is not scoped to the one `None` it is there for: while this
+    /// is set nothing withdraws the offer at all, since every withdrawal
+    /// andris can see arrives as the desktop having no text -- a
+    /// clipboard clear and a new owner that serves nothing alike. The
+    /// offer stands until some other text is offered in its place, which
+    /// resets this to where that text came from. Narrowing it would mean
+    /// telling andris's own grab from a third party's, which the
+    /// desktop's channel does not carry; the limit is stated for
+    /// operators in docs/running.md.
     from_client: bool,
 }
 
@@ -665,11 +675,11 @@ impl Agent {
         self.flush(conn).await
     }
 
-    /// Offer the client the text another client just put on the
-    /// desktop's clipboard. Only to be called for
-    /// [`ClipboardChange::Crossed`], which is only reported once the
-    /// client has announced: taking the text is what would lose it, so
-    /// the crossing waits instead. See [`Agent::clipboard_changed`].
+    /// Offer the client the text another client copied. Only to be
+    /// called for [`ClipboardChange::Crossed`], which is only reported
+    /// once the client has announced: taking the text is what would lose
+    /// it, so the crossing waits instead. See
+    /// [`Agent::clipboard_changed`].
     pub async fn crossed_clipboard(&mut self, conn: &mut ChannelConn<MainOpcode>) -> Result<()> {
         // Only reached when clipboard_changed() woke on this source,
         // which with no clipboard it never does.
@@ -677,11 +687,17 @@ impl Agent {
             return Ok(());
         };
         let text = crossed.borrow_and_update().clone();
+        // What the sending session copied, not what the desktop holds:
+        // it is handed over before `Clipboard::set` is attempted, so a
+        // set that fails leaves the clients holding text the desktop's
+        // clipboard does not have. Client to client still works, which
+        // is why the order stays, but an operator tracing where a text
+        // came from should not read this line as the desktop having it.
         debug!(
             session = self.session,
             bytes = text.as_ref().map_or(0, |text| text.len()),
             hash = text.as_deref().map(text_hash),
-            "another client put text on the desktop's clipboard"
+            "another client copied text, which is offered to this one"
         );
         self.offer(text, true)?;
         self.flush(conn).await
@@ -1323,6 +1339,13 @@ impl Agent {
         // handed it directly. Each recognises the text it offers coming
         // home, as it does for the desktop's, so N clients cannot pass
         // one text around for ever.
+        //
+        // Before the set rather than after it: a set that fails means
+        // the clipboard's connection to the desktop has gone, and
+        // client-to-client copying is worth keeping when it has. The
+        // cost is that the other clients can then hold text that cannot
+        // be pasted on the desktop, which `crossed_clipboard`'s log line
+        // is worded for.
         for other in self.registry.sessions() {
             if other.id() != self.session {
                 other.cross(text.clone());

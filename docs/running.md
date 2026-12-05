@@ -590,13 +590,24 @@ client's text is also offered to every *other* client, so a copy on one
 machine pastes on another; andris hands it to them itself, because the
 desktop cannot report back text andris put there. And text does not
 come back to the client that sent it. Text identical to what last
-crossed is not sent again, in any of those directions, so the text
-cannot go round between clients.
+crossed is not sent again, in any of those directions, which is what
+breaks the loop a shared clipboard would otherwise make.
 
-One limit is worth knowing: a client that connects after another has
+Two limits are worth knowing. A client that connects after another has
 copied is not offered that text. It is on the desktop's clipboard, so
 pasting on the desktop still works, and the next copy anywhere reaches
 it.
+
+And the comparison that breaks the loop is against the *last* text that
+crossed, one text per client, not against every text that has crossed.
+With three or more clients and copies interleaved with the desktop's,
+a slow echo can arrive after newer text has crossed, no longer be
+recognised, and cross again -- so a text can come round once more
+rather than never. It is a flap and not an endless loop: it needs an
+echo that outlived a newer copy, and each pass needs another. Keeping
+one text per client is deliberate -- the alternative is holding a
+record of every text that has crossed for the life of the session,
+which is the opposite of what the rest of this section is for.
 
 **What the clipboard shares.** Because andris offers each copy as it
 is made, and ryll fetches what it is offered at once, every text copied
@@ -604,6 +615,20 @@ on the desktop reaches the connected SPICE client whether or not anyone
 pastes it there. Connect only clients you would trust with the
 session's clipboard. Andris offers nothing to a client that does not
 announce clipboard sharing.
+
+**When an offer is withdrawn.** A program on the desktop that clears
+the clipboard -- a password manager on its timer, say -- withdraws the
+offer standing on every client, though a client that already fetched
+the text has it. Text that came from *another client* is not withdrawn
+that way: andris put that text on the desktop itself, and is not told
+about text it set, so "the desktop's clipboard is empty" is what taking
+the selection looks like from here rather than news that the text has
+gone. The consequence is worth stating plainly: once a client's text
+has crossed to the others, nothing retracts it from them -- not a
+desktop clipboard clear, not another program taking `CLIPBOARD` --
+until some other text is offered in its place, which the next copy
+anywhere does. Copy something harmless after a password if that
+matters.
 
 **When andris reads the desktop's clipboard.** Not until a client asks
 for it. The clipboard is read once a client has presented its ticket,

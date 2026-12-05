@@ -210,6 +210,23 @@ fn display_to_wait_for<'a>(desktop: &'a PlatformConfig, error: &anyhow::Error) -
     }
 }
 
+/// The X11 backend's options for a `clipboard` configuration, which is
+/// the only part of it [`open_platform`] decides. Apart from that
+/// function so that all three configurations can be checked: the
+/// mapping is two assignments nothing else reads, so dropping one --
+/// writing `false` for `clipboard.secrets()`, and silently sharing
+/// secrets or silently not -- is invisible to both ends' own tests. The
+/// ends are tested where they are: `ClipboardConfig` in
+/// [`config`], and `X11Options::clipboard_secrets` being honoured in
+/// `andris/tests/x11.rs`.
+fn x11_options(clipboard: ClipboardConfig) -> X11Options {
+    X11Options {
+        clipboard: clipboard.is_on(),
+        clipboard_secrets: clipboard.secrets(),
+        ..X11Options::default()
+    }
+}
+
 /// Open the desktop `desktop` names, with `audio` as its sound and
 /// `clipboard` deciding what of its clipboard clients may share: the
 /// platform [`run`] serves. Apart from [`run`] so that
@@ -222,12 +239,7 @@ fn open_platform(
     let mut platform = match desktop {
         PlatformConfig::Synthetic { size } => SyntheticPlatform::new(*size)?.platform(),
         PlatformConfig::X11 { display: name } => {
-            let options = X11Options {
-                clipboard: clipboard.is_on(),
-                clipboard_secrets: clipboard.secrets(),
-                ..X11Options::default()
-            };
-            X11Platform::connect_with(name, options)?.platform()
+            X11Platform::connect_with(name, x11_options(clipboard))?.platform()
         }
         #[cfg(feature = "qemu")]
         PlatformConfig::Qemu { qmp } => platform::qemu::QemuPlatform::connect(qmp)?.platform(),
@@ -480,6 +492,36 @@ mod tests {
         assert!(
             withheld.clipboard.is_none(),
             "--no-clipboard left the clipboard shared"
+        );
+    }
+
+    /// Each clipboard configuration reaches the X11 backend as the two
+    /// flags it reads. The link between the operator's choice and the
+    /// backend honouring it, and the only one whose failure is silent
+    /// in both directions: secrets shared when they should not be, or
+    /// withheld when `--share-clipboard-secrets` asked for them, with
+    /// nothing in the log either way.
+    #[test]
+    fn every_clipboard_configuration_reaches_the_x11_backend() {
+        let off = x11_options(ClipboardConfig::Off);
+        assert!(!off.clipboard, "--no-clipboard left the clipboard on");
+        assert!(!off.clipboard_secrets, "--no-clipboard left secrets shared");
+
+        let on = x11_options(ClipboardConfig::On { secrets: false });
+        assert!(on.clipboard, "the clipboard is on by default");
+        assert!(
+            !on.clipboard_secrets,
+            "secrets are shared without --share-clipboard-secrets"
+        );
+
+        let secrets = x11_options(ClipboardConfig::On { secrets: true });
+        assert!(
+            secrets.clipboard,
+            "--share-clipboard-secrets turned the clipboard off"
+        );
+        assert!(
+            secrets.clipboard_secrets,
+            "--share-clipboard-secrets did not reach the backend"
         );
     }
 

@@ -123,6 +123,11 @@ use super::{
 };
 use capture::{CaptureRequest, Capturer, serve_capture};
 use checks::ServerFacts;
+// No caller outside this module: it is public so that
+// `X11Options::clipboard_secrets` can link to it, the convention being
+// what that flag is about. The x11 integration test spells the target
+// name itself rather than importing this, so that a test of the
+// convention cannot be satisfied by andris honouring a name of its own.
 pub use clipboard::PASSWORD_HINT;
 use clipboard::{ClipboardHandle, serve_clipboard, serve_timer, start_clipboard};
 use cursor::{serve_cursor, start_cursor};

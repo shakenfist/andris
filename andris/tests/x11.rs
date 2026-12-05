@@ -1178,13 +1178,23 @@ async fn text_marked_a_secret_is_not_read() {
     let mut changes = platform.changes();
     platform.follow();
 
-    // Asked for TARGETS, and then left alone. The bound is the one a
-    // copy is reported within, so the wait is as long as a test that
-    // expects text waits for it.
+    // Asked for TARGETS, and then left alone. The ask is waited for and
+    // then waited out: a regression that honoured the hint not at all
+    // would ask for TARGETS too, and ask for the text a round trip
+    // later, so asserting as soon as the first ask is seen would pass on
+    // it. Only the second wait tells "andris will not ask for the text"
+    // from "andris has not asked for it yet". The bound is the one a
+    // copy is reported within, so a fetch andris had started has as long
+    // to finish here as a test expecting text gives it.
     let start = Instant::now();
     while start.elapsed() < CLIPBOARD_BOUND && secret.asked_for().is_empty() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+    assert!(
+        !secret.asked_for().is_empty(),
+        "andris asked the owner for nothing at all, so the silence below is not the hint's"
+    );
+    tokio::time::sleep(CLIPBOARD_BOUND).await;
     assert_eq!(
         secret.asked_for(),
         vec!["TARGETS".to_string()],

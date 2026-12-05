@@ -10,6 +10,6 @@
 # pull request description why the file should grow rather than split.
 # Comments here are not preserved when the tool rewrites this file.
 
-2246 andris/src/server/agent.rs
+2269 andris/src/server/agent.rs
 1681 andris/src/server/updates/stream.rs
-1586 andris/tests/x11.rs
+1596 andris/tests/x11.rs

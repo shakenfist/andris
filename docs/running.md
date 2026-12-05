@@ -122,7 +122,24 @@ Andris must run as a user the X server will accept, which for an
 xrdp session is the session's user. The display comes from
 `--display`, or failing that `DISPLAY`; with neither, andris refuses
 to start. Authorisation uses the usual X mechanisms, so set
-`XAUTHORITY` if the session's cookie is not in `~/.Xauthority`.
+`XAUTHORITY` if the session's cookie is not in `~/.Xauthority`. It is
+read afresh on each attempt below, so a cookie written while the display
+is still absent is the one andris uses; a display that is already
+listening and refuses andris's credentials is a display that is there,
+though, so that exits rather than waiting for a cookie, and systemd
+restarts into it.
+
+A display on this machine (`:10`, `unix:10` or `unix/:10`) that has not
+started yet is waited for rather than refused: andris logs one line
+saying so, repeats it once a minute, and connects as soon as the display
+appears, which is what makes starting andris before the session it
+exports harmless (see [xrdp.md](xrdp.md)). SIGINT or SIGTERM during the
+wait stops it with status 0, and nothing is listening on the SPICE port
+until the desktop is open. Everything else still refuses to start: a
+display that is there and will not have andris, one that fails the
+checks below, and a remote `host:N` display that cannot be reached. Run
+by hand with a display number that will never appear, andris therefore
+waits instead of exiting.
 
 To run andris as a service beside xrdp, see [xrdp.md](xrdp.md). To
 run it on a display and desktop it has to itself, see
@@ -647,9 +664,14 @@ connection, so a client that relinks its main channel starts with a
 fresh three; a relink costs a full handshake, which is slower than the
 resizes it buys. A client that sends a configuration more
 than once as its window settles is unaffected. One that streams them
-while a window is dragged will have some refused, and the desktop
-then keeps the last size that was accepted rather than the last one
-asked for.
+while a window is dragged will have some refused, and the last size it
+was refused is applied once the allowance refills, so the desktop ends
+at the size the window settled on rather than at whichever intermediate
+size the last allowance bought. Only that one size waits, replaced by
+each later refusal, and a resize that is applied in the meantime
+discards it. The client is not told when it is applied: its request was
+answered with an error at the time, and the new size reaches it as any
+other resize does.
 
 ### Video streams
 

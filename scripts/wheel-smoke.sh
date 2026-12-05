@@ -46,7 +46,8 @@ fi
 WHEEL="$(realpath "${WHEEL}")"
 echo "Smoke-testing $(basename "${WHEEL}")"
 
-docker build -t "${IMAGE}" "${REPO_ROOT}/.devcontainer/wheel-smoke"
+"${REPO_ROOT}/scripts/docker-build-retry.sh" build -t "${IMAGE}" \
+    "${REPO_ROOT}/.devcontainer/wheel-smoke"
 
 # The unit template is mounted so that the install-unit check can compare
 # the rendered unit with it, line for line. DISPLAY and the PulseAudio

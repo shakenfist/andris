@@ -210,8 +210,10 @@ user.
   start. Give each user a distinct `--listen` port in their
   `andris.env`.
 - **A plain SPICE client cannot tell andris from an impostor.** If
-  another local user binds the port first, while andris is not running
-  (between sessions, or while systemd waits to restart it), a client
+  another local user binds the port first, while andris is not yet
+  listening (between sessions, or while andris waits for the session's
+  X server to appear, since it listens only once it has the desktop), a
+  client
   connecting there talks to their program, and hands it the ticket. On
   a shared host, use TLS (`--tls-listen`, `--tls-cert` and
   `--tls-key`, described in [running.md](running.md)) even on
@@ -235,20 +237,28 @@ systemd manager outlives the session:
   next login, xrdp starts a new session and the manager starts andris
   again, because the instance is enabled.
 - **If it does,** because of lingering or another login, systemd treats
-  the exit as a failure and restarts andris after 2 seconds. While
-  there is no X server, each restart fails to connect and exits again,
-  and systemd waits a little longer each time, up to 60 seconds. Once
-  xrdp starts a new session on the same display, the next restart
-  connects.
+  the exit as a failure and restarts andris after 2 seconds. That one
+  restart then waits for the display: there is no second failure and no
+  growing back-off, and andris connects as soon as xrdp starts a new
+  session on the same display.
 
 Either way, andris may start before the new session's X server is
-ready; it then fails to connect, and systemd retries until it can.
-Nothing needs to be done by hand. A SPICE client has to reconnect,
+ready. It waits for it, logging
+`waiting for X display :10 to appear` once and then once a minute, and
+exports the display as soon as it is there; after a reboot that is what
+keeps logging in from waiting on a restart back-off. Nothing needs to
+be done by hand. A SPICE client has to reconnect,
 since its connection was closed, and it sees the new session's
 desktop. If the new session lands on a different display number, the
 instance name no longer matches: enable the instance for the new
 number, and disable the old one with
 `systemctl --user disable --now andris@N`, where `N` is the old number.
+An instance on a number that will never appear now looks healthy, since
+it waits there rather than failing: the unit stays `active (running)`
+while exporting nothing, where it used to restart and fail over and
+over. Something watching unit state will not notice it, so the thing to
+look for is the repeated `waiting for X display N to appear` line in
+`journalctl --user -u andris@N`.
 An instance left pointing at the old number is kept off another user's
 session there only by X access control, since that session's cookie is
 not the one andris holds. For the same reason, never pair andris with

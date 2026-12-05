@@ -31,7 +31,7 @@ mod test_logs;
 mod test_wire;
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use tokio::signal::unix::{Signal, SignalKind, signal};
@@ -40,9 +40,15 @@ use tracing::{error, info, warn};
 use config::{AudioConfig, Config, PlatformConfig};
 use platform::pulse::{self, PulseSource};
 use platform::synthetic::{SyntheticPlatform, ToneSource};
-use platform::x11::{X11Options, X11Platform};
+use platform::x11::{self, X11Options, X11Platform};
 use platform::{AudioSource, GoneSignal, Platform};
 use server::{DisplayOptions, HandshakeTimeouts, STOP_GRACE, Server, ServerHandle, ServerOptions};
+
+/// How often andris says again that it is waiting for a local X display
+/// to appear. One line when the wait starts and one a minute after that:
+/// enough to see in the journal that andris is up and waiting, and not
+/// enough to fill it while a host sits at its login screen for a week.
+const DISPLAY_WAIT_REPORT: Duration = Duration::from_secs(60);
 
 /// How long andris waits for connections to close once the desktop has
 /// gone. There is no desktop left to take released keys, so this only
@@ -61,14 +67,147 @@ pub fn banner() -> String {
 ///
 /// Sound is resolved before the desktop is opened, so that a missing
 /// libpulse is reported even when opening the desktop then fails.
+///
+/// A local X display that has not started yet is waited for rather than
+/// failed on; see [`open_desktop`]. The runtime is therefore built
+/// first, so that the wait can be interrupted by a signal, and so that
+/// the desktop's threads are started by a process that is already able
+/// to stop cleanly.
 pub fn run(config: Config) -> Result<()> {
     let audio = audio_source(&config.audio);
-    let platform = open_platform(&config.platform, config.clipboard, audio)?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .context("starting the async runtime")?;
-    runtime.block_on(serve(config, platform))
+    runtime.block_on(async move {
+        // Listened for before the desktop is opened, because opening it
+        // may wait for a display that has not started yet, and a signal
+        // sent during that wait has to stop andris rather than meet the
+        // default action.
+        let mut signals = Signals::listen()?;
+        let Some(platform) = open_desktop(&config, audio, &mut signals).await? else {
+            return Ok(());
+        };
+        serve(config, platform, signals).await
+    })
+}
+
+/// Open the desktop `config` names, waiting for a local X display that
+/// has not started yet rather than failing.
+///
+/// Andris's user unit starts with the user's systemd manager, which is
+/// well before xrdp creates the session's X server, so a display that is
+/// not there is the ordinary state after a reboot rather than a failure.
+/// Exiting left systemd to retry with a back-off that reaches a minute,
+/// so logging in could find no desktop for that long, and each attempt
+/// put an error and a `FAILURE` line in the journal for a normal state.
+/// Andris waits instead, saying so once and then once a minute, and
+/// connects as soon as the display appears.
+///
+/// Returns `None` when a signal arrived while waiting, so that andris
+/// stops with status 0 rather than being restarted.
+///
+/// A signal is answered between attempts, not during one. An attempt on
+/// a display that is not there fails in microseconds, so that is no wait
+/// at all; one on a display whose socket exists while its X server is
+/// wedged, or on a remote `host:N` behind a filter that drops packets,
+/// can block for much longer, and a SIGTERM sent then only takes effect
+/// when the attempt returns, since the handlers are installed before
+/// this is called and so nothing takes the signal's default action.
+/// Systemd escalates such a stop to SIGKILL, and fixing it properly
+/// needs more than racing a `spawn_blocking` against the signals --
+/// dropping the runtime waits for a blocking task that has started, so
+/// the runtime would have to be shut down without waiting and the stuck
+/// thread left for process exit. See shakenfist/andris#139.
+///
+/// Everything else still fails as it did: a display that is there and
+/// refuses andris, one whose root window andris cannot export, one that
+/// lacks an extension it needs, and a remote `host:N` display that
+/// cannot be reached (see [`platform::x11::display_absent`] and
+/// [`platform::x11::local_display`]). A desktop that goes away once
+/// andris has it is not waited for either: that exits 1, as before, and
+/// systemd restarts andris, which then waits here for the next session.
+async fn open_desktop(
+    config: &Config,
+    audio: Option<Arc<dyn AudioSource>>,
+    signals: &mut Signals,
+) -> Result<Option<Platform>> {
+    announce_desktop(&config.platform);
+    let mut waited_since = None;
+    let mut said = None;
+    loop {
+        // Blocking, in the runtime, which has nothing else to run yet:
+        // an attempt on a display that is not there takes microseconds,
+        // and one that is there is the start-up andris used to do before
+        // the runtime existed.
+        let opened = open_platform(&config.platform, config.clipboard, audio.clone());
+        let error = match opened {
+            Ok(platform) => {
+                if let Some(since) = waited_since {
+                    info!(
+                        "the X display appeared after {:.0?}; exporting it",
+                        Instant::now().duration_since(since)
+                    );
+                }
+                return Ok(Some(platform));
+            }
+            Err(error) => error,
+        };
+        // Bound as `name`, because tracing's macros bring their own
+        // `display` into scope and an inline `{display}` would find it.
+        let Some(name) = display_to_wait_for(&config.platform, &error) else {
+            return Err(error);
+        };
+        let now = Instant::now();
+        if said.is_none_or(|at| now.duration_since(at) >= DISPLAY_WAIT_REPORT) {
+            info!(
+                error = format!("{error:#}"),
+                "waiting for X display {name} to appear, and exporting it as soon as \
+                 it does"
+            );
+            said = Some(now);
+        }
+        waited_since.get_or_insert(now);
+        tokio::select! {
+            () = tokio::time::sleep(x11::DISPLAY_POLL) => {}
+            signal = signals.arrived() => {
+                info!("{signal}: stopping while waiting for X display {name}");
+                return Ok(None);
+            }
+        }
+    }
+}
+
+/// Say which desktop andris is about to export.
+///
+/// Said by [`open_desktop`] rather than by [`open_platform`], which it
+/// calls again on every poll of a display that has not appeared, and
+/// which would therefore say it four times a second.
+fn announce_desktop(desktop: &PlatformConfig) {
+    match desktop {
+        PlatformConfig::Synthetic { size } => info!("exporting a synthetic {size} desktop"),
+        // Bound as `name`, because tracing's macros bring their own
+        // `display` into scope and an inline `{display}` would find it.
+        PlatformConfig::X11 { display: name } => info!("exporting X display {name}"),
+        #[cfg(feature = "qemu")]
+        PlatformConfig::Qemu { qmp } => {
+            info!("exporting the guest of the qemu at {}", qmp.display())
+        }
+    }
+}
+
+/// The display to wait for rather than fail on, given `error` from
+/// opening `desktop`: a local X display that is not there yet, and
+/// nothing else.
+fn display_to_wait_for<'a>(desktop: &'a PlatformConfig, error: &anyhow::Error) -> Option<&'a str> {
+    match desktop {
+        PlatformConfig::X11 { display }
+            if x11::local_display(display) && x11::display_absent(error) =>
+        {
+            Some(display)
+        }
+        _ => None,
+    }
 }
 
 /// Open the desktop `desktop` names, with `audio` as its sound and its
@@ -81,12 +220,8 @@ fn open_platform(
     audio: Option<Arc<dyn AudioSource>>,
 ) -> Result<Platform> {
     let mut platform = match desktop {
-        PlatformConfig::Synthetic { size } => {
-            info!("exporting a synthetic {size} desktop");
-            SyntheticPlatform::new(*size)?.platform()
-        }
+        PlatformConfig::Synthetic { size } => SyntheticPlatform::new(*size)?.platform(),
         PlatformConfig::X11 { display: name } => {
-            info!("exporting X display {name}");
             let options = X11Options {
                 clipboard,
                 ..X11Options::default()
@@ -94,10 +229,7 @@ fn open_platform(
             X11Platform::connect_with(name, options)?.platform()
         }
         #[cfg(feature = "qemu")]
-        PlatformConfig::Qemu { qmp } => {
-            info!("exporting the guest of the qemu at {}", qmp.display());
-            platform::qemu::QemuPlatform::connect(qmp)?.platform()
-        }
+        PlatformConfig::Qemu { qmp } => platform::qemu::QemuPlatform::connect(qmp)?.platform(),
     };
     // The one place sound is decided: whatever the platform was built
     // with is replaced, so --no-audio and a missing libpulse apply to
@@ -175,15 +307,17 @@ fn server_options(config: Config) -> ServerOptions {
 }
 
 /// Serve `platform` as `config` says, as [`run`] describes.
-async fn serve(config: Config, platform: Platform) -> Result<()> {
+///
+/// `signals` is listened for before the desktop is opened, and so before
+/// the listeners are ready: a signal sent once andris has said it is
+/// listening, or while it was still waiting for the desktop, is never
+/// met by the default action, which would end the process without
+/// releasing held input.
+async fn serve(config: Config, platform: Platform, signals: Signals) -> Result<()> {
     let size = platform.geometry.size()?;
     info!("the desktop is {size}");
     let options = server_options(config);
     let gone = platform.gone.clone();
-    // Listen before the listeners are ready, so that a signal sent once
-    // andris has said it is listening is never met by the default action,
-    // which would end the process without releasing held input.
-    let signals = Signals::listen()?;
     let handle = Server::bind(options, platform).await?.spawn()?;
     serve_until(handle, signals.next(), gone).await
 }
@@ -203,11 +337,17 @@ impl Signals {
     }
 
     /// Wait for either signal, and name the one that came.
-    async fn next(mut self) -> &'static str {
+    async fn arrived(&mut self) -> &'static str {
         tokio::select! {
             _ = self.interrupt.recv() => "SIGINT",
             _ = self.terminate.recv() => "SIGTERM",
         }
+    }
+
+    /// [`Signals::arrived`], taking the listeners, for a caller that has
+    /// no further use for them.
+    async fn next(mut self) -> &'static str {
+        self.arrived().await
     }
 }
 
@@ -276,6 +416,49 @@ mod tests {
         let mut file = NamedTempFile::new().unwrap();
         file.write_all(contents.as_bytes()).unwrap();
         file
+    }
+
+    /// An X display that is not there yet is waited for, and nothing else
+    /// is: a display that is there and refuses andris, a remote display,
+    /// and another backend's failure all have to be reported.
+    #[test]
+    fn only_an_absent_local_x_display_is_waited_for() {
+        let absent = anyhow::Error::new(x11rb::errors::ConnectError::IoError(
+            std::io::Error::from(std::io::ErrorKind::ConnectionRefused),
+        ))
+        .context("connecting to X display :10 for input");
+        let refused = anyhow::anyhow!("X display :10 has no XTEST");
+
+        let local = PlatformConfig::X11 {
+            display: ":10".to_string(),
+        };
+        assert_eq!(display_to_wait_for(&local, &absent), Some(":10"));
+        assert_eq!(
+            display_to_wait_for(&local, &refused),
+            None,
+            "a display that is there is not waited for"
+        );
+
+        let remote = PlatformConfig::X11 {
+            display: "kasm:10".to_string(),
+        };
+        assert_eq!(
+            display_to_wait_for(&remote, &absent),
+            None,
+            "a remote display is not waited for"
+        );
+
+        let synthetic = PlatformConfig::Synthetic {
+            size: Size {
+                width: 64,
+                height: 48,
+            },
+        };
+        assert_eq!(
+            display_to_wait_for(&synthetic, &absent),
+            None,
+            "only the X11 backend has a display to wait for"
+        );
     }
 
     /// `--no-clipboard` withholds the clipboard on the path [`run`] takes,

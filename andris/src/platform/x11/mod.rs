@@ -106,7 +106,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use tokio::sync::watch;
 use tracing::{error, info, warn};
 use x11rb::connection::{Connection, RequestConnection};
-use x11rb::errors::{ConnectionError, ReplyError, ReplyOrIdError};
+use x11rb::errors::{ConnectError, ConnectionError, ReplyError, ReplyOrIdError};
 use x11rb::protocol::xproto::{
     self, AtomEnum, ClientMessageEvent, CreateWindowAux, EventMask, ImageOrder, VisualClass,
     Window, WindowClass,
@@ -622,9 +622,64 @@ fn create_wake_window(conn: &RustConnection, root: Window) -> Result<Window> {
 }
 
 /// Open a connection to `display`, for `role`.
+///
+/// A failure because the display is not there yet is one the caller may
+/// wait out rather than fail on; see [`display_absent`].
 fn open(display: &str, role: &str) -> Result<(RustConnection, usize)> {
     x11rb::connect(Some(display))
         .with_context(|| format!("connecting to X display {display} for {role}"))
+}
+
+/// How often andris looks again for a local X display that has not
+/// started yet.
+///
+/// A display appearing is not a filesystem event andris can watch for in
+/// every case: an abstract socket leaves none, and `/tmp/.X11-unix` may
+/// not exist at all when a user unit starts at boot. So this is a poll.
+/// An attempt on a display that is not there fails in microseconds, and
+/// four a second is short next to the second or more a session takes to
+/// start, so the wait costs nothing and ends promptly.
+///
+/// Flat, with no back-off, however long the wait runs: a host sitting at
+/// its login screen for a week is a few microseconds of work a second,
+/// and a timer that fires four times a second is not what keeps such a
+/// host busy. Stepping the interval up would buy nothing measurable and
+/// would make when the display is noticed depend on how long andris has
+/// been waiting, which is harder to reason about than one number.
+pub const DISPLAY_POLL: Duration = Duration::from_millis(250);
+
+/// Whether `name` names a display on this machine, reached over a Unix
+/// socket: `:10`, `unix:10` or `unix/:10`.
+///
+/// Only a local display is worth waiting for. A `host:N` display is
+/// reached over TCP, where a refused connection says that host is not
+/// serving andris rather than that a session on this machine is still
+/// starting, and where waiting would sit on a mistyped hostname for ever.
+pub fn local_display(name: &str) -> bool {
+    name.starts_with(':') || name.starts_with("unix:") || name.starts_with("unix/")
+}
+
+/// Whether `error`, from [`X11Platform::connect`], says the display is
+/// not there rather than there and refusing andris.
+///
+/// A user unit starts with the user's systemd manager, which on a
+/// desktop host is well before the session's X server exists, so this is
+/// the ordinary state of a display that is about to appear: its socket
+/// does not exist (`ENOENT`), or it exists and nothing is listening on it
+/// yet (`ECONNREFUSED`). Authorisation refused, a missing extension and a
+/// root window andris cannot export are all failures of a display that
+/// is there, and none of them is waited for.
+pub fn display_absent(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        matches!(
+            cause.downcast_ref::<ConnectError>(),
+            Some(ConnectError::IoError(io))
+                if matches!(
+                    io.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
+                )
+        )
+    })
 }
 
 /// Log that backend thread `thread` lost its connection to the X display
@@ -788,9 +843,51 @@ fn server_facts(
 
 #[cfg(test)]
 mod tests {
+    use std::io;
+
     use super::*;
     use crate::platform::is_gone;
     use crate::test_logs::Logs;
+
+    /// An error as [`open`] returns it, from `kind`.
+    fn connect_failure(kind: io::ErrorKind) -> anyhow::Error {
+        anyhow::Error::new(ConnectError::IoError(io::Error::from(kind)))
+            .context("connecting to X display :10 for input")
+    }
+
+    #[test]
+    fn a_display_that_is_not_there_yet_is_told_from_one_that_refuses_andris() {
+        assert!(
+            display_absent(&connect_failure(io::ErrorKind::NotFound)),
+            "a socket that does not exist is a display that has not started"
+        );
+        assert!(
+            display_absent(&connect_failure(io::ErrorKind::ConnectionRefused)),
+            "a socket with nothing listening is a display that has not started"
+        );
+        assert!(
+            !display_absent(&connect_failure(io::ErrorKind::PermissionDenied)),
+            "a socket andris may not open is a display that is there"
+        );
+        assert!(
+            !display_absent(&anyhow::Error::new(ConnectError::UnknownError)),
+            "a display that failed the handshake is a display that is there"
+        );
+        assert!(
+            !display_absent(&anyhow::anyhow!("X display :10 has no XTEST")),
+            "a display andris cannot export is a display that is there"
+        );
+    }
+
+    #[test]
+    fn only_a_local_display_is_one_to_wait_for() {
+        for name in [":10", ":10.0", "unix:10", "unix/:10"] {
+            assert!(local_display(name), "{name} is local");
+        }
+        for name in ["kasm:10", "localhost:10", "[::1]:0", "tcp/kasm:10"] {
+            assert!(!local_display(name), "{name} is not local");
+        }
+    }
 
     #[test]
     fn a_dead_thread_makes_every_call_fail() {

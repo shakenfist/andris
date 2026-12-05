@@ -42,7 +42,13 @@
 //!   client's announcement, since their layout depends on it.
 //! - **Monitors config.** The first monitor's size goes to the platform's
 //!   [`DisplayControl`], and the client is told with `REPLY` whether it
-//!   was applied. A refusal is logged once per connection. While more
+//!   was applied. A refusal is logged once per connection. A client may
+//!   resize [`RESIZE_BURST`] times at once and once per
+//!   [`RESIZE_REFILL`] after that; a size refused for arriving sooner
+//!   than that is kept, replaced by each later one refused, and applied
+//!   once the allowance refills, so that a client which streams
+//!   configurations while its window is dragged ends at the size it
+//!   settled on rather than at an intermediate one. While more
 //!   than one client is connected the desktop's size is fixed: a config
 //!   that would change it is refused, and the client is told why with a
 //!   main-channel `NOTIFY`, once per spell of being refused. A config
@@ -65,7 +71,7 @@
 
 use std::collections::VecDeque;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
 use shakenfist_spice_protocol::constants::vd_agent::{
@@ -85,6 +91,9 @@ use shakenfist_spice_protocol::messages::vd_agent::{
 };
 use shakenfist_spice_protocol::messages::{AgentTokens, Notify, WireType};
 use shakenfist_spice_protocol::{NotifySeverity, SpiceVisibility};
+// The resize budget's clock, which is also the timer that waits for it
+// to refill: one clock, so that a test can pause both together.
+use tokio::time::Instant;
 use tracing::{debug, info, warn};
 
 use super::channel::ChannelConn;
@@ -233,6 +242,20 @@ impl ResizeBudget {
         }
         self.tokens -= 1;
         true
+    }
+
+    /// When the next resize becomes available, which is in the past when
+    /// one is available now.
+    ///
+    /// [`take`](Self::take) earns tokens lazily, so a bucket that has
+    /// been idle holds fewer tokens than it has earned and its next
+    /// refill has already passed; a caller waiting for this is then not
+    /// kept waiting.
+    fn next_refill(&self) -> Instant {
+        if self.tokens > 0 {
+            return self.refilled;
+        }
+        self.refilled + RESIZE_REFILL
     }
 
     /// Give back a resize that turned out to cost nothing, because the
@@ -394,6 +417,14 @@ pub struct Agent {
     sharing_notified: bool,
     /// How many more resizes the client may ask for.
     resizes: ResizeBudget,
+    /// The last size the budget refused, kept to be applied once the
+    /// budget refills.
+    ///
+    /// Only the last is kept, because a client streaming configurations
+    /// while its window is dragged wants the size it settled on, not the
+    /// ones it passed through. Any resize that spends a token clears it:
+    /// the client has since asked for something newer.
+    pending_resize: Option<Size>,
     /// Whether a resize refused for being too frequent has been logged at
     /// warning level on this connection.
     throttle_logged: bool,
@@ -427,6 +458,7 @@ impl Agent {
             sharing_logged: false,
             sharing_notified: false,
             resizes: ResizeBudget::new(Instant::now()),
+            pending_resize: None,
             throttle_logged: false,
             drop_logged: false,
             last_crossed: None,
@@ -690,40 +722,7 @@ impl Agent {
     ) -> Result<()> {
         let config = MonitorsConfig::decode(body).context("a malformed agent MONITORS_CONFIG")?;
         let applied = match requested_size(&config) {
-            // The budget is spent here, in the arm, rather than in a
-            // guard: a guard with a side effect charges any request that
-            // reaches it, which a later arm or pattern could change.
-            Ok(size) => {
-                if self.resizes.take(Instant::now()) {
-                    if self.others_hold_the_size(size).await {
-                        // Charged, though the desktop is not resized:
-                        // telling a resize that would change the size
-                        // from one that asks for what the desktop has
-                        // costs a size read, and a client sending
-                        // configurations as fast as the socket allows
-                        // would otherwise buy an unbounded number of
-                        // them. The budget is what paces that, as it
-                        // paces the resizes themselves.
-                        self.refuse_shared_resize(conn, size).await?;
-                        false
-                    } else {
-                        let outcome = self.resize(size).await;
-                        if outcome == Resized::Unchanged {
-                            // Several clients re-send their whole
-                            // configuration on every window event and on
-                            // reconnect. Asking for the size the desktop
-                            // already has is a RandR query and nothing
-                            // else, so charging for it would refuse such
-                            // a client its fourth identical request.
-                            self.resizes.refund();
-                        }
-                        outcome != Resized::Failed
-                    }
-                } else {
-                    self.refuse_frequent_resize(size);
-                    false
-                }
-            }
+            Ok(size) => self.ask_for_size(conn, size).await?,
             Err(error) => {
                 debug!(
                     session = self.session,
@@ -742,6 +741,100 @@ impl Agent {
             },
         };
         self.queue(VD_AGENT_REPLY, &reply)?;
+        Ok(())
+    }
+
+    /// Apply a size the client asked for, or refuse it, and say whether
+    /// the client got it.
+    ///
+    /// A size the budget refuses is kept as [`Agent::pending_resize`] and
+    /// applied once the budget refills; see [`Agent::resize_due_at`].
+    async fn ask_for_size(
+        &mut self,
+        conn: &mut ChannelConn<MainOpcode>,
+        size: Size,
+    ) -> Result<bool> {
+        // The budget is spent here, before anything else: a guard with a
+        // side effect charges any request that reaches it, which a later
+        // arm or pattern could change.
+        if !self.resizes.take(Instant::now()) {
+            self.refuse_frequent_resize(size);
+            self.pending_resize = Some(size);
+            return Ok(false);
+        }
+        // A request that bought a token supersedes whatever the budget
+        // refused before it.
+        self.pending_resize = None;
+        if self.others_hold_the_size(size).await {
+            // Charged, though the desktop is not resized: telling a
+            // resize that would change the size from one that asks for
+            // what the desktop has costs a size read, and a client
+            // sending configurations as fast as the socket allows would
+            // otherwise buy an unbounded number of them. The budget is
+            // what paces that, as it paces the resizes themselves.
+            self.refuse_shared_resize(conn, size).await?;
+            return Ok(false);
+        }
+        let outcome = self.resize(size).await;
+        if outcome == Resized::Unchanged {
+            // Several clients re-send their whole configuration on every
+            // window event and on reconnect. Asking for the size the
+            // desktop already has is a RandR query and nothing else, so
+            // charging for it would refuse such a client its fourth
+            // identical request.
+            self.resizes.refund();
+        }
+        Ok(outcome != Resized::Failed)
+    }
+
+    /// When a resize the budget refused is due to be applied, if one is
+    /// waiting at all. [`Agent::until_due`] waits for it, and
+    /// [`Agent::apply_due_resize`] applies it.
+    pub fn resize_due_at(&self) -> Option<Instant> {
+        self.pending_resize.map(|_| self.resizes.next_refill())
+    }
+
+    /// Wait until `due`, and for ever when nothing is due, so that the
+    /// main channel can select on it.
+    ///
+    /// The deadline is taken by value rather than read from the agent
+    /// here, because the main channel's other agent arm borrows the
+    /// agent mutably and two borrows of it in one select cannot both
+    /// stand. It is absolute, so a select that cancels this and asks
+    /// again, which it does whenever another arm wakes, loses nothing.
+    pub async fn until_due(due: Option<Instant>) {
+        match due {
+            Some(at) => tokio::time::sleep_until(at).await,
+            None => std::future::pending().await,
+        }
+    }
+
+    /// Apply the last size the budget refused, the budget having refilled
+    /// ([`Agent::resize_due_at`] says when).
+    ///
+    /// Nothing says that it was applied: the client's request was
+    /// answered with an error when it was refused, and it learns the
+    /// desktop's new size the way it learns of any other resize, from the
+    /// display channel.
+    ///
+    /// The retry spends a token, as every resize does, so nothing stays
+    /// pending afterwards. A size refused again because other clients
+    /// have since taken the desktop is therefore dropped rather than
+    /// applied later -- the client was told when it was refused, and is
+    /// told again by the main-channel `NOTIFY` that a shared desktop's
+    /// size is fixed, at most once per spell of refusal. The budget
+    /// cannot be what refuses it: [`Agent::resize_due_at`] is the instant
+    /// a token is earned, and a take at or after that instant always
+    /// earns one.
+    pub async fn apply_due_resize(&mut self, conn: &mut ChannelConn<MainOpcode>) -> Result<()> {
+        let Some(size) = self.pending_resize.take() else {
+            return Ok(());
+        };
+        debug!(
+            session = self.session,
+            "applying the resize to {size} that was refused for being too frequent"
+        );
+        self.ask_for_size(conn, size).await?;
         Ok(())
     }
 
@@ -837,7 +930,8 @@ impl Agent {
 
     /// Say that a resize was refused for arriving too soon after others.
     /// Nothing is asked of the desktop, so the operator's screen is left
-    /// alone and nothing is re-encoded.
+    /// alone and nothing is re-encoded. The caller keeps the size, to
+    /// apply once the budget refills.
     fn refuse_frequent_resize(&mut self, size: Size) {
         if self.throttle_logged {
             debug!(
@@ -849,8 +943,9 @@ impl Agent {
             warn!(
                 session = self.session,
                 "refusing the client's resize to {size}: it has asked for more than \
-                 {RESIZE_BURST} resizes faster than one every {}s, so the desktop keeps \
-                 its size and the client is sent an error (logged once per connection)",
+                 {RESIZE_BURST} resizes faster than one every {}s, so the client is sent \
+                 an error and the size waits for the allowance to refill (logged once \
+                 per connection)",
                 RESIZE_REFILL.as_secs()
             );
         }
@@ -1447,6 +1542,184 @@ mod tests {
         fixture.ask_for(LARGE).await;
         assert_eq!(fixture.desktop(), LARGE, "the resize was applied");
         assert!(fixture.sent().await.is_empty(), "and nothing was sent");
+    }
+
+    /// Three sizes that each differ from the last, so each spends one of
+    /// the burst rather than being refunded as unchanged.
+    const BURST_SIZES: [Size; 3] = [
+        Size {
+            width: 800,
+            height: 600,
+        },
+        Size {
+            width: 816,
+            height: 600,
+        },
+        Size {
+            width: 832,
+            height: 600,
+        },
+    ];
+
+    /// A client that streams configurations while its window is dragged
+    /// has its last one refused, and nothing re-sends it. Dropping it
+    /// leaves the desktop at whichever size the last token bought, which
+    /// is a size nobody asked for; it is applied instead once the
+    /// allowance refills.
+    #[tokio::test(start_paused = true)]
+    async fn a_resize_refused_for_being_too_frequent_is_applied_on_the_refill() {
+        let mut fixture = Fixture::new(1, SMALL);
+        for size in BURST_SIZES {
+            fixture.ask_for(size).await;
+        }
+        assert_eq!(fixture.desktop(), BURST_SIZES[2], "the burst was applied");
+
+        fixture.ask_for(LARGE).await;
+        assert_eq!(
+            fixture.desktop(),
+            BURST_SIZES[2],
+            "the refused resize did not reach the desktop"
+        );
+
+        // What the main channel's select arm does, with the paused clock
+        // advancing to the refill rather than the test waiting for it.
+        Agent::until_due(fixture.agent.resize_due_at()).await;
+        fixture
+            .agent
+            .apply_due_resize(&mut fixture.conn)
+            .await
+            .unwrap();
+        assert_eq!(
+            fixture.desktop(),
+            LARGE,
+            "the size the client settled on was applied on the refill"
+        );
+    }
+
+    /// Only the last refused size is kept: the sizes a dragged window
+    /// passes through are not ones the user asked to keep.
+    #[tokio::test(start_paused = true)]
+    async fn the_last_refused_size_is_the_one_applied() {
+        let mut fixture = Fixture::new(1, SMALL);
+        for size in BURST_SIZES {
+            fixture.ask_for(size).await;
+        }
+        fixture.ask_for(LARGE).await;
+        fixture.ask_for(SMALL).await;
+
+        Agent::until_due(fixture.agent.resize_due_at()).await;
+        fixture
+            .agent
+            .apply_due_resize(&mut fixture.conn)
+            .await
+            .unwrap();
+        assert_eq!(fixture.desktop(), SMALL, "the last refused size");
+    }
+
+    /// A client within its allowance leaves nothing waiting, so nothing
+    /// resizes the desktop behind it.
+    #[tokio::test(start_paused = true)]
+    async fn an_applied_resize_leaves_nothing_waiting() {
+        let mut fixture = Fixture::new(1, SMALL);
+        fixture.ask_for(LARGE).await;
+        assert_eq!(fixture.desktop(), LARGE);
+        assert!(
+            tokio::time::timeout(
+                RESIZE_REFILL * 10,
+                Agent::until_due(fixture.agent.resize_due_at()),
+            )
+            .await
+            .is_err(),
+            "a resize was waiting when none had been refused"
+        );
+    }
+
+    /// A refused size is superseded by a later one that is applied: the
+    /// client has moved on, and the desktop must not jump back to a size
+    /// it asked for before.
+    #[tokio::test(start_paused = true)]
+    async fn a_later_applied_resize_discards_the_refused_size() {
+        let mut fixture = Fixture::new(1, SMALL);
+        for size in BURST_SIZES {
+            fixture.ask_for(size).await;
+        }
+        fixture.ask_for(LARGE).await;
+
+        // The allowance refills, and the client asks again before the
+        // main channel applies what was refused.
+        tokio::time::advance(RESIZE_REFILL).await;
+        fixture.ask_for(SMALL).await;
+        assert_eq!(fixture.desktop(), SMALL, "the new request was applied");
+        assert!(
+            tokio::time::timeout(
+                RESIZE_REFILL * 10,
+                Agent::until_due(fixture.agent.resize_due_at()),
+            )
+            .await
+            .is_err(),
+            "the superseded size was still waiting"
+        );
+    }
+
+    /// A second client holding the desktop's size when the refill comes
+    /// drops the refused size rather than keeping it pending: the retry
+    /// spends a token like any other resize, so nothing is left to apply
+    /// at a later refill, and the desktop another client is watching does
+    /// not move. The client was told when the size was refused, and the
+    /// shared-desktop NOTIFY tells it why once per spell of refusal.
+    #[tokio::test(start_paused = true)]
+    async fn a_refused_size_is_dropped_when_other_clients_hold_the_desktop() {
+        let mut fixture = Fixture::new(2, SMALL);
+        for size in BURST_SIZES {
+            fixture.ask_for(size).await;
+        }
+        fixture.ask_for(LARGE).await;
+        assert_eq!(fixture.desktop(), SMALL, "two clients fix the size");
+
+        Agent::until_due(fixture.agent.resize_due_at()).await;
+        fixture
+            .agent
+            .apply_due_resize(&mut fixture.conn)
+            .await
+            .unwrap();
+        assert_eq!(
+            fixture.desktop(),
+            SMALL,
+            "the refused size did not move a shared desktop"
+        );
+        assert!(
+            fixture.agent.resize_due_at().is_none(),
+            "the refused size was still waiting for another refill"
+        );
+        assert_eq!(
+            fixture.sent().await.len(),
+            1,
+            "one NOTIFY for the whole spell of refusal"
+        );
+    }
+
+    #[test]
+    fn the_budget_says_when_the_next_resize_is_due() {
+        let start = Instant::now();
+        let mut budget = ResizeBudget::new(start);
+        assert!(
+            budget.next_refill() <= start,
+            "a fresh budget has a resize now"
+        );
+        for _ in 0..RESIZE_BURST {
+            assert!(budget.take(start));
+        }
+        assert_eq!(
+            budget.next_refill(),
+            start + RESIZE_REFILL,
+            "a spent budget is due one refill after its last"
+        );
+        assert!(budget.take(start + RESIZE_REFILL));
+        assert_eq!(
+            budget.next_refill(),
+            start + RESIZE_REFILL * 2,
+            "and the one after that a refill later again"
+        );
     }
 
     #[test]

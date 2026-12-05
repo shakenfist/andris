@@ -66,7 +66,8 @@ if [ "$built" = "$key" ]; then
     say "$IMAGE is current"
 else
     say "building $IMAGE"
-    docker build --quiet --label "$KEY_LABEL=$key" -t "$IMAGE" "$here/xrdp-testbed" >/dev/null
+    "$here/docker-build-retry.sh" build --quiet --label "$KEY_LABEL=$key" -t "$IMAGE" \
+        "$here/xrdp-testbed" >/dev/null
 fi
 
 # If this script is interrupted or killed, the container goes too. `docker

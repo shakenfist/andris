@@ -51,8 +51,8 @@ if [ -L "${REPO_ROOT}/target" ]; then
     exit 1
 fi
 
-docker build -t "${IMAGE}" --build-arg "ARCH=${ARCH}" \
-    "${REPO_ROOT}/.devcontainer/wheel"
+"${REPO_ROOT}/scripts/docker-build-retry.sh" build -t "${IMAGE}" \
+    --build-arg "ARCH=${ARCH}" "${REPO_ROOT}/.devcontainer/wheel"
 
 # Created here, as the invoking user, so that docker does not create them
 # owned by root. A wheel left by an earlier build is removed first, so a

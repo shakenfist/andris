@@ -46,7 +46,7 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use shakenfist_spice_protocol::messages::{
     ChannelEntry, ChannelsList, Disconnecting, MainInit, MainMouseMode, MouseModeRequest, Notify,
-    Ping, WireType,
+    Ping, ReceivedMessage, WireType,
 };
 use shakenfist_spice_protocol::{
     ChannelType, MOUSE_MODE_CLIENT, MOUSE_MODE_SERVER, NotifySeverity, SpiceError, SpiceVisibility,
@@ -192,6 +192,9 @@ pub async fn serve_reporting(
     let mut reported = Instant::now();
 
     loop {
+        // Read before the select, because an arm that borrowed the agent
+        // to ask would clash with the clipboard arm's mutable borrow.
+        let resize_due = agent.resize_due_at();
         tokio::select! {
             // The client's messages and the desktop's clipboard are no
             // longer this client's business once it is replaced, and an arm
@@ -207,42 +210,7 @@ pub async fn serve_reporting(
                 if session.is_replaced() {
                     return farewell(&mut conn, &session).await;
                 }
-                match message.header.message_type {
-                    main_client::ATTACH_CHANNELS => {
-                        let list = ChannelsList {
-                            channels: offered_channels(ctx.platform.audio.is_some())
-                                .map(|channel_type| ChannelEntry {
-                                    channel_type: channel_type as u8,
-                                    channel_id: 0,
-                                })
-                                .collect(),
-                        };
-                        conn.send_msg(MainOpcode::ChannelsList, &list).await?;
-                    }
-                    main_client::MOUSE_MODE_REQUEST => {
-                        let request = MouseModeRequest::decode(message.payload())
-                            .context("a malformed MOUSE_MODE_REQUEST")?;
-                        match MouseMode::from_wire(u32::from(request.mode)) {
-                            Some(mode) => {
-                                session.mouse_mode().send_replace(mode);
-                            }
-                            None => debug!(
-                                session = session.id(),
-                                mode = request.mode,
-                                "unsupported mouse mode requested; unchanged"
-                            ),
-                        }
-                        let mode = MainMouseMode {
-                            supported_modes: SUPPORTED_MOUSE_MODES,
-                            current_mode: session.mouse_mode().borrow().to_wire_u16(),
-                        };
-                        conn.send_msg(MainOpcode::MouseMode, &mode).await?;
-                    }
-                    main_client::AGENT_START => agent.start(&mut conn, message.payload()).await?,
-                    main_client::AGENT_DATA => agent.data(&mut conn, message.payload()).await?,
-                    main_client::AGENT_TOKEN => agent.token(&mut conn, message.payload()).await?,
-                    _ => conn.ignore(&message),
-                }
+                handle_client(&ctx, &mut conn, &session, &mut agent, &message).await?;
             }
             // Agent tokens go back only once andris has handled all it has
             // read, so a client that sends past its window is found out.
@@ -254,6 +222,16 @@ pub async fn serve_reporting(
                     return farewell(&mut conn, &session).await;
                 }
                 agent.desktop_clipboard(&mut conn).await?;
+            }
+            // A resize the resize allowance refused is applied once the
+            // allowance refills, rather than dropped: a client that
+            // streams configurations while its window is dragged has its
+            // last one refused, and nothing else would send it again.
+            () = Agent::until_due(resize_due) => {
+                if session.is_replaced() {
+                    return farewell(&mut conn, &session).await;
+                }
+                agent.apply_due_resize(&mut conn).await?;
             }
             _ = reports.tick() => {
                 let now = Instant::now();
@@ -268,6 +246,56 @@ pub async fn serve_reporting(
             }
         }
     }
+}
+
+/// Handle one message the client sent on the main channel, on a session
+/// that is still this client's. Dispatch alone, so that
+/// [`serve_reporting`]'s select stays a list of the events the channel
+/// waits on rather than a list with one message decoder inlined in it.
+async fn handle_client(
+    ctx: &ChannelContext,
+    conn: &mut ChannelConn<MainOpcode>,
+    session: &Session,
+    agent: &mut Agent,
+    message: &ReceivedMessage,
+) -> Result<()> {
+    match message.header.message_type {
+        main_client::ATTACH_CHANNELS => {
+            let list = ChannelsList {
+                channels: offered_channels(ctx.platform.audio.is_some())
+                    .map(|channel_type| ChannelEntry {
+                        channel_type: channel_type as u8,
+                        channel_id: 0,
+                    })
+                    .collect(),
+            };
+            conn.send_msg(MainOpcode::ChannelsList, &list).await?;
+        }
+        main_client::MOUSE_MODE_REQUEST => {
+            let request = MouseModeRequest::decode(message.payload())
+                .context("a malformed MOUSE_MODE_REQUEST")?;
+            match MouseMode::from_wire(u32::from(request.mode)) {
+                Some(mode) => {
+                    session.mouse_mode().send_replace(mode);
+                }
+                None => debug!(
+                    session = session.id(),
+                    mode = request.mode,
+                    "unsupported mouse mode requested; unchanged"
+                ),
+            }
+            let mode = MainMouseMode {
+                supported_modes: SUPPORTED_MOUSE_MODES,
+                current_mode: session.mouse_mode().borrow().to_wire_u16(),
+            };
+            conn.send_msg(MainOpcode::MouseMode, &mode).await?;
+        }
+        main_client::AGENT_START => agent.start(conn, message.payload()).await?,
+        main_client::AGENT_DATA => agent.data(conn, message.payload()).await?,
+        main_client::AGENT_TOKEN => agent.token(conn, message.payload()).await?,
+        _ => conn.ignore(message),
+    }
+    Ok(())
 }
 
 /// Tell a replaced session's client why its session is ending, and close

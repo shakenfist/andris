@@ -5,6 +5,8 @@ name: CI
 # enqueue" status check. The merge tier rebuilds and retests the
 # merge-group commit -- what would actually land, rather than the pull
 # request head the smoke tier tested -- and gates "Can merge".
+# The wheel is built only in the merge tier, but the smoke tier runs the
+# wheel smoke test's checks of the binary against its debug build.
 # workflow_dispatch runs the smoke tier and the end-to-end tests, so
 # pr-retest.yml's `gh workflow run ci.yml` is a full retest of a pull
 # request.
@@ -194,6 +196,20 @@ jobs:
 
       - name: Build and run the tests
         run: make build test
+
+      # The wheel is only built in the merge tier, because a release
+      # build of the openh264 tree is the most expensive thing in this
+      # workflow. Most of what its smoke test checks is not about the
+      # wheel, though, but about what the binary does in a bare
+      # container: its version, the unit install-unit writes, and its
+      # exit status with no libpulse and no X server. This runs those
+      # checks against the debug binary the step above just built, so a
+      # change that breaks one fails here, at "Can enqueue", and not in
+      # the merge queue. It adds no compile; the merge tier still
+      # builds and smoke-tests the wheel, for the packaging. It must
+      # stay before the qemu step, whose build replaces the binary.
+      - name: Smoke-test the debug binary
+        run: scripts/wheel-smoke.sh --binary
 
       # The qemu platform is behind a cargo feature the default build
       # leaves out, so its tests run in a build of their own.

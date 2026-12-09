@@ -1,0 +1,11 @@
+---
+# This file defines the ordering and page titles for the import of
+# this content into `shakenfist/docs/components/andris/plans/`. Master
+# plans, standalone plans and the index are listed here;
+# phase-specific plan files are linked from the index and from each
+# master plan's execution table.
+
+- index.md: Plans index
+- PLAN-x11-desktop.md: X11 desktop over SPICE
+- PLAN-multi-client.md: Several clients at once
+- PLAN-cross-platform.md: Serve desktops that are not X11

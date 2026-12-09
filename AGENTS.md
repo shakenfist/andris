@@ -120,10 +120,14 @@ locally:
   "...")]`, never an `#[allow]`, which rustc would never tell you had
   gone stale.
 - **No source file grows past its `tools/source-size-baseline`
+  entry, and no comment block past its `tools/comment-block-baseline`
   entry.** The ratchet hook fails when a file over 1,500 lines gets
-  longer than its entry, or when a new file crosses the line. Raise
-  the entry by hand in the same change and say why in the pull request
-  description; never get under the line by deleting comments.
+  longer than its entry, when a new file crosses the line, or when a
+  file's oversize comment blocks -- a run of full-line comments over 15
+  lines, counted in shell, YAML and TOML as well as source -- grow past
+  either number in their entry. Raise the entry by hand in the same
+  change and say why in the pull request description; never get under a
+  threshold by deleting comments.
   `tools/source-size-ratchet.py` is a byte-for-byte copy of
   shakenfist/development's `templates/source-size-ratchet/`, so change
   the template first, then re-sync.

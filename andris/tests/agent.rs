@@ -740,6 +740,79 @@ async fn a_client_that_takes_no_grabs_leaves_the_desktop_clipboard_unread() {
     );
 }
 
+/// The last client to ask for the desktop's clipboard going stops the
+/// reading, rather than andris reading every copy made on the desktop
+/// for the rest of its run. The share is the agent's, so the session
+/// ending is what gives it up, whether the client disconnected, was
+/// replaced or timed out.
+#[tokio::test]
+async fn the_desktop_clipboard_is_unread_again_once_the_last_client_goes() {
+    let server = TestServer::start().await;
+    let desktop = desktop_clipboard(&server);
+    let mut agent = AgentClient::ready(&server).await;
+    server.platform.copy_text(Some("copied while connected"));
+    agent.expect(VD_AGENT_CLIPBOARD_GRAB).await;
+    assert_eq!(
+        server.platform.clipboard_followers().unwrap(),
+        1,
+        "the client that announced grabs is not sharing the clipboard"
+    );
+    assert_eq!(
+        desktop.borrow().as_deref(),
+        Some("copied while connected"),
+        "the text was not read for a client that asked for it"
+    );
+
+    drop(agent);
+    server.wait_for_no_session().await;
+    wait_until("the clipboard's last share to go", || {
+        server.platform.clipboard_followers().unwrap() == 0
+    })
+    .await;
+    assert!(
+        desktop.borrow().is_none(),
+        "the text read stayed in andris after the last client left"
+    );
+
+    server
+        .platform
+        .copy_text(Some("copied with nobody connected"));
+    assert!(
+        desktop.borrow().is_none(),
+        "the desktop's clipboard was read with no client connected"
+    );
+}
+
+/// A client that announces its capabilities twice asks for one share of
+/// the clipboard, not two. A second share from the same agent would
+/// never be given up -- the agent gives up only what it holds -- so the
+/// reading would carry on after that client left, which is the bug this
+/// pair of tests is about.
+#[tokio::test]
+async fn announcing_twice_asks_for_one_share_of_the_clipboard() {
+    let server = TestServer::start().await;
+    let mut agent = AgentClient::ready(&server).await;
+    // Announced again, asking for andris's in return: that reply is the
+    // sync point, since andris has handled this announcement by the time
+    // it arrives.
+    agent
+        .send_agent(VD_AGENT_ANNOUNCE_CAPABILITIES, &body(&ryll_caps(1)))
+        .await;
+    agent.expect(VD_AGENT_ANNOUNCE_CAPABILITIES).await;
+    assert_eq!(
+        server.platform.clipboard_followers().unwrap(),
+        1,
+        "the second announcement asked for a share of its own"
+    );
+
+    drop(agent);
+    server.wait_for_no_session().await;
+    wait_until("the clipboard's last share to go", || {
+        server.platform.clipboard_followers().unwrap() == 0
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn the_client_clipboard_reaches_the_desktop() {
     let server = TestServer::start().await;

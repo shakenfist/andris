@@ -630,24 +630,33 @@ until some other text is offered in its place, which the next copy
 anywhere does. Copy something harmless after a password if that
 matters.
 
-**When andris reads the desktop's clipboard.** Not until a client asks
-for it. The clipboard is read once a client has presented its ticket,
-linked its main channel and announced that it takes clipboard grabs;
-before that andris watches who owns the desktop's `CLIPBOARD` but
+**When andris reads the desktop's clipboard.** Only while a client is
+asking for it. The clipboard is read once a client has presented its
+ticket, linked its main channel and announced that it takes clipboard
+grabs; before that andris watches who owns the desktop's `CLIPBOARD` but
 converts nothing, so no text it holds is in andris's memory or
 fingerprinted in its log. The first client to announce starts the
-reading, which then continues for as long as andris runs, and that
-first read is of whatever is on the clipboard then -- so text copied
-before anyone connected does reach the first client that does.
+reading, and that first read is of whatever is on the clipboard then --
+so text copied before anyone connected does reach the first client that
+does.
 
-That is a latch, and it does not re-arm: once a client has asked, andris
-goes on reading every copy made on the desktop after every client has
-disconnected, and the last text read stays in its memory until another
-copy replaces it. So "not read with no client connected" holds before the
-first client of andris's run, and not after the last one leaves; restart
-andris to get it back. Re-arming the latch when the last sharing client
-goes is
-[shakenfist/andris#140](https://github.com/shakenfist/andris/issues/140).
+Each client sharing the clipboard holds its own share of the reading, and
+the share goes with the session: the client disconnecting, being replaced
+and timing out end it alike. While any client holds one, every copy made
+on the desktop is read. When the last one goes, andris stops converting
+and drops the text it read, so "not read with no client connected" holds
+after the last client of a run leaves as well as before the first one
+arrives -- there is nothing to restart andris for. The next client to
+announce starts the reading afresh and is read whatever the clipboard
+holds then, as the first client of the run was.
+
+Two things are deliberately not undone when the last client leaves. Text
+a client put on the desktop's clipboard with a copy stays there, because
+it was sent to the desktop to be pasted and the operator has every
+reason to expect it; what this governs is what andris reads, not what the
+desktop holds. And andris goes on watching who owns `CLIPBOARD`, because
+that is how it serves the text it has been given; watching is not
+reading, and converts nothing.
 
 **Text a password manager marked as a secret.** Several X password
 managers -- KeePassXC among them -- offer an `x-kde-passwordManagerHint`

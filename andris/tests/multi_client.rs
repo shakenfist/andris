@@ -587,6 +587,44 @@ async fn the_desktops_clipboard_text_is_offered_to_both_clients() {
     }
 }
 
+/// The clipboard is read while any client shares it, so the count is
+/// per client and not a latch: one of two clients leaving leaves the
+/// reading in place for the other, and the second leaving stops it.
+#[tokio::test]
+async fn the_clipboard_is_read_until_the_last_of_two_clients_goes() {
+    let server = TestServer::start_with_max_clients(2).await;
+    let (first, mut second) = two_clipboard_agents(&server).await;
+    assert_eq!(
+        server.platform.clipboard_followers().unwrap(),
+        2,
+        "each client holds its own share of the clipboard"
+    );
+
+    drop(first);
+    wait_until("the first client's share of the clipboard to go", || {
+        server.platform.clipboard_followers().unwrap() == 1
+    })
+    .await;
+
+    // The client that stays is still offered what is copied next, which
+    // is the reading carrying on rather than the count being right.
+    server
+        .platform
+        .copy_text(Some("copied after the first left"));
+    let grab =
+        ClipboardGrab::decode_with(&second.expect(VD_AGENT_CLIPBOARD_GRAB).await, true).unwrap();
+    assert!(
+        grab.offers(VD_AGENT_CLIPBOARD_UTF8_TEXT),
+        "the client that stayed was offered a clipboard with no text in it"
+    );
+
+    drop(second);
+    wait_until("the last client's share of the clipboard to go", || {
+        server.platform.clipboard_followers().unwrap() == 0
+    })
+    .await;
+}
+
 /// Send `text` from `client` as its clipboard, the way a client does:
 /// grab `CLIPBOARD` offering text, answer the request that comes back,
 /// and wait until the desktop holds it.

@@ -8,7 +8,7 @@
 use std::time::Duration;
 
 use super::*;
-use crate::platform::Region;
+use crate::platform::{ClipboardLease, Region};
 
 const SIZE: Size = Size {
     width: 1024,
@@ -623,6 +623,126 @@ fn a_clipboard_emptied_before_it_is_followed_reports_nothing() {
     clipboard.follow();
     assert!(!changes.has_changed().unwrap());
     assert!(changes.borrow_and_update().is_none());
+}
+
+/// The last share of the clipboard going stops the reading and drops
+/// the text read, so that "not read with nobody connected" holds after
+/// the last client of a run leaves as well as before the first arrives.
+/// A client that comes later is read what the desktop holds then, which
+/// is the X11 backend asking the selection's owner afresh.
+#[test]
+fn the_last_share_given_up_stops_the_reading() {
+    let platform = SyntheticPlatform::new(SIZE).unwrap();
+    let clipboard = platform
+        .platform()
+        .clipboard
+        .expect("the synthetic platform shares a clipboard");
+    let mut changes = clipboard.changes();
+
+    let first = ClipboardLease::take(&clipboard);
+    platform.copy_text(Some("copied while connected"));
+    assert_eq!(
+        changes.borrow_and_update().as_deref(),
+        Some("copied while connected")
+    );
+
+    // A second client's share, given up, is not the last.
+    let second = ClipboardLease::take(&clipboard);
+    assert_eq!(platform.clipboard_followers().unwrap(), 2);
+    drop(second);
+    assert_eq!(platform.clipboard_followers().unwrap(), 1);
+    assert!(
+        !changes.has_changed().unwrap(),
+        "a client still sharing the clipboard had its text taken away"
+    );
+
+    drop(first);
+    assert_eq!(platform.clipboard_followers().unwrap(), 0);
+    assert!(changes.has_changed().unwrap());
+    assert!(
+        changes.borrow_and_update().is_none(),
+        "the text read stayed behind once the last share went"
+    );
+
+    platform.copy_text(Some("copied with nobody connected"));
+    assert!(
+        !changes.has_changed().unwrap(),
+        "the desktop was read with nobody sharing its clipboard"
+    );
+
+    let later = ClipboardLease::take(&clipboard);
+    assert_eq!(
+        changes.borrow_and_update().as_deref(),
+        Some("copied with nobody connected"),
+        "a client that connects later is read what the desktop holds then"
+    );
+    drop(later);
+}
+
+/// A share given up that was never taken does nothing, and in
+/// particular does not take the count past zero: a count that wrapped
+/// would make every later share look like one of many, so the next
+/// client to connect would never start the reading at all.
+#[test]
+fn a_share_given_up_that_was_never_taken_does_nothing() {
+    let platform = SyntheticPlatform::new(SIZE).unwrap();
+    let clipboard = platform
+        .platform()
+        .clipboard
+        .expect("the synthetic platform shares a clipboard");
+    let mut changes = clipboard.changes();
+
+    drop(ClipboardLease::take(&clipboard));
+    clipboard.unfollow();
+    assert_eq!(platform.clipboard_followers().unwrap(), 0);
+
+    // So the next share is the first again, and starts the reading.
+    let next = ClipboardLease::take(&clipboard);
+    assert_eq!(platform.clipboard_followers().unwrap(), 1);
+    platform.copy_text(Some("copied for the client after"));
+    assert_eq!(
+        changes.borrow_and_update().as_deref(),
+        Some("copied for the client after"),
+        "the client that connected next did not start the reading"
+    );
+    drop(next);
+}
+
+/// Text reported while a client was connected goes back to being held
+/// unread when the last share goes, so the client after the gap is
+/// offered it. The X11 backend gets there by asking the selection's
+/// owner afresh; this backend has no owner to ask, so it keeps the text
+/// instead.
+#[test]
+fn the_desktops_text_is_held_for_the_client_after_a_gap() {
+    let platform = SyntheticPlatform::new(SIZE).unwrap();
+    let clipboard = platform
+        .platform()
+        .clipboard
+        .expect("the synthetic platform shares a clipboard");
+    let mut changes = clipboard.changes();
+
+    // Copied with a client connected, so it is reported rather than
+    // held unread.
+    let first = ClipboardLease::take(&clipboard);
+    platform.copy_text(Some("copied before the gap"));
+    assert_eq!(
+        changes.borrow_and_update().as_deref(),
+        Some("copied before the gap")
+    );
+
+    drop(first);
+    assert!(changes.borrow_and_update().is_none());
+
+    // Nothing was copied in the gap, so the next client is offered what
+    // the desktop is still holding.
+    let next = ClipboardLease::take(&clipboard);
+    assert_eq!(
+        changes.borrow_and_update().as_deref(),
+        Some("copied before the gap"),
+        "the desktop's text went away with the client that left"
+    );
+    drop(next);
 }
 
 #[test]

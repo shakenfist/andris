@@ -11,6 +11,13 @@
 //! and none reaches andris's memory or its log. The first call asks the
 //! X server who owns `CLIPBOARD` then, and fetches that owner's text.
 //!
+//! [`ClipboardHandle::unfollow`] gives one client's share up, and the
+//! last one going returns the thread to that state: the conversion under
+//! way is dropped, `None` is published, and nothing is converted again
+//! until a client asks. Ownership is still watched, since it is what the
+//! thread serves its own text through, and the text andris already
+//! owns stays on the clipboard for the desktop to paste.
+//!
 //! XFixes reports each new owner of `CLIPBOARD`. For an owner other than
 //! andris, the thread asks for `TARGETS`, then for `UTF8_STRING` if the
 //! owner offers it, or else `STRING`, which is Latin-1. An owner that
@@ -81,7 +88,7 @@ use x11rb::wrapper::ConnectionExt as _;
 use x11rb::{CURRENT_TIME, NONE};
 
 use super::{Fault, connection_failed, create_wake_window, is_wake, lost, stopped, x_error};
-use crate::platform::{ClipboardReceiver, GoneSender, MAX_CLIPBOARD_TEXT, text_hash};
+use crate::platform::{ClipboardReceiver, Followers, GoneSender, MAX_CLIPBOARD_TEXT, text_hash};
 
 /// How long an owner has to answer each conversion the thread asks for,
 /// and each piece of an INCR transfer to it.
@@ -383,11 +390,14 @@ pub(super) struct ClipboardHandle {
     texts: Sender<Arc<str>>,
     pokes: Sender<Poke>,
     changes: ClipboardReceiver,
-    /// Set once a client has asked to share the clipboard, after which
-    /// the thread follows the desktop's. Shared with the thread, which
-    /// reads it when woken rather than being sent a message, so that
-    /// asking twice costs nothing.
+    /// Whether any client is asking for the desktop's clipboard, which
+    /// is when the thread follows it. Shared with the thread, which reads
+    /// it when woken rather than being sent a message, so that asking
+    /// twice costs nothing.
     wanted: Arc<AtomicBool>,
+    /// The shares handed out, which `wanted` follows: the first and the
+    /// last are the two that change it.
+    followers: Followers,
     /// The thread's window, which the platform's drop wakes it through.
     pub(super) window: Window,
 }
@@ -405,9 +415,23 @@ impl ClipboardHandle {
     /// has stopped reports that through [`ClipboardHandle::set`] and the
     /// `gone` signal.
     pub(super) fn follow(&self) {
-        if !self.wanted.swap(true, Ordering::Release) {
+        if self.followers.joined() {
             debug!("a client shares the clipboard, so the desktop's is now followed");
+            self.wanted.store(true, Ordering::Release);
             // The thread blocks on X events, so the timer wakes it.
+            let _ = self.pokes.send(Poke::Now);
+        }
+    }
+
+    /// Give one client's share of the desktop's clipboard up, waking the
+    /// thread for the last one only, which is what makes it stop
+    /// following. Never blocks, and never fails, as [`follow`] does not.
+    ///
+    /// [`follow`]: ClipboardHandle::follow
+    pub(super) fn unfollow(&self) {
+        if self.followers.left() {
+            debug!("no client shares the clipboard, so the desktop's is no longer followed");
+            self.wanted.store(false, Ordering::Release);
             let _ = self.pokes.send(Poke::Now);
         }
     }
@@ -594,6 +618,7 @@ pub(super) fn start_clipboard(
             pokes,
             changes,
             wanted,
+            followers: Followers::default(),
             window,
         },
         timer: Timer {
@@ -678,6 +703,7 @@ impl ClipboardThread {
     /// Take queued text, expire what has run out of time, and tell the
     /// timer the next deadline.
     fn housekeeping(&mut self, now: Instant) -> Result<(), Fault> {
+        self.stop_following();
         self.start_following()?;
         if let Some(text) = self.texts.try_iter().last()
             && self.acquiring.replace(text).is_none()
@@ -747,6 +773,32 @@ impl ClipboardThread {
         }
         self.following = true;
         Ok(())
+    }
+
+    /// Stop following the desktop's clipboard, if the last client to ask
+    /// for it has given its share up. The conversion under way is
+    /// dropped and the text read last is published as `None`, so nothing
+    /// andris read while a client was connected outlives it, and the
+    /// next [`ClipboardThread::start_following`] asks the owner afresh.
+    ///
+    /// What andris owns and serves is left where it is: the text came
+    /// from a client that meant it for the desktop, and taking it off
+    /// the clipboard as that client left would lose a paste the operator
+    /// had every reason to expect. Ownership is still watched, because
+    /// serving needs it.
+    ///
+    /// A client that asks for a share before the thread next wakes
+    /// finds the sharing unbroken, and keeps what was read for the
+    /// client before it rather than fetching again. That is what a
+    /// fetch would have given it anyway, so the hand-over costs no
+    /// round trip, and nothing was read in between.
+    fn stop_following(&mut self) {
+        if !self.following || self.wanted.load(Ordering::Acquire) {
+            return;
+        }
+        debug!("the clipboard is shared with nobody now, so the desktop's is not read");
+        self.following = false;
+        self.finish(None);
     }
 
     /// Publish the desktop's text: a text always, as a copy of the same

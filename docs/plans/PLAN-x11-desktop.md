@@ -754,13 +754,19 @@ Phase 12 ran `PUSH-AUDIT.md` over this plan's accumulated diff --
 waves and six judgment reviews. **Wave 1 passed and there was no
 blocking finding.** Thirty-two findings were recorded and every one
 is tracked. None is declined: each became a GitHub issue, or sharpened
-one that already existed. Thirty-one have since been fixed, in three
-follow-up pull requests: the eleven security findings -- #87, #88, #91
-and #92 -- in #96 (`9a3b9f9`), which also filled phase 12's `Merged`
-cell above, the seventeen quality findings -- #89, #90, #93 and #94 --
-in #110 (`ae7d03a`), and the three test findings in #13 -- T1, T2 and
-T3, the adversarial agent-protocol cases -- in #122. One is still
-present on `develop`: X1, the eager pre-ticket clipboard fetch in #14.
+one that already existed. All thirty-two have since been fixed, in
+four follow-up pull requests: the eleven security findings -- #87,
+#88, #91 and #92 -- in #96 (`9a3b9f9`), which also filled phase 12's
+`Merged` cell above, the seventeen quality findings -- #89, #90, #93
+and #94 -- in #110 (`ae7d03a`), the three test findings in #13 -- T1,
+T2 and T3, the adversarial agent-protocol cases -- in #122, and X1,
+the eager, pre-ticket, client-independent clipboard fetch in #14, in
+two halves: #135 made the fetch wait for a client that has presented
+its ticket and announced that it takes clipboard grabs, and the
+pull request closing #140 stopped it again once the last such client
+leaves. So the desktop's clipboard is read while a client is asking
+for it and at no other time, which is the property X1 said andris did
+not have.
 #13 itself stays open rather than closed with its findings: #122
 covers T1, T2 and T3 and six of the issue's own seven cases, leaving
 clipboard text that is not valid UTF-8 untested. #15 stays open and
@@ -805,20 +811,22 @@ carry no audit record in any pull request body or commit message. That
 is ryll's to resolve and is filed there as ryll#738.
 
 Why this plan is not `Complete`. Of the three conditions recorded
-here, two are outstanding and the third has been discharged; the first
-is a rule rather than a judgement. All three are kept, struck through
-as they are met, so that a reader can see what the status waited on.
+here, one is outstanding and two have been discharged. All three are
+kept, struck through as they are met, so that a reader can see what
+the status waited on.
 
-1. **Findings remain unresolved.** `PLAN-TEMPLATE.md`'s
-   `plan-push-audit-phase` block and `PUSH-AUDIT.md` both say the plan
-   is not complete until every finding is resolved or explicitly
-   declined. Thirty-one are now fixed and none is declined, which
-   leaves one filed -- X1 in #14 -- and filing is tracking, not
-   resolution. This alone settles the status; the one below is why it
-   would not be `Complete` even if the rest were fixed tomorrow. The
+1. ~~**Findings remain unresolved.**~~ Discharged.
+   `PLAN-TEMPLATE.md`'s `plan-push-audit-phase` block and
+   `PUSH-AUDIT.md` both say the plan is not complete until every
+   finding is resolved or explicitly declined. All thirty-two are now
+   fixed and none is declined; the last of them, X1, was fixed in the
+   pull request closing #140, and until then filing it was tracking
+   rather than resolution. This was a rule rather than a judgement,
+   and settled the status on its own while it stood; condition 2 below
+   is why the plan is still not `Complete` now that it has gone. The
    first version of this paragraph named only the unmeasured criteria
    and called #87 "a third reason to hesitate", which read as optional
-   weighing of something that is actually the governing condition.
+   weighing of something that was actually the governing condition.
 2. **Two success criteria are short.** The 2% idle CPU figure and the
    30 fps scrolling figure were never measured. This condition read
    "three success criteria are short, not two" until 2026-11-28, the

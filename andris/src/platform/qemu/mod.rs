@@ -34,7 +34,11 @@
 //! platform's waits for qemu to close the display connection, which it
 //! does when it exits, and then sets the [`GoneSignal`]; another sends
 //! input. If attaching fails or times out, or the platform is dropped,
-//! that thread lets the connections go, so qemu drops the client.
+//! that thread lets the connections go, so qemu drops the client. A third,
+//! the lag watchdog ([`watch_lag`]), replaces the listener's connection
+//! when the listener falls behind, as the listener module's "Falling
+//! behind" section describes; it is the only thing that changes a
+//! connection after attaching.
 
 mod framebuffer;
 mod input;
@@ -180,8 +184,9 @@ impl QemuPlatform {
                 },
             )
             .context("starting the qemu platform's thread")?;
-        // Every step of attaching is bounded but the D-Bus handshakes, which
-        // a qemu that stops answering could hold for ever.
+        // Every step of attaching is bounded but the display connection's
+        // D-Bus handshake, which a qemu that stops answering could hold for
+        // ever.
         let (connections, devices) = match attached.recv_timeout(ATTACH_TIMEOUT * 3) {
             Ok(result) => result?,
             Err(_) => bail!(
@@ -192,17 +197,16 @@ impl QemuPlatform {
         let size = shared.wait_for_screen(ATTACH_TIMEOUT)?;
         let input = InputQueue::start(devices, shared.clone())?;
         let (watchdog, stop) = std::sync::mpsc::channel();
-        let watched = (
-            connections.display.clone(),
-            shared.clone(),
-            connections._listener.clone(),
-        );
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .context("starting the qemu platform's lag watchdog's runtime")?;
+        let display = connections.display.clone();
+        let watched = shared.clone();
+        let listener = connections.listener.clone();
         std::thread::Builder::new()
             .name("andris-qemu-lag".to_string())
-            .spawn(move || {
-                let (display, shared, listener) = watched;
-                watch_lag(&display, &shared, &listener, &stop);
-            })
+            .spawn(move || watch_lag(&runtime, &display, &watched, &listener, &stop))
             .context("starting the qemu platform's lag watchdog")?;
         info!("attached to qemu's D-Bus display; the guest's screen is {size}");
         Ok(Arc::new(Self {
@@ -245,7 +249,7 @@ struct Connections {
     /// a fresh one in it. The attachment holds the slot, so dropping the
     /// platform still drops whichever connection is in it, and qemu lets
     /// the listener go.
-    _listener: ListenerSlot,
+    listener: ListenerSlot,
 }
 
 /// Where the listener's connection lives: shared between the attachment
@@ -253,32 +257,45 @@ struct Connections {
 type ListenerSlot = Arc<Mutex<Option<zbus::Connection>>>;
 
 /// Register a listener feeding `shared` with the first console on
-/// `display`, and serve it.
+/// `display`, and serve it. Gives up after [`ATTACH_TIMEOUT`], so it must
+/// run inside a tokio runtime, for the timer.
 ///
 /// qemu answers `RegisterListener` before it opens the listener's
 /// connection, and then waits, main loop held, for the handshake that
 /// building the connection makes; both interfaces are served from the
-/// start, since qemu asks for the shared screen at once.
+/// start, since qemu asks for the shared screen at once. Nothing bounds
+/// that handshake but the timeout here, and a qemu that answered and then
+/// never finished it would otherwise hold the caller for ever.
 async fn register(display: &zbus::Connection, shared: &Arc<Shared>) -> Result<zbus::Connection> {
-    let console = ConsoleProxy::builder(display)
-        .path(CONSOLE_PATH)
-        .cache_properties(CacheProperties::No)
-        .build()
+    let registering = async {
+        let console = ConsoleProxy::builder(display)
+            .path(CONSOLE_PATH)
+            .cache_properties(CacheProperties::No)
+            .build()
+            .await
+            .context("finding qemu's first console")?;
+        let (listener, theirs) = UnixStream::pair().context("making the listener's socket")?;
+        console
+            .register_listener(Fd::from(&theirs))
+            .await
+            .context("registering andris's display listener with qemu")?;
+        drop(theirs);
+        zbus::connection::Builder::unix_stream(listener)
+            .p2p()
+            .serve_at(LISTENER_PATH, Listener::new(shared.clone()))
+            .serve_at(LISTENER_PATH, MapListener::new(shared.clone()))
+            .build()
+            .await
+            .context("serving andris's display listener to qemu")
+    };
+    tokio::time::timeout(ATTACH_TIMEOUT, registering)
         .await
-        .context("finding qemu's first console")?;
-    let (listener, theirs) = UnixStream::pair().context("making the listener's socket")?;
-    console
-        .register_listener(Fd::from(&theirs))
-        .await
-        .context("registering andris's display listener with qemu")?;
-    drop(theirs);
-    zbus::connection::Builder::unix_stream(listener)
-        .p2p()
-        .serve_at(LISTENER_PATH, Listener::new(shared.clone()))
-        .serve_at(LISTENER_PATH, MapListener::new(shared.clone()))
-        .build()
-        .await
-        .context("serving andris's display listener to qemu")
+        .with_context(|| {
+            format!(
+                "qemu did not take andris's display listener within {}s",
+                ATTACH_TIMEOUT.as_secs()
+            )
+        })?
 }
 
 /// Re-register the listener whenever it falls behind, so that qemu lets
@@ -301,7 +318,15 @@ async fn register(display: &zbus::Connection, shared: &Arc<Shared>) -> Result<zb
 /// up, and says so in the log each time. That is the trade this makes: a
 /// brief, bounded and visible cost to andris's own client, against
 /// unbounded growth in another process that no limit of andris's reaches.
+///
+/// Only the saturation test is acted on promptly. A listener stuck inside
+/// one copy holds up the fresh registration too, so it is replaced only
+/// once that copy ends, or not at all if it outlasts [`ATTACH_TIMEOUT`],
+/// and qemu's queue grows meanwhile. That case is a lock andris is
+/// waiting on or a thread the host took away, and the warning is there
+/// to point at it rather than at a slow screen.
 fn watch_lag(
+    runtime: &tokio::runtime::Runtime,
     display: &zbus::Connection,
     shared: &Arc<Shared>,
     listener: &ListenerSlot,
@@ -319,15 +344,19 @@ fn watch_lag(
             "andris is not keeping up with qemu's display updates ({why}); re-registering the \
              listener so that qemu drops what it has queued for the old one"
         );
-        match zbus::block_on(register(display, shared)) {
-            Ok(fresh) => {
-                // Putting the fresh connection in the slot drops the old
-                // one, which is what frees qemu's queue.
-                if let Ok(mut held) = listener.lock() {
+        match runtime.block_on(register(display, shared)) {
+            // Putting the fresh connection in the slot drops the old one,
+            // which is what frees qemu's queue.
+            Ok(fresh) => match listener.lock() {
+                Ok(mut held) => {
                     *held = Some(fresh);
+                    info!("re-registered andris's display listener with qemu");
                 }
-                info!("re-registered andris's display listener with qemu");
-            }
+                Err(_) => warn!(
+                    "cannot replace andris's display listener, as its slot's lock is poisoned, so \
+                     qemu's queue stays"
+                ),
+            },
             Err(error) => warn!(
                 "cannot re-register andris's display listener, so qemu's queue stays: {error:#}"
             ),
@@ -377,7 +406,7 @@ fn attach(display: UnixStream, shared: &Arc<Shared>) -> Result<(Connections, Dev
         let listener = register(&display, shared).await?;
         let connections = Connections {
             display,
-            _listener: Arc::new(Mutex::new(Some(listener))),
+            listener: Arc::new(Mutex::new(Some(listener))),
         };
         anyhow::Ok((connections, devices))
     })

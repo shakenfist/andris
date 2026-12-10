@@ -581,7 +581,9 @@ fn a_stalled_listener_is_re_registered() {
         // in the connection's one handler slot drains nothing, so andris
         // cannot finish registering a fresh listener until the block
         // ends, and a test that waited for the re-registration before
-        // letting go would be waiting on itself.
+        // letting go would be waiting on itself. The time is several
+        // STALLEDs, so that the watchdog has seconds to see the stall
+        // rather than one poll, which a slow CI runner could miss.
         //
         // The update is spawned, since qemu does not wait for an
         // UpdateMap and nor can this test.
@@ -590,7 +592,7 @@ fn a_stalled_listener_is_re_registered() {
         let holder = std::thread::spawn(move || {
             let _screen = shared.screen().unwrap();
             holding.send(()).unwrap();
-            std::thread::sleep(STALLED + STALLED / 2);
+            std::thread::sleep(STALLED * 4);
         });
         held.recv_timeout(WAIT).unwrap();
         let stalling = tokio::spawn(async move {
@@ -630,5 +632,51 @@ fn a_stalled_listener_is_re_registered() {
             .unwrap();
         let [b, g, r, _] = bgrx(3, 4, 9);
         assert_eq!(captured(&platform, 3, 4), [b, g, r, 0]);
+    });
+}
+
+/// A qemu that takes the listener's socket and never finishes the
+/// handshake on it is given up on after [`ATTACH_TIMEOUT`]. The watchdog
+/// registers through the same code, and without the bound would wait for
+/// ever, keeping the display connection open after the platform went.
+#[test]
+fn a_listener_handshake_qemu_never_finishes_is_given_up_on() {
+    let (ours, theirs) = UnixStream::pair().unwrap();
+    let (listener_sender, listeners) = mpsc::channel();
+    let (call_sender, _calls) = mpsc::channel();
+    let started = std::time::Instant::now();
+    let connecting = std::thread::spawn(move || QemuPlatform::from_display(ours));
+
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async move {
+        let _display = zbus::connection::Builder::unix_stream(theirs)
+            .server(zbus::Guid::generate())
+            .p2p()
+            .serve_at(
+                CONSOLE_PATH,
+                FakeConsole {
+                    listeners: listener_sender,
+                },
+            )
+            .serve_at(
+                CONSOLE_PATH,
+                FakeKeyboard {
+                    calls: call_sender.clone(),
+                },
+            )
+            .serve_at(CONSOLE_PATH, FakeMouse { calls: call_sender })
+            .build()
+            .await
+            .unwrap();
+        // Held open, and never answered on.
+        let _listener = listeners.recv_timeout(WAIT).unwrap();
+        let Err(error) = connecting.join().unwrap() else {
+            panic!("attached through a listener qemu never served");
+        };
+        assert!(
+            started.elapsed() < ATTACH_TIMEOUT * 2,
+            "gave up only after {:?}: {error:#}",
+            started.elapsed()
+        );
     });
 }

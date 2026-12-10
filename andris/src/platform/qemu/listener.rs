@@ -173,8 +173,19 @@ impl Lag {
 
     /// Note that the copy that started at `started` finished at `now`,
     /// and forget the copies that have left [`BEHIND_WINDOW`].
+    ///
+    /// For an instant after a re-registration two connections are served,
+    /// so this copy need not be the one marked busy, and it may be older
+    /// than the record. A copy from before the record belongs to the
+    /// listener that was replaced, and is not counted: more often than not
+    /// it is the stall that got that listener replaced.
     fn finished(&mut self, started: Instant, now: Instant) {
-        self.busy_since = None;
+        if self.busy_since == Some(started) {
+            self.busy_since = None;
+        }
+        if started < self.since {
+            return;
+        }
         self.finished
             .push_back((started, now.saturating_duration_since(started)));
         // Nothing to forget until the process has run for a window.
@@ -193,13 +204,12 @@ impl Lag {
     /// Forget everything, as after a re-registration: the new listener
     /// is not behind, and must not inherit the old one's verdict.
     ///
-    /// `now` is kept as `since`, and that is load-bearing rather than
-    /// decoration. The copy the old listener stalled in is still
-    /// running when this is called, and whenever it does finish its
-    /// whole length -- a stall's worth -- is recorded here, against the
-    /// listener that replaced it. Judging nothing until a window has
-    /// passed since `now` is what stops that stall condemning its own
-    /// replacement, and re-registering for ever.
+    /// A copy running now is forgotten too, and [`Lag::finished`] will not
+    /// count it when it ends, however long after that is: whatever it
+    /// stalled on, it would otherwise condemn its own replacement, and
+    /// re-register for ever. A stall that spans this goes unseen, which
+    /// costs nothing, since a fresh registration cannot land until a
+    /// stalled copy ends.
     fn clear(&mut self, now: Instant) {
         *self = Self::new(now);
     }
@@ -890,6 +900,37 @@ mod tests {
         let now = replaced + BEHIND_WINDOW / 2;
         lag.finished(base, now);
         assert_eq!(lag.behind(now), None);
+    }
+
+    #[test]
+    fn a_stall_that_outlasts_a_window_after_its_replacement_does_not_condemn_it() {
+        let base = Instant::now();
+        let mut lag = Lag::new(base - BEHIND_WINDOW);
+        lag.started(base);
+        let replaced = base + BEHIND_WINDOW * 5;
+        lag.clear(replaced);
+        // The old copy ends long enough after the replacement that the
+        // record's own grace has run out, and alone it would cover the
+        // whole window.
+        let now = replaced + BEHIND_WINDOW * 2;
+        lag.finished(base, now);
+        assert_eq!(lag.behind(now), None);
+    }
+
+    #[test]
+    fn an_old_copy_ending_leaves_the_running_one_marked() {
+        let base = Instant::now();
+        let mut lag = Lag::new(base - BEHIND_WINDOW);
+        lag.started(base);
+        let replaced = base + STALLED;
+        lag.clear(replaced);
+        // The replacement starts a copy before the old one ends, and
+        // then stalls in it.
+        let fresh = replaced + STALLED / 4;
+        lag.started(fresh);
+        lag.finished(base, fresh + STALLED / 4);
+        let why = lag.behind(fresh + STALLED).expect("still stalled");
+        assert!(why.contains("has been running"), "{why}");
     }
 
     #[test]

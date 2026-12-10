@@ -281,6 +281,13 @@ Two things worth knowing if you see this:
   job. A log full of them says the host cannot copy this guest's screen
   as fast as the guest produces it, which is a question about the
   guest's display device or the host's load, not about this setting.
+- **"A copy has been running" is a different warning.** Only the "copies
+  filled" case is mended promptly. A listener stuck inside one copy
+  holds up its replacement too, so the fresh listener lands only once
+  that copy ends, or not at all if it takes more than ten seconds, and
+  qemu's queue grows meanwhile. Repeated, it points at something holding
+  andris up -- a lock, or a host that keeps descheduling it -- rather
+  than at a slow screen.
 
 Input goes back to the console's keyboard and mouse on the same
 D-Bus connection:
@@ -317,11 +324,13 @@ cursor shape, so the client draws its own.
   that flips between buffers, which makes qemu share the screen again
   and wait for andris to answer, a listener that stops reading grows
   qemu by hundreds of megabytes a second; qemu frees the queue when
-  andris disconnects. A flipping guest also freezes for up to a second
-  while qemu waits, after which qemu sends andris whole frames in each
-  message for as long as andris stays attached. Andris has no watchdog
-  for this, so treat the qemu platform as an experiment, not something
-  to put in front of production guests.
+  andris drops the listener, which the watchdog
+  [above](#when-andris-cannot-keep-up) does when it falls behind, but
+  only once a stuck copy has ended. A flipping guest also freezes for up
+  to a second while qemu waits, after which qemu sends andris whole
+  frames in each message for as long as andris stays attached. Treat
+  the qemu platform as an experiment, not something to put in front of
+  production guests.
 - One head (qemu's first console), and no GPU (`gl=on`) scanout.
 - No resizing the guest from the client, no clipboard, and no sound.
 - `-display dbus` without `p2p=on`, the mode libvirt's

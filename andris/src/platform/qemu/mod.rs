@@ -61,7 +61,7 @@ compile_error!("the qemu platform reads qemu's pixel formats as little-endian");
 use std::os::fd::AsFd;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -324,7 +324,10 @@ async fn register(display: &zbus::Connection, shared: &Arc<Shared>) -> Result<zb
 /// once that copy ends, or not at all if it outlasts [`ATTACH_TIMEOUT`],
 /// and qemu's queue grows meanwhile. That case is a lock andris is
 /// waiting on or a thread the host took away, and the warning is there
-/// to point at it rather than at a slow screen.
+/// to point at it rather than at a slow screen. A copy that outlives the
+/// re-registration is not re-registered for again, since the next fresh
+/// listener would wait on the same thing, but is warned about once an
+/// interval for as long as it lasts.
 fn watch_lag(
     runtime: &tokio::runtime::Runtime,
     display: &zbus::Connection,
@@ -338,13 +341,29 @@ fn watch_lag(
     // so nothing here outlives the attachment by more than one call.
     while stop.recv_timeout(LAG_CHECK_INTERVAL) == Err(RecvTimeoutError::Timeout) {
         let Some(why) = shared.behind() else {
+            if let Some(stuck) = shared.stuck() {
+                warn!(
+                    "andris's display listener is still stuck in one copy, after {}ms; \
+                     re-registering again cannot help until it ends",
+                    stuck.as_millis()
+                );
+                if stop.recv_timeout(REREGISTER_INTERVAL) != Err(RecvTimeoutError::Timeout) {
+                    return;
+                }
+            }
             continue;
         };
         warn!(
             "andris is not keeping up with qemu's display updates ({why}); re-registering the \
              listener so that qemu drops what it has queued for the old one"
         );
-        match runtime.block_on(register(display, shared)) {
+        let registered = runtime.block_on(register(display, shared));
+        // Registering can take up to ATTACH_TIMEOUT, and a platform
+        // dropped meanwhile must not have a listener put back.
+        if stop.try_recv() == Err(TryRecvError::Disconnected) {
+            return;
+        }
+        match registered {
             // Putting the fresh connection in the slot drops the old one,
             // which is what frees qemu's queue.
             Ok(fresh) => match listener.lock() {
@@ -361,13 +380,12 @@ fn watch_lag(
                 "cannot re-register andris's display listener, so qemu's queue stays: {error:#}"
             ),
         }
-        // Whether or not it worked: wait out the interval, then judge the
-        // listener on what it does afterwards rather than on the stall
-        // that brought us here.
+        // Whether or not it worked: judge the listener from here on, not
+        // on the stall that brought us here, and wait out the interval.
+        shared.caught_up();
         if stop.recv_timeout(REREGISTER_INTERVAL) != Err(RecvTimeoutError::Timeout) {
             return;
         }
-        shared.caught_up();
     }
 }
 

@@ -134,9 +134,8 @@ struct SharedScreen {
     format: u32,
 }
 
-/// What the listener's screen handlers have been doing lately: the copy
-/// running now, if one is, and the ones that finished within
-/// [`BEHIND_WINDOW`].
+/// What the listener's screen handlers have been doing lately: the copies
+/// running now, and the ones that finished within [`BEHIND_WINDOW`].
 ///
 /// Only the four screen handlers are counted. `CursorDefine` and
 /// `MouseSet` also occupy the connection, but they copy at most a
@@ -146,14 +145,19 @@ struct SharedScreen {
 #[derive(Debug)]
 struct Lag {
     /// When this record began: the listener registered, or the watchdog
-    /// replaced it. Nothing is judged until a whole [`BEHIND_WINDOW`]
-    /// has passed since, so a listener is never condemned on the first
-    /// moments of its life.
+    /// replaced it. Only copies started since count towards
+    /// [`Lag::behind`], and the saturation test waits a whole
+    /// [`BEHIND_WINDOW`] after it; a copy stalled for [`STALLED`] is
+    /// behind whatever the record's age.
     since: Instant,
-    /// When the copy running now started, if one is running.
-    busy_since: Option<Instant>,
-    /// The copies that finished within [`BEHIND_WINDOW`], as when each
-    /// started and how long it took, oldest first.
+    /// When each copy running now started. One connection runs one copy
+    /// at a time, but for an instant after a re-registration two are
+    /// served, and a copy stuck for good stays here across any number of
+    /// re-registrations, so this is a list rather than one slot.
+    running: Vec<Instant>,
+    /// The copies started since the record began that finished within
+    /// [`BEHIND_WINDOW`], as when each started and how long it took,
+    /// oldest first.
     finished: VecDeque<(Instant, Duration)>,
 }
 
@@ -161,27 +165,25 @@ impl Lag {
     fn new(now: Instant) -> Self {
         Self {
             since: now,
-            busy_since: None,
+            running: Vec::new(),
             finished: VecDeque::new(),
         }
     }
 
     /// Note that a copy started at `now`.
     fn started(&mut self, now: Instant) {
-        self.busy_since = Some(now);
+        self.running.push(now);
     }
 
     /// Note that the copy that started at `started` finished at `now`,
     /// and forget the copies that have left [`BEHIND_WINDOW`].
     ///
-    /// For an instant after a re-registration two connections are served,
-    /// so this copy need not be the one marked busy, and it may be older
-    /// than the record. A copy from before the record belongs to the
-    /// listener that was replaced, and is not counted: more often than not
-    /// it is the stall that got that listener replaced.
+    /// A copy from before the record belongs to the listener that was
+    /// replaced, and is not counted: more often than not it is the stall
+    /// that got that listener replaced.
     fn finished(&mut self, started: Instant, now: Instant) {
-        if self.busy_since == Some(started) {
-            self.busy_since = None;
+        if let Some(at) = self.running.iter().position(|&s| s == started) {
+            self.running.swap_remove(at);
         }
         if started < self.since {
             return;
@@ -201,28 +203,27 @@ impl Lag {
         }
     }
 
-    /// Forget everything, as after a re-registration: the new listener
-    /// is not behind, and must not inherit the old one's verdict.
+    /// Start the record afresh, as after a re-registration: the new
+    /// listener must not inherit the old one's verdict.
     ///
-    /// A copy running now is forgotten too, and [`Lag::finished`] will not
-    /// count it when it ends, however long after that is: whatever it
-    /// stalled on, it would otherwise condemn its own replacement, and
-    /// re-register for ever. A stall that spans this goes unseen, which
-    /// costs nothing, since a fresh registration cannot land until a
-    /// stalled copy ends.
+    /// The copies running now are kept, but from here on only
+    /// [`Lag::stuck`] sees them: whatever they stalled on would otherwise
+    /// condemn their own replacement, and re-register for ever.
     fn clear(&mut self, now: Instant) {
-        *self = Self::new(now);
+        self.since = now;
+        self.finished.clear();
     }
 
     /// Why the listener is behind at `now`, or `None` if it is keeping
     /// up. The module documents what each test means.
     fn behind(&self, now: Instant) -> Option<String> {
-        if let Some(since) = self.busy_since {
-            let running = now.saturating_duration_since(since);
-            if running >= STALLED {
+        let running = || self.running.iter().copied().filter(|&s| s >= self.since);
+        if let Some(oldest) = running().min() {
+            let took = now.saturating_duration_since(oldest);
+            if took >= STALLED {
                 return Some(format!(
                     "a copy has been running for {}ms",
-                    running.as_millis()
+                    took.as_millis()
                 ));
             }
         }
@@ -238,14 +239,15 @@ impl Lag {
         }
         let within =
             |from: Instant, to: Instant| to.min(now).saturating_duration_since(from.max(window));
-        let busy: Duration = self
+        // Two connections' copies can overlap, so the sum can pass the
+        // window; the verdict is the same, but a share over 100% is not.
+        let busy: Duration = (self
             .finished
             .iter()
             .map(|&(started, took)| within(started, started + took))
             .sum::<Duration>()
-            + self
-                .busy_since
-                .map_or(Duration::ZERO, |since| within(since, now));
+            + running().map(|s| within(s, now)).sum::<Duration>())
+        .min(BEHIND_WINDOW);
         (busy.as_micros() * 100 >= BEHIND_WINDOW.as_micros() * BEHIND_PERCENT).then(|| {
             format!(
                 "copies filled {}% of the last {}ms",
@@ -253,6 +255,20 @@ impl Lag {
                 BEHIND_WINDOW.as_millis()
             )
         })
+    }
+
+    /// How long the oldest copy from before the record has been running,
+    /// if it has run for [`STALLED`]: a copy that outlived the
+    /// re-registration its stall caused. Another re-registration would
+    /// not mend it, since a fresh listener waits on whatever it waits on,
+    /// but the operator should go on hearing that it is there.
+    fn stuck(&self, now: Instant) -> Option<Duration> {
+        self.running
+            .iter()
+            .filter(|&&s| s < self.since)
+            .min()
+            .map(|&oldest| now.saturating_duration_since(oldest))
+            .filter(|&took| took >= STALLED)
     }
 }
 
@@ -330,6 +346,13 @@ impl Shared {
     /// re-registration would not mend it.
     pub fn behind(&self) -> Option<String> {
         self.lag.lock().ok()?.behind(Instant::now())
+    }
+
+    /// How long a copy has been stuck since before the listener was last
+    /// replaced, if one has. See [`Lag::stuck`]; a poisoned lock reads as
+    /// none.
+    pub fn stuck(&self) -> Option<Duration> {
+        self.lag.lock().ok()?.stuck(Instant::now())
     }
 
     /// Forget how far behind the listener was, after replacing it.
@@ -945,9 +968,92 @@ mod tests {
         assert!(lag.behind(now).is_some());
         lag.clear(now);
         assert_eq!(lag.behind(now), None);
-        // And it stays cleared until a fresh window has passed, so a
-        // replacement is not condemned the moment it is registered.
+        // And the saturation test stays quiet until a fresh window has
+        // passed, so a replacement is not condemned for the moments
+        // after it is registered.
         assert_eq!(lag.behind(now + BEHIND_WINDOW / 2), None);
+    }
+
+    #[test]
+    fn a_new_copy_ending_leaves_the_old_one_marked() {
+        let base = Instant::now();
+        let mut lag = Lag::new(base - BEHIND_WINDOW);
+        // Two connections' copies overlap: the older one is the stall.
+        lag.started(base);
+        lag.started(base + STALLED / 4);
+        let why = lag.behind(base + STALLED).expect("stalled");
+        assert!(why.contains("has been running for 1000ms"), "{why}");
+        // And the later one ending first leaves it marked.
+        lag.finished(base + STALLED / 4, base + STALLED / 2);
+        let why = lag.behind(base + STALLED).expect("still stalled");
+        assert!(why.contains("has been running for 1000ms"), "{why}");
+    }
+
+    #[test]
+    fn a_copy_stuck_across_replacements_goes_on_being_reported() {
+        let base = Instant::now();
+        let mut lag = Lag::new(base - BEHIND_WINDOW);
+        lag.started(base);
+        // Replaced, and replaced again, while the copy never ends: no
+        // re-registration verdict, but once it has run for STALLED it is
+        // there to report.
+        let replaced = base + STALLED / 2;
+        lag.clear(replaced);
+        assert_eq!(lag.stuck(replaced), None);
+        assert_eq!(lag.stuck(base + STALLED), Some(STALLED));
+        assert_eq!(lag.behind(replaced + BEHIND_WINDOW * 2), None);
+        let again = replaced + BEHIND_WINDOW * 5;
+        lag.clear(again);
+        assert_eq!(lag.stuck(again), Some(again - base));
+        // A copy the replacement starts is judged as its own, and does
+        // not hide the stuck one.
+        lag.started(again);
+        lag.finished(again, again + STALLED / 2);
+        assert!(lag.stuck(again + STALLED).is_some());
+        // Once it ends, there is nothing more to say.
+        lag.finished(base, again + STALLED);
+        assert_eq!(lag.stuck(again + STALLED), None);
+        assert_eq!(lag.behind(again + STALLED), None);
+    }
+
+    #[test]
+    fn a_copy_that_started_in_the_record_is_not_stuck() {
+        let base = Instant::now();
+        let mut lag = Lag::new(base - BEHIND_WINDOW);
+        lag.started(base);
+        // Stalled, which is for behind() to report and act on.
+        assert!(lag.behind(base + STALLED * 2).is_some());
+        assert_eq!(lag.stuck(base + STALLED * 2), None);
+    }
+
+    #[test]
+    fn just_under_the_threshold_is_not_behind() {
+        let base = Instant::now();
+        let every = Duration::from_millis(100);
+        // 97 of every 100ms, which is idle for 60ms of the window.
+        let (lag, now) = copies(base, 40, Duration::from_millis(97), every);
+        assert_eq!(lag.behind(now), None);
+        let (lag, now) = copies(base, 40, Duration::from_millis(98), every);
+        let why = lag.behind(now).expect("at the threshold");
+        assert!(why.contains("copies filled 98%"), "{why}");
+    }
+
+    #[test]
+    fn overlapping_copies_fill_no_more_than_the_window() {
+        let base = Instant::now();
+        let mut lag = Lag::new(base);
+        let took = Duration::from_millis(100);
+        // Two connections, each copying back to back over the window.
+        let mut at = base;
+        for _ in 0..40 {
+            lag.started(at);
+            lag.started(at);
+            lag.finished(at, at + took);
+            lag.finished(at, at + took);
+            at += took;
+        }
+        let why = lag.behind(at).expect("saturated");
+        assert!(why.contains("copies filled 100%"), "{why}");
     }
 
     #[test]

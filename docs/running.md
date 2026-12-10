@@ -268,7 +268,7 @@ WARN  andris is not keeping up with qemu's display updates
 INFO  re-registered andris's display listener with qemu
 ```
 
-Two things worth knowing if you see this:
+Three things worth knowing if you see this:
 
 - **Re-registering stalls the guest briefly.** qemu holds its main loop
   while it hands the new listener the screen, so this is not free. At
@@ -285,9 +285,16 @@ Two things worth knowing if you see this:
   filled" case is mended promptly. A listener stuck inside one copy
   holds up its replacement too, so the fresh listener lands only once
   that copy ends, or not at all if it takes more than ten seconds, and
-  qemu's queue grows meanwhile. Repeated, it points at something holding
-  andris up -- a lock, or a host that keeps descheduling it -- rather
-  than at a slow screen.
+  qemu's queue grows meanwhile. It points at something holding andris
+  up -- a lock, or a host that keeps descheduling it -- rather than at a
+  slow screen. A copy that is still stuck after the re-registration is
+  not re-registered for again, since the next listener would wait on
+  the same thing, but andris says so every ten seconds until it ends:
+
+  ```
+  WARN  andris's display listener is still stuck in one copy, after
+        12034ms; re-registering again cannot help until it ends
+  ```
 
 Input goes back to the console's keyboard and mouse on the same
 D-Bus connection:
@@ -325,11 +332,12 @@ cursor shape, so the client draws its own.
   and wait for andris to answer, a listener that stops reading grows
   qemu by hundreds of megabytes a second; qemu frees the queue when
   andris drops the listener, which the watchdog
-  [above](#when-andris-cannot-keep-up) does when it falls behind, but
-  only once a stuck copy has ended. A flipping guest also freezes for up
-  to a second while qemu waits, after which qemu sends andris whole
-  frames in each message for as long as andris stays attached. Treat
-  the qemu platform as an experiment, not something to put in front of
+  [above](#when-andris-cannot-keep-up) does when it falls behind; a
+  listener stuck inside one copy is replaced only once that copy ends.
+  A flipping guest also freezes for up to a second while qemu waits,
+  after which qemu sends andris whole frames in each message for as
+  long as andris stays attached. Treat the qemu platform as an
+  experiment, not something to put in front of
   production guests.
 - One head (qemu's first console), and no GPU (`gl=on`) scanout.
 - No resizing the guest from the client, no clipboard, and no sound.

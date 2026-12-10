@@ -782,9 +782,12 @@ watchdog asks whether the listener is behind: the share of the last two
 seconds spent copying, counting the copy running now, or one copy
 running for a second. Each screen handler holds a `Busy` guard for its
 whole scope, so that one leaving early cannot leave the listener marked
-busy, and `Lag::finished()` ignores a copy from before the record began,
-which is how a replaced listener's stall stays out of its replacement's
-verdict.
+busy. `Lag` keeps every running copy, since two connections are served
+for an instant after a re-registration, but `Lag::behind()` and
+`Lag::finished()` ignore a copy from before the record began, which is
+how a replaced listener's stall stays out of its replacement's verdict;
+`Lag::stuck()` reports such a copy that has still not ended, so that the
+watchdog can go on warning about it without re-registering for it.
 
 ### `andris/src/platform/qemu/shm.rs`
 

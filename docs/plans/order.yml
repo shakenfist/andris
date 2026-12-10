@@ -9,3 +9,4 @@
 - PLAN-x11-desktop.md: X11 desktop over SPICE
 - PLAN-multi-client.md: Several clients at once
 - PLAN-cross-platform.md: Serve desktops that are not X11
+- PLAN-flow-control.md: Flow control

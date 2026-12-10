@@ -156,9 +156,16 @@ signals:
   merges damage.
 - `updates/stream.rs:219-222` cuts a stream's bitrate by a quarter
   when two server drops fall close together, and `server_drop`
-  (`display.rs:900`) is raised precisely when the ack window
-  suppressed a frame that would have fed the stream. Change what
-  suppresses a frame and the stream's rate control moves with it.
+  (`display.rs:900`) is reached when the ack window suppressed a
+  frame that would have fed the stream. Change what suppresses a
+  frame and the stream's rate control moves with it.
+
+  Note what that counter is not. `server_drop` returns early
+  unless a stream is live (`display.rs:903-905`), so it counts
+  stream-rate backoff and not window-suppressed frames, and it is
+  zero by construction in exactly the no-stream cells the spike
+  found failing. Nothing in andris counts a frame the `room` test
+  suppressed. Phase 1 decides what to do about that.
 
 One protocol constraint bounds the design before phase 2 starts.
 `SetAck`'s `window` field is a count of messages: the client is
@@ -219,6 +226,18 @@ commitment of this plan.
    backlog it was fighting sat in spice-server on the far side.
    Andris *is* the server, so the lever lands differently here.
    Phase 2 confirms by measurement, not by analogy.
+
+   Andris already does this once, which is both the precedent and
+   the warning. `playback.rs:210-220` sets `TCP_NOTSENT_LOWAT` on
+   the playback channel, reaching the `TcpStream` under plain,
+   client and server TLS alike, and its own doc comment states
+   the limit of the mechanism: "Only unsent data is limited: what
+   the network holds in flight is not, so a slow link is not
+   throttled." So the option bounds andris's local queue and not
+   the bandwidth-delay product. On the failing cells the backlog
+   the user waits behind is partly in flight, so
+   `TCP_NOTSENT_LOWAT` cannot be the whole answer and the budget
+   has to count what andris has handed over as well.
 3. **Does the ack window stay at all?** Proposed: yes, and it
    stops being what paces. It is what makes a client that has
    stopped consuming visible -- `MAX_PENDING`, and the stalled
@@ -291,10 +310,18 @@ matter more than they look: phase 2 changes pacing for every link,
 and a plan that only measures where andris was bad cannot notice
 it broke where andris was good.
 
-Record andris's own counters beside the keypress-to-draw figures
--- `bytes_sent`, server drops, and whether a stream started --
-because the spike's numbers were taken from the proxy's side and
-this plan's changes are visible first from andris's.
+Record what andris itself saw beside the keypress-to-draw
+figures, because the spike's numbers were taken from the proxy's
+side and this plan's changes are visible first from andris's.
+That costs more than it sounds: the rig captures andris's log but
+reads nothing from it, andris has no control socket or metrics
+endpoint, and its counters reach the outside world only through
+the periodic summary and the session-end line
+(`stats.rs:520-560`), which print a display rate rather than
+`bytes_sent` and leave the per-channel byte counters out on
+purpose (`stats.rs:650-660`). The phase plan says which figures
+are parsed from the log, which are derived, and which need a
+counter that does not exist yet.
 
 This phase is worth doing even if phases 2 and 3 are abandoned: it
 is the difference between andris having a performance measurement
@@ -304,6 +331,13 @@ Definition of done includes: the baseline reproduces the spike's
 helper column within the rig's own repeatability, or says where it
 does not and why; and the command that produced it is in the doc,
 with the host it ran on and the date.
+
+One cell will not yield a figure. The spike's helper timed out at
+150 ms / 2 Mbit on every repeat, on busy and on heavy, and so did
+the relay with streaming off on heavy -- so "no sample, timed
+out" is the correct baseline there rather than a failure of the
+run, and reproducing the spike means timing out too. Five cells
+carry numbers; the sixth and seventh carry a timeout.
 
 ### Phase 2: Pace on bytes, not messages
 
@@ -343,8 +377,11 @@ its own screen, per open questions 5 and 6.
 
 The one part that cannot simply be moved is `photographic`.
 `HeatMap::record` takes two regions (`heat.rs:170`), and the
-photographic one is an encoder decision
-(`updates/encode.rs:206-221`) that the platform cannot make,
+photographic one is an encoder decision: `choose_encoding`
+(`updates/encode.rs:206-223`) picks JPEG when
+`looks_photographic` says so, and `frame()` then builds the
+region from the draws that came out lossy
+(`display.rs:647-648`). The platform cannot make that call,
 having encoded nothing. `MIN_PHOTOGRAPHIC_PERCENT` (`heat.rs:67`)
 is what stops a scrolling terminal or a build log from streaming,
 so it cannot be dropped. The fix splits the two inputs: change

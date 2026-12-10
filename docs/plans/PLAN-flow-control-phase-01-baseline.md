@@ -23,8 +23,8 @@ In scope:
 - **A baseline doc**, `docs/performance/flow-control-baseline.md`,
   with the figures, the exact invocation, and every version that
   could move them.
-- **A counter for frames the ack window suppressed**, because the
-  quantity this plan is about is not currently counted by
+- **A measure of what the ack window makes andris wait**, because
+  the quantity this plan is about is not currently counted by
   anything. See decision 2; this is the one item that departs from
   the master plan's "no andris behaviour change in this phase".
 - **A parser** that turns a rig case directory into the row the
@@ -134,6 +134,20 @@ is precisely that condition, but it is gated on
 `stream_frame_due()` as well, so it too is silent with no stream.
 The quantity the whole plan turns on is unmeasured. Decision 2.
 
+A second mechanism, found while checking step 1a's brief rather
+than by the survey itself, decides how it can be counted at all.
+When a frame is due and the window is full the loop does not come
+round again: `await_room` is true, so `next_incoming` awaits
+`wait_for_room` (`display.rs:330-342`, `channel.rs:578-599`),
+which reads the client until an `ACK` opens the window and only
+then returns `Incoming::Room`. So `!room` is seen once per
+blocking episode, not once per wake, and the loop never spins.
+Gating a count on `frame_interval`, which this plan first
+specified as its central constraint, would therefore undercount
+one long block as a single event rather than guard against
+over-counting. What the code can observe directly is the episode
+and its length, so that is what is measured.
+
 ### 5. One cell cannot produce a figure
 
 At 150 ms / 2 Mbit the spike's helper timed out on every repeat,
@@ -187,26 +201,43 @@ produced the figures.
    kerbside numbers this baseline is meant to be comparable with.
    Andris gets a runbook that names a kerbside sha, not a copy.
 
-2. **This phase adds one counter: frames the ack window
-   suppressed.** The master plan says phase 1 changes no andris
-   behaviour. This is the exception, and it is deliberate.
+2. **This phase adds one measurement: how often a due frame waits
+   for the ack window, and how long.** The master plan says phase
+   1 changes no andris behaviour. This is the exception, and it is
+   deliberate.
 
    The reasoning, because this is the decision most likely to be
    argued with: the purpose of a baseline is to give phase 4 a
    "before" number for the mechanism the plan is about, and that
    number does not exist in any form. Survey finding 4 rules out
    `server drops` as a stand-in -- it is zero in exactly the cells
-   that matter. The alternative is to add the counter in phase 2,
-   as part of the change, which means phase 4 compares an "after"
-   against nothing and the plan's central claim stays unmeasured
-   on its own terms.
+   that matter. The alternative is to add it in phase 2, as part
+   of the change, which means phase 4 compares an "after" against
+   nothing and the plan's central claim stays unmeasured on its
+   own terms.
+
+   What is counted is the wait, not a synthesised number of frames
+   that did not happen. Finding 4's second half is why: the loop
+   blocks in `wait_for_room` until an `ACK` arrives, so an episode
+   is the unit the code can see, and a frame count could only ever
+   be that episode's length divided by `frame_interval`. The pair
+   of figures -- how many times a due frame waited, and how long
+   in all -- carries everything a suppressed-frame count would,
+   against an interval the reader can compare it to directly:
+   "4.2 s of this 10 s interval" is the finding, and the frame
+   count is that over the cap. `Timing` (`stats.rs:115-138`)
+   already records this shape, a total and a count, and the
+   summary already diffs one of them per interval.
 
    What makes the exception safe is that it is observability only:
-   one counter incremented in the display loop, one field in a log
+   one `Timing` recorded in the display loop, one field in a log
    line that already exists, no new message, no new config, no
-   change to what the loop decides. Nothing on the wire moves. The
-   scope is held to that, and a sub-agent that finds itself
-   changing a decision has left the step.
+   change to what the loop decides. Nothing on the wire moves, and
+   in particular no arm is added to the `select!`: a measurement
+   that woke the loop in order to count would be the behaviour
+   change this decision claims not to make. The scope is held to
+   that, and a sub-agent that finds itself changing a decision has
+   left the step.
 
 3. **Bytes are derived and labelled as derived.** The summary
    prints a display rate, not `bytes_sent`, and exposing the
@@ -262,13 +293,23 @@ produced the figures.
 
 | Step | Effort | Model | Isolation | Brief for sub-agent |
 |------|--------|-------|-----------|---------------------|
-| 1a | medium | sonnet | none | **Count frames the ack window suppressed.** Read decision 2 and survey finding 4 first. Add one counter, beside the existing `stream_server_drop` in `andris/src/server/stats.rs` (the counter lives near `:238`; follow exactly how an existing scalar counter is declared, incremented and rendered). Increment it in `andris/src/server/display.rs`'s loop where the frame is declined: the condition is `display.damage_pending && cap_open && !room` at `:231-236`. **Non-obvious constraint:** that point is reached every time the loop wakes, not once per declined frame, so the count must be gated the way `server_drop` gates itself -- at most once per `frame_interval`, mirroring `next_drop` at `:244-247`. Use a separate deadline field; do not reuse `next_drop`, which `server_drop` owns. Surface it as one field in the periodic summary (`stats.rs:520-560`) and update the sample in `docs/running.md:973` to match. Do **not** add it to the `LEFT_OUT` list's neighbours or change what else the line prints. Add a unit test in `stats.rs`'s test module that the counter rises once per frame interval and not once per wake. Do not touch `updates/`, `channel.rs` or any pacing decision. Commit subject: "Count frames the ack window suppressed." |
-| 1b | medium | sonnet | none | **Parse andris's figures out of a rig run.** Write `tools/parse-andris-session.py`, taking one rig case directory and emitting one row: the case name, `display kbit/s`, `ack lag ms`, `jpeg=`, `lz4=`, `streams created`, `server drops`, the new suppressed-frame count, and `kB written in all`. The input is `andris.log`, whose two relevant line shapes are the periodic summary (`stats.rs:520-560`) and the session-end line (`main_channel.rs:136-150`); read those two functions for the exact text rather than guessing, and prefer the session-end line where both carry a figure. A case with no session (the 150 ms / 2 Mbit timeouts) must emit a row saying so rather than failing. Keep comment runs under 15 lines (survey finding 7) and put the explanation in the doc instead. Add a test with a captured sample log fixture. Commit subject: "Parse andris's session figures from a rig run." |
+| 1a | medium | sonnet | none | **Measure the wait the ack window imposes.** Read decision 2 and survey finding 4 first, both halves of it. Add one `Timing` field to `Stats` in `andris/src/server/stats.rs` beside `ack_lag` (`:200`), following exactly how `ack_lag` is declared, recorded (`:270-272`), snapshotted (`:371`, `:431`) and listed in the `timings:` macro call at `:508`, so that the summary diffs it per interval as it does the others. Record it in `andris/src/server/display.rs`'s loop at the one point that observes the wait: the `select!` arm `incoming = next_incoming(&mut display.conn, await_room)` yields `Incoming::Room` (`:271-274`) only once `wait_for_room` has blocked for an `ACK`, so record `now.elapsed()` there, `now` being the `Instant` taken at the top of that iteration (`:230`). **Non-obvious constraints:** add no `select!` arm, no deadline field and nothing else that changes when the loop wakes -- the arm already exists and `await_room` is already `wanted && cap_open`; do not reuse or touch `next_drop`, which `server_drop` owns; and `wanted` is `damage_pending || refresh_due`, so a refresh waiting on the window is counted too, which is correct and is what the doc comment should say. Render it in the periodic summary (`stats.rs:520-560`) as one field, `window waits {count} for {total} ms`, immediately after `server drops {}`, and update the sample at `docs/running.md:973` and the bullet list under it to match. Add or remove no other field, and do not touch the `LEFT_OUT` list. Add a unit test in `stats.rs`'s test module that the count and the total are what was recorded and that the interval diff is per-interval, following the existing summary tests near `:920-940`. Do not touch `updates/`, `channel.rs` or any pacing decision. Commit subject: "Measure the wait the ack window imposes." |
+| 1b | medium | sonnet | none | **Parse andris's figures out of a rig run.** Write `tools/parse-andris-session.py`, taking one rig case directory and emitting one row: the case name, `display kbit/s`, `ack lag ms`, `jpeg=`, `lz4=`, `streams created`, `server drops`, the new window-wait count and total, and `kB written in all`. The input is `andris.log`, whose two relevant line shapes are the periodic summary (`stats.rs:520-560`) and the session-end line (`main_channel.rs:136-150`); read those two functions for the exact text rather than guessing, and prefer the session-end line where both carry a figure. A case with no session (the 150 ms / 2 Mbit timeouts) must emit a row saying so rather than failing. Keep comment runs under 15 lines (survey finding 7) and put the explanation in the doc instead. Add a test with a captured sample log fixture. Commit subject: "Parse andris's session figures from a rig run." |
 | 1c | medium | sonnet | none | **Bring the rig up, and prove it on one cell.** Read decisions 1, 4 and 5. Produce the five inputs: `build-guest.sh`, `build-ryll.sh` and `build-andris.sh` (pass `ANDRIS_REF=<the develop sha the management session gives you>`) from `kerbside/tools/shaped-link/`, plus the two nothing builds -- `make -C rust/kerbside-proxy release` in kerbside, and a venv with `grpcio` and kerbside installed (a venv, not a host pip: PEP 668). Then run **one** smoke cell, `PROFILES='80:10' ACTIVITIES='busy:30:3' REPEATS=1`, under `timeout 45m`, and check it against kerbside's figure for that cell (helper p50 106 ms, `dbus-helper/summary.md`). Write `docs/performance/flow-control-baseline.md` as far as the runbook: every command, every version, the host, and the directory layout the rig produced. Leave the results table empty with a note that 1d fills it. **Stop and report before the full matrix** -- see the back brief's gate. If the rig will not come up, report what failed and stop; do not improvise around it. Commit subject: "Add a shaped-link runbook for andris." |
 | 1d | high | opus | none | **Run the matrix and interpret it.** Read every decision, and survey findings 3 to 6. Run decision 4's invocation under `timeout 3h`, then `summarise.py` and 1b's parser over the results. Fill the table in `docs/performance/flow-control-baseline.md`: p50, p95 and max per cell, andris's own figures beside them, and "no sample, timed out" where that is the answer. High effort because the judgement is in reading it: a cell that timed out as the spike's did is a reproduction, a cell that failed because the rig broke is not, and the markers to tell them apart are `andris-died` and `setup-failed` (`run-matrix.sh:174-197`) plus `summarise.py`'s exclusion of those repeats. Record the variables that could move the figures against the spike's: this host's qemu version against the spike's, the ryll pin (`0d140b3`) against `Cargo.lock`'s, and the kerbside sha. State plainly where the baseline does not reproduce the spike and what you think accounts for it. Do not fix anything you find. Commit subject: "Record a shaped-link baseline for andris." |
 
 ## Execution notes
 
+- **Departure from this plan, 2026-12-11, before any step ran.**
+  Step 1a was specified as a counter gated once per
+  `frame_interval`, mirroring `next_drop`. Checking that brief
+  against the tree showed its premise was wrong: the loop blocks
+  in `wait_for_room` rather than coming round again, so the gate
+  would have undercounted a long block instead of guarding
+  against over-counting. Survey finding 4, decision 2, step 1a,
+  1b's figure list, one risk row and the done criteria were
+  rewritten to measure the wait itself. The second half of
+  finding 4 records the mechanism.
 - **Processes.** Every rig run goes under `timeout`, one per run.
   The rig starts qemu, ryll, a proxy and andris inside a user
   namespace, and a Bash-tool timeout kills the shell and not the
@@ -294,8 +335,8 @@ produced the figures.
 |---|---|
 | The rig does not come up on this host: a different qemu, a user namespace that will not nest, a missing `tc`. | 1c is a single smoke cell before 1.5 hours are committed, and the back brief gates on it. The survey checked the host's `unshare -rn`, `/usr/sbin/tc`, `ethtool`, `/dev/kvm`, qemu 10.0.13 with `-display dbus`, and the `andris-dev` and `ryll-dev` images, so the known unknowns are the proxy build and the grpc venv. |
 | The baseline does not reproduce the spike, and nobody can say why. | 1d records the versions that differ before it interprets anything, and "does not reproduce, and here is the variable I suspect" is an acceptable result. An unexplained mismatch is escalated, not averaged away. |
-| 1a's counter inflates, counting wakes rather than declined frames, and the baseline is nonsense. | The brief names the gating constraint and asks for the test that distinguishes them. The management session reads that test, not just the counter. |
-| The counter's new summary field breaks something that parses the line. | Only 1b's parser and `docs/running.md:973` read it; both are updated in the same phase. Grep for other readers before 1a commits. |
+| 1a measures something other than what it claims: a wait charged to the window that belonged to the frame cap, or a total counted twice. | The record goes at the one point reachable only by a completed `wait_for_room`, where `cap_open` is already true. The brief says so and asks for the test; the management session reads the test, not just the field. |
+| The new summary field breaks something that parses the line. | Only 1b's parser and `docs/running.md:973` read it; both are updated in the same phase. Grep for other readers before 1a commits. |
 | Step 1d grows into fixing the pacing once the numbers are in front of it. | The brief says do not fix. Phases 2 and 3 exist, and a finding goes in the doc. |
 | The 150 ms / 2 Mbit cells burn their timeouts and extend the run past its budget. | Decision 6 accepts them; `timeout 3h` bounds the whole matrix. |
 
@@ -314,10 +355,14 @@ produced the figures.
   timed out" with the spike's matching result cited.
 - For each cell the page states whether it reproduces the spike's
   helper figure, and for each that does not, what differed.
-- Andris's periodic summary carries a count of frames the ack
-  window suppressed, and `docs/running.md:973`'s sample shows it.
-- A test fails if that counter counts wakes instead of declined
-  frames.
+- Andris's periodic summary carries how many times a due frame
+  waited for the ack window and how long it waited in all, and
+  `docs/running.md:973`'s sample shows it.
+- A test fails if that field's count or total is not what was
+  recorded, or if the summary stops diffing it per interval.
+- The display loop gained no `select!` arm and no new deadline:
+  `git diff origin/develop...HEAD -- andris/src/server/display.rs`
+  adds no `sleep_until`.
 - `tools/parse-andris-session.py` turns one case directory into one
   row, has a test with a fixture log, and emits a row rather than
   an error for a case with no session.

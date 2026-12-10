@@ -32,7 +32,37 @@
 //! arrived, in microseconds since the epoch, and how long the copy took,
 //! so that a trace can be lined up with qemu's own trace log, which
 //! stamps events with the same clock.
+//!
+//! # Falling behind
+//!
+//! The interfaces are served with `spawn = false`, so one handler runs at
+//! a time and a slow copy leaves the next message in the socket. qemu
+//! does not wait for it: it queues display messages to a listener that is
+//! not draining them, in its own memory and **without bound**, at 184 to
+//! 262 MiB/s for a page-flipping guest. None of andris's limits apply to
+//! that memory, and it is not andris that the host kills for it.
+//!
+//! So [`Lag`] watches what the handlers do, and the platform's watchdog
+//! re-registers the listener when they fall behind; see
+//! [`super::watch_lag`]. The measure is the share of recent wall-clock
+//! time the listener spent copying, counting a copy still running:
+//!
+//! - A single copy running for [`STALLED`] means the listener is plainly
+//!   not draining, whatever the rate behind it.
+//! - Copies filling at least [`BEHIND_PERCENT`] of [`BEHIND_WINDOW`] mean
+//!   it never once caught up over that window, so qemu had another
+//!   message waiting at every instant in it.
+//!
+//! Saturation is not by itself proof that qemu's queue grew: a guest
+//! producing at exactly the rate andris drains holds it steady. What it
+//! does establish is that andris is the bottleneck, and therefore that
+//! anything more the guest produces can only queue. That is the signal
+//! available from inside andris -- qemu's messages carry no timestamp of
+//! their own, and the queue is on qemu's side of the socket -- and it is
+//! why [`BEHIND_PERCENT`] is set near saturation rather than at a level
+//! that merely means busy.
 
+use std::collections::VecDeque;
 use std::os::fd::AsFd;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -54,6 +84,23 @@ pub const LISTENER_PATH: &str = "/org/qemu/Display1/Listener";
 /// The shared-memory interface, as the listener names it to qemu.
 pub const MAP_INTERFACE: &str = "org.qemu.Display1.Listener.Unix.Map";
 
+/// How long one copy may run before the listener is taken as behind. A
+/// copy of a whole 4K screen is a few milliseconds, so a second is three
+/// orders of magnitude clear of the work itself: this is a lock andris is
+/// waiting on, or a host that has taken the thread away, not a big screen.
+pub const STALLED: Duration = Duration::from_secs(1);
+
+/// Over how long the listener's copies are weighed against the clock.
+/// Long enough that a burst -- a mode change, a window opening -- passes
+/// without tripping it.
+pub const BEHIND_WINDOW: Duration = Duration::from_secs(2);
+
+/// The share of [`BEHIND_WINDOW`], in percent, that copies must fill for
+/// the listener to be taken as behind. At 98 the listener has been idle
+/// for at most 40 ms of the two seconds, which is one std-vga poll
+/// interval: it did not catch up even once.
+pub const BEHIND_PERCENT: u128 = 98;
+
 /// What the listener shares with the platform's seams.
 pub struct Shared {
     /// The copy of the screen; `None` until qemu sends the first one.
@@ -67,6 +114,12 @@ pub struct Shared {
     /// logged once.
     last_failure: Mutex<Option<String>>,
     pub damage: DamageHub,
+    /// What the screen handlers have been doing lately, for the lag
+    /// watchdog. Always taken on its own, never while `screen` or
+    /// `mapping` is held, so that the watchdog can read it while a
+    /// handler is stalled on one of those -- which is the case it is
+    /// there to notice.
+    lag: Mutex<Lag>,
     /// The guest's cursor as qemu last described it.
     cursor: Mutex<Cursor>,
     /// The cursor as the platform reports it: the shape while qemu shows
@@ -79,6 +132,145 @@ struct SharedScreen {
     mapping: Mapping,
     size: Size,
     format: u32,
+}
+
+/// What the listener's screen handlers have been doing lately: the copy
+/// running now, if one is, and the ones that finished within
+/// [`BEHIND_WINDOW`].
+///
+/// Only the four screen handlers are counted. `CursorDefine` and
+/// `MouseSet` also occupy the connection, but they copy at most a
+/// pointer's worth of pixels, so counting them would change no verdict
+/// and would let a guest whose pointer moves a great deal look like a
+/// guest andris cannot keep up with.
+#[derive(Debug)]
+struct Lag {
+    /// When this record began: the listener registered, or the watchdog
+    /// replaced it. Nothing is judged until a whole [`BEHIND_WINDOW`]
+    /// has passed since, so a listener is never condemned on the first
+    /// moments of its life.
+    since: Instant,
+    /// When the copy running now started, if one is running.
+    busy_since: Option<Instant>,
+    /// The copies that finished within [`BEHIND_WINDOW`], as when each
+    /// started and how long it took, oldest first.
+    finished: VecDeque<(Instant, Duration)>,
+}
+
+impl Lag {
+    fn new(now: Instant) -> Self {
+        Self {
+            since: now,
+            busy_since: None,
+            finished: VecDeque::new(),
+        }
+    }
+
+    /// Note that a copy started at `now`.
+    fn started(&mut self, now: Instant) {
+        self.busy_since = Some(now);
+    }
+
+    /// Note that the copy that started at `started` finished at `now`,
+    /// and forget the copies that have left [`BEHIND_WINDOW`].
+    fn finished(&mut self, started: Instant, now: Instant) {
+        self.busy_since = None;
+        self.finished
+            .push_back((started, now.saturating_duration_since(started)));
+        // Nothing to forget until the process has run for a window.
+        let Some(cutoff) = now.checked_sub(BEHIND_WINDOW) else {
+            return;
+        };
+        while self
+            .finished
+            .front()
+            .is_some_and(|&(started, took)| started + took < cutoff)
+        {
+            self.finished.pop_front();
+        }
+    }
+
+    /// Forget everything, as after a re-registration: the new listener
+    /// is not behind, and must not inherit the old one's verdict.
+    ///
+    /// `now` is kept as `since`, and that is load-bearing rather than
+    /// decoration. The copy the old listener stalled in is still
+    /// running when this is called, and whenever it does finish its
+    /// whole length -- a stall's worth -- is recorded here, against the
+    /// listener that replaced it. Judging nothing until a window has
+    /// passed since `now` is what stops that stall condemning its own
+    /// replacement, and re-registering for ever.
+    fn clear(&mut self, now: Instant) {
+        *self = Self::new(now);
+    }
+
+    /// Why the listener is behind at `now`, or `None` if it is keeping
+    /// up. The module documents what each test means.
+    fn behind(&self, now: Instant) -> Option<String> {
+        if let Some(since) = self.busy_since {
+            let running = now.saturating_duration_since(since);
+            if running >= STALLED {
+                return Some(format!(
+                    "a copy has been running for {}ms",
+                    running.as_millis()
+                ));
+            }
+        }
+        // The window is always [now - BEHIND_WINDOW, now], and each copy
+        // counts for the part of it that falls inside. Taking the window
+        // from the oldest copy still remembered instead would make this
+        // test weaker the longer the listener stalled, since a stall
+        // records nothing and so trims nothing: the span would grow
+        // while the busy time stood still. That is backwards.
+        let window = now.checked_sub(BEHIND_WINDOW)?;
+        if self.since > window {
+            return None;
+        }
+        let within =
+            |from: Instant, to: Instant| to.min(now).saturating_duration_since(from.max(window));
+        let busy: Duration = self
+            .finished
+            .iter()
+            .map(|&(started, took)| within(started, started + took))
+            .sum::<Duration>()
+            + self
+                .busy_since
+                .map_or(Duration::ZERO, |since| within(since, now));
+        (busy.as_micros() * 100 >= BEHIND_WINDOW.as_micros() * BEHIND_PERCENT).then(|| {
+            format!(
+                "copies filled {}% of the last {}ms",
+                busy.as_micros() * 100 / BEHIND_WINDOW.as_micros(),
+                BEHIND_WINDOW.as_millis()
+            )
+        })
+    }
+}
+
+/// Marks the listener busy for as long as it lives: one screen handler's
+/// work, from its start to the end of its scope.
+///
+/// A guard rather than a pair of calls because a handler can leave early
+/// -- `Update` does, for a rectangle wholly off the screen -- and a
+/// listener left marked busy for ever would re-register on the next
+/// watchdog tick.
+struct Busy<'a> {
+    shared: &'a Shared,
+    started: Instant,
+}
+
+impl Busy<'_> {
+    /// How long this copy has been running.
+    fn elapsed(&self) -> Duration {
+        self.started.elapsed()
+    }
+}
+
+impl Drop for Busy<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut lag) = self.shared.lag.lock() {
+            lag.finished(self.started, Instant::now());
+        }
+    }
 }
 
 /// The guest's cursor: the shape qemu last defined, and whether qemu
@@ -101,11 +293,39 @@ impl Shared {
                 width: 1,
                 height: 1,
             }),
+            lag: Mutex::new(Lag::new(Instant::now())),
             cursor: Mutex::new(Cursor {
                 shape: None,
                 visible: true,
             }),
             cursor_shapes: watch::channel(None).0,
+        }
+    }
+
+    /// Mark the listener busy with one screen handler's copy until the
+    /// guard is dropped.
+    fn busy(&self) -> Busy<'_> {
+        let started = Instant::now();
+        if let Ok(mut lag) = self.lag.lock() {
+            lag.started(started);
+        }
+        Busy {
+            shared: self,
+            started,
+        }
+    }
+
+    /// Why the listener is behind, or `None` if it is keeping up. See
+    /// [`Lag::behind`]; a poisoned lock reads as keeping up, since a
+    /// re-registration would not mend it.
+    pub fn behind(&self) -> Option<String> {
+        self.lag.lock().ok()?.behind(Instant::now())
+    }
+
+    /// Forget how far behind the listener was, after replacing it.
+    pub fn caught_up(&self) {
+        if let Ok(mut lag) = self.lag.lock() {
+            lag.clear(Instant::now());
         }
     }
 
@@ -304,7 +524,7 @@ impl Listener {
     /// The whole screen, which replaces any screen qemu shared.
     async fn scanout(&mut self, width: u32, height: u32, stride: u32, format: u32, data: ByteBuf) {
         let received = wall_clock_us();
-        let started = Instant::now();
+        let busy = self.shared.busy();
         let result = self.shared.mapping().map(|mut mapping| mapping.take());
         let result = result.and_then(|_| {
             self.shared.replace(
@@ -323,7 +543,7 @@ impl Listener {
             stride,
             format = format_args!("{format:#010x}"),
             received_us = received,
-            copy_us = started.elapsed().as_micros(),
+            copy_us = busy.elapsed().as_micros(),
             "qemu screen"
         );
         self.shared.report("Scanout", result);
@@ -342,7 +562,7 @@ impl Listener {
         data: ByteBuf,
     ) {
         let received = wall_clock_us();
-        let started = Instant::now();
+        let busy = self.shared.busy();
         let Some(rect) = rectangle(x, y, w, h) else {
             return;
         };
@@ -371,7 +591,7 @@ impl Listener {
             h,
             bytes = data.len(),
             received_us = received,
-            copy_us = started.elapsed().as_micros(),
+            copy_us = busy.elapsed().as_micros(),
             "qemu update"
         );
         self.shared.report("Update", result);
@@ -448,7 +668,7 @@ impl MapListener {
         format: u32,
     ) -> fdo::Result<()> {
         let received = wall_clock_us();
-        let started = Instant::now();
+        let busy = self.shared.busy();
         let size = Size { width, height };
         // A screen andris refuses is not kept, so that no update is read
         // from it against another screen's geometry.
@@ -485,7 +705,7 @@ impl MapListener {
             offset,
             format = format_args!("{format:#010x}"),
             received_us = received,
-            copy_us = started.elapsed().as_micros(),
+            copy_us = busy.elapsed().as_micros(),
             "qemu screen"
         );
         let refusal = result
@@ -502,7 +722,7 @@ impl MapListener {
     /// A rectangle of the shared screen changed.
     async fn update_map(&mut self, x: i32, y: i32, w: i32, h: i32) -> fdo::Result<()> {
         let received = wall_clock_us();
-        let started = Instant::now();
+        let busy = self.shared.busy();
         let Some(rect) = rectangle(x, y, w, h) else {
             return Ok(());
         };
@@ -545,7 +765,7 @@ impl MapListener {
             w,
             h,
             received_us = received,
-            copy_us = started.elapsed().as_micros(),
+            copy_us = busy.elapsed().as_micros(),
             "qemu update"
         );
         self.shared.report("UpdateMap", result);
@@ -556,6 +776,138 @@ impl MapListener {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A [`Lag`] holding `count` copies of `took` each, laid out from
+    /// `base` one every `every`, and the time the last one finished.
+    /// `every` equal to `took` makes them back to back.
+    fn copies(base: Instant, count: u32, took: Duration, every: Duration) -> (Lag, Instant) {
+        let mut lag = Lag::new(base);
+        let mut at = base;
+        for _ in 0..count {
+            lag.started(at);
+            lag.finished(at, at + took);
+            at += every;
+        }
+        (lag, base + every * (count - 1) + took)
+    }
+
+    #[test]
+    fn one_copy_running_too_long_is_behind() {
+        let base = Instant::now();
+        let mut lag = Lag::new(base - BEHIND_WINDOW);
+        lag.started(base);
+        // However long it has been running, until it reaches STALLED.
+        assert!(lag.behind(base).is_none());
+        assert!(lag.behind(base + STALLED / 2).is_none());
+        let why = lag.behind(base + STALLED).expect("stalled");
+        assert!(why.contains("has been running"), "{why}");
+    }
+
+    #[test]
+    fn a_window_of_back_to_back_copies_is_behind() {
+        let base = Instant::now();
+        let (lag, now) = copies(
+            base,
+            40,
+            Duration::from_millis(100),
+            Duration::from_millis(100),
+        );
+        let why = lag.behind(now).expect("saturated");
+        assert!(why.contains("copies filled 100%"), "{why}");
+    }
+
+    #[test]
+    fn a_listener_that_keeps_up_is_not_behind() {
+        let base = Instant::now();
+        // Half the time copying is not falling behind, however long it
+        // goes on for: qemu's queue drains as fast as it fills.
+        let (lag, now) = copies(
+            base,
+            40,
+            Duration::from_millis(50),
+            Duration::from_millis(100),
+        );
+        assert_eq!(lag.behind(now), None);
+    }
+
+    #[test]
+    fn a_short_history_is_not_judged() {
+        let base = Instant::now();
+        // Saturated, but only for a fraction of the window: a burst, not
+        // a listener that cannot keep up.
+        let (lag, now) = copies(
+            base,
+            5,
+            Duration::from_millis(100),
+            Duration::from_millis(100),
+        );
+        assert_eq!(lag.behind(now), None);
+    }
+
+    #[test]
+    fn the_copy_running_now_counts_towards_the_window() {
+        let base = Instant::now();
+        // Back-to-back copies over the first three fifths of a window,
+        // which on their own fill only that much of it.
+        let slice = BEHIND_WINDOW / 10;
+        let (mut lag, finished) = copies(base, 6, slice, slice);
+        assert_eq!(lag.behind(finished), None);
+        // A copy filling the other two fifths tips it over, while
+        // staying well short of STALLED itself: what the window says is
+        // that the listener did not catch up once across it, which is
+        // the thing being measured.
+        let running = BEHIND_WINDOW - (finished - base);
+        assert!(
+            running < STALLED,
+            "the running copy must not be stalled too"
+        );
+        lag.started(finished);
+        let why = lag
+            .behind(finished + running)
+            .expect("the running copy counts");
+        assert!(why.contains("copies filled 100%"), "{why}");
+    }
+
+    #[test]
+    fn a_stall_that_ends_after_a_replacement_does_not_condemn_it() {
+        let base = Instant::now();
+        let mut lag = Lag::new(base - BEHIND_WINDOW);
+        // A copy starts and the listener stalls inside it, for far
+        // longer than the watchdog waits before replacing it.
+        lag.started(base);
+        let stalled_for = BEHIND_WINDOW * 5;
+        let replaced = base + stalled_for;
+        assert!(lag.behind(replaced).is_some());
+        // The watchdog replaces the listener and starts the record
+        // afresh, while that copy is still running.
+        lag.clear(replaced);
+        assert_eq!(lag.behind(replaced), None);
+        // The old copy finally finishes. Its whole length lands in the
+        // new record and overlaps the window completely, but it is the
+        // old listener's stall and must not be charged to its
+        // replacement -- which would re-register it at once, and again
+        // after that, for as long as the guest kept going.
+        let now = replaced + BEHIND_WINDOW / 2;
+        lag.finished(base, now);
+        assert_eq!(lag.behind(now), None);
+    }
+
+    #[test]
+    fn catching_up_forgets_the_verdict() {
+        let base = Instant::now();
+        let (mut lag, now) = copies(
+            base,
+            40,
+            Duration::from_millis(100),
+            Duration::from_millis(100),
+        );
+        assert!(lag.behind(now).is_some());
+        lag.clear(now);
+        assert_eq!(lag.behind(now), None);
+        // And it stays cleared until a fresh window has passed, so a
+        // replacement is not condemned the moment it is registered.
+        assert_eq!(lag.behind(now + BEHIND_WINDOW / 2), None);
+    }
 
     #[test]
     fn cursors_take_qemus_argb_words() {

@@ -9,6 +9,7 @@ use std::sync::mpsc::{self, Receiver};
 
 use zbus::fdo;
 
+use super::listener::STALLED;
 use super::*;
 use crate::platform::{Button, EvdevCode};
 
@@ -512,5 +513,122 @@ fn a_fake_qemu_shares_its_screen_and_takes_input() {
         let why = tokio::time::timeout(WAIT, gone.wait()).await.unwrap();
         assert!(why.contains("closed"), "{why}");
         assert!(crate::platform::is_gone(&damage.take().unwrap_err()));
+    });
+}
+
+/// A listener that stops draining is re-registered, and the connection
+/// qemu had been queueing for is dropped.
+///
+/// The stall is a held screen lock rather than a slow copy, because a
+/// test cannot make a copy slow reliably; what the watchdog measures is
+/// the same either way -- time inside a screen handler.
+#[test]
+fn a_stalled_listener_is_re_registered() {
+    let (ours, theirs) = UnixStream::pair().unwrap();
+    let (listener_sender, listeners) = mpsc::channel();
+    let (call_sender, _calls) = mpsc::channel();
+    let connecting = std::thread::spawn(move || QemuPlatform::from_display(ours));
+
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async move {
+        let _display = zbus::connection::Builder::unix_stream(theirs)
+            .server(zbus::Guid::generate())
+            .p2p()
+            .serve_at(
+                CONSOLE_PATH,
+                FakeConsole {
+                    listeners: listener_sender,
+                },
+            )
+            .serve_at(
+                CONSOLE_PATH,
+                FakeKeyboard {
+                    calls: call_sender.clone(),
+                },
+            )
+            .serve_at(CONSOLE_PATH, FakeMouse { calls: call_sender })
+            .build()
+            .await
+            .unwrap();
+
+        // Serve the first listener and share a screen, so that attaching
+        // finishes and the platform exists.
+        let first = listeners.recv_timeout(WAIT).unwrap();
+        let first = zbus::connection::Builder::unix_stream(UnixStream::from(first))
+            .server(zbus::Guid::generate())
+            .p2p()
+            .build()
+            .await
+            .unwrap();
+        let map = QemuMapProxy::builder(&first)
+            .cache_properties(CacheProperties::No)
+            .build()
+            .await
+            .unwrap();
+        let screen = tempfile::tempfile().unwrap();
+        screen.set_len(u64::from(STRIDE * HEIGHT)).unwrap();
+        paint(&screen, Rectangle::new(0, 0, WIDTH, HEIGHT), 1);
+        map.scanout_map(Fd::from(&screen), 0, WIDTH, HEIGHT, STRIDE, X8R8G8B8)
+            .await
+            .unwrap();
+        let platform = connecting.join().unwrap().unwrap();
+
+        // Stall the listener: the update's handler blocks on the screen
+        // for as long as the lock is held. A thread of its own holds it,
+        // rather than this task, so that no guard is held across an
+        // await -- and it lets go after a fixed time rather than when
+        // this test says so. The difference matters: a handler blocked
+        // in the connection's one handler slot drains nothing, so andris
+        // cannot finish registering a fresh listener until the block
+        // ends, and a test that waited for the re-registration before
+        // letting go would be waiting on itself.
+        //
+        // The update is spawned, since qemu does not wait for an
+        // UpdateMap and nor can this test.
+        let shared = platform.shared.clone();
+        let (holding, held) = mpsc::channel();
+        let holder = std::thread::spawn(move || {
+            let _screen = shared.screen().unwrap();
+            holding.send(()).unwrap();
+            std::thread::sleep(STALLED + STALLED / 2);
+        });
+        held.recv_timeout(WAIT).unwrap();
+        let stalling = tokio::spawn(async move {
+            let _ = map.update_map(0, 0, WIDTH as i32, HEIGHT as i32).await;
+        });
+
+        // The watchdog notices and registers a second listener. Serving
+        // it is what lets andris finish registering and drop the first.
+        let second = listeners
+            .recv_timeout(WAIT)
+            .expect("the watchdog did not re-register the listener");
+        let second = zbus::connection::Builder::unix_stream(UnixStream::from(second))
+            .server(zbus::Guid::generate())
+            .p2p()
+            .build()
+            .await
+            .unwrap();
+
+        // andris drops the first connection, which is the whole point:
+        // whatever qemu had queued for it goes with it.
+        tokio::time::timeout(WAIT, first.closed())
+            .await
+            .expect("the stalled listener's connection was not dropped");
+
+        // The fresh listener feeds the same screen: let the stalled copy
+        // finish, then send a scanout on the new connection only.
+        holder.join().unwrap();
+        tokio::time::timeout(WAIT, stalling).await.unwrap().unwrap();
+        let map = QemuMapProxy::builder(&second)
+            .cache_properties(CacheProperties::No)
+            .build()
+            .await
+            .unwrap();
+        paint(&screen, Rectangle::new(0, 0, WIDTH, HEIGHT), 9);
+        map.scanout_map(Fd::from(&screen), 0, WIDTH, HEIGHT, STRIDE, X8R8G8B8)
+            .await
+            .unwrap();
+        let [b, g, r, _] = bgrx(3, 4, 9);
+        assert_eq!(captured(&platform, 3, 4), [b, g, r, 0]);
     });
 }

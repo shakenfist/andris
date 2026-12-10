@@ -310,6 +310,17 @@ produced the figures.
   1b's figure list, one risk row and the done criteria were
   rewritten to measure the wait itself. The second half of
   finding 4 records the mechanism.
+- **Step 1b ran before 1c, not beside it.** This plan's order note
+  allows either. Both steps run `pre-commit` in the one worktree,
+  and the execution model's warning about two steps tripping over
+  each other's half-finished work applies. 1b's row was also
+  extended twice in review: the parser takes more than one case
+  directory and emits JSON lines, so that 1d needs one invocation
+  rather than eight, and each record carries a count of periodic
+  metrics lines, so that a cell which never served a frame can be
+  told from one whose session-end line was lost. The rig stops
+  ryll before andris and andris handles SIGTERM, so a cell that
+  served a client does log the session end the parser reads.
 - **Processes.** Every rig run goes under `timeout`, one per run.
   The rig starts qemu, ryll, a proxy and andris inside a user
   namespace, and a Bash-tool timeout kills the shell and not the

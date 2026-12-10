@@ -15,6 +15,14 @@ repos:
         language: script
         pass_filenames: false
         files: ^tools/(test-)?release-version\.sh$
+      # The rig log parser, against fixture logs. -I keeps tools/ off
+      # sys.path, as for the source size ratchet below.
+      - id: parse-andris-session
+        name: parse-andris-session.py fixtures
+        entry: ./tools/test-parse-andris-session.sh
+        language: script
+        pass_filenames: false
+        files: ^tools/(test-)?parse-andris-session\.(py|sh)$
       # The docker build retry wrapper, against a fake docker.
       - id: docker-build-retry
         name: docker-build-retry.sh against a fake docker

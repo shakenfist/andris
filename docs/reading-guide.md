@@ -701,9 +701,11 @@ remove each other's unused modes.
 The clipboard thread, the largest X11 file: following `CLIPBOARD`'s
 owner with XFixes and fetching its text, and owning the selection to
 serve andris's text, INCR transfers both ways. Look at
-`start_following()`: nothing is converted until a client has asked for
-the clipboard, and the first ask queries the X server for the owner
-rather than trusting one remembered while nothing was followed. Look at
+`start_following()` and `stop_following()`: nothing is converted until
+a client has asked for the clipboard, the first ask queries the X
+server for the owner rather than trusting one remembered while nothing
+was followed, and the last client's share going returns the thread to
+that state, text read and all. Look at
 `received()` for `TARGETS`: an owner that offers `PASSWORD_HINT` has
 marked its text a secret and is asked for nothing more. Look at "The
 event loop": the thread never waits on another client, keeps a deadline

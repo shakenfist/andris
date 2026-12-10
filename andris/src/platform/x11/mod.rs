@@ -539,6 +539,15 @@ impl Clipboard for X11Platform {
         }
     }
 
+    /// Gives one client's share up, and tells the thread to stop
+    /// following `CLIPBOARD` when it was the last. Nothing to do with
+    /// the clipboard off, as [`Clipboard::follow`] has nothing to do.
+    fn unfollow(&self) {
+        if let Some(clipboard) = &self.clipboard {
+            clipboard.handle.unfollow();
+        }
+    }
+
     /// Queues the text for the clipboard thread, which takes `CLIPBOARD`
     /// and serves it. Text over [`MAX_CLIPBOARD_TEXT`] is dropped, with a
     /// warning.

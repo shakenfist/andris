@@ -101,8 +101,8 @@ use super::main_channel::SPICE_WARN_GENERAL;
 use super::opcodes::MainOpcode;
 use super::session::{Session, SessionRegistry};
 use crate::platform::{
-    Clipboard, ClipboardReceiver, DisplayControl, DisplayGeometry, MAX_CLIPBOARD_TEXT, Platform,
-    Resize, Size, text_hash,
+    Clipboard, ClipboardLease, ClipboardReceiver, DisplayControl, DisplayGeometry,
+    MAX_CLIPBOARD_TEXT, Platform, Resize, Size, text_hash,
 };
 
 /// The agent chunks `MAIN_INIT` lets the client send before andris hands
@@ -414,6 +414,10 @@ pub struct Agent {
     registry: Arc<SessionRegistry>,
     /// The desktop's clipboard, or `None` with `--no-clipboard`.
     clipboard: Option<Arc<dyn Clipboard>>,
+    /// This client's share of the desktop's clipboard, taken when it
+    /// announces that it takes grabs and given up when this agent is
+    /// dropped, which is when its session ends.
+    shared: Option<ClipboardLease>,
     /// The desktop's clipboard text, absent with `--no-clipboard`.
     desktop: Option<ClipboardReceiver>,
     window: ClientWindow,
@@ -515,6 +519,7 @@ impl Agent {
             geometry: platform.geometry.clone(),
             registry,
             clipboard: platform.clipboard.clone(),
+            shared: None,
             desktop: platform.clipboard.as_ref().map(|c| c.changes()),
             window: ClientWindow::new(),
             outgoing: Outgoing::default(),
@@ -842,13 +847,23 @@ impl Agent {
         // The first moment any of the desktop's text is wanted: this
         // client has presented its ticket, linked its main channel and
         // said that it takes clipboard grabs, so the desktop's clipboard
-        // is read from here on. Before it, andris read none of it. A
-        // client that takes no grabs is never offered text, so it does
-        // not start the reading either.
-        if self.takes_clipboard_grabs()
+        // is read while this agent holds its share of it. Before that,
+        // andris read none of it; once the last agent's share goes with
+        // its session, andris reads none of it again. A client that takes
+        // no grabs is never offered text, so it holds no share, including
+        // one that announced grabs before and has withdrawn them.
+        //
+        // The `is_none` guard keeps one share per agent without relying
+        // on drop order: assigning over a held lease would take the new
+        // share before giving the old one up, which happens to keep the
+        // count off zero, but dropping first would stop the reading in
+        // the middle of a session.
+        if !self.takes_clipboard_grabs() {
+            self.shared = None;
+        } else if self.shared.is_none()
             && let Some(clipboard) = self.clipboard.as_ref()
         {
-            clipboard.follow();
+            self.shared = Some(ClipboardLease::take(clipboard));
         }
         // Clipboard messages can flow now; offer what the desktop holds,
         // which is nothing until the read this announcement just started

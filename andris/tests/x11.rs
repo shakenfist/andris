@@ -42,9 +42,9 @@ use std::time::{Duration, Instant};
 
 use andris::platform::x11::{CaptureMethod, X11Options, X11Platform};
 use andris::platform::{
-    Button, Capture, Clipboard, ClipboardReceiver, CursorSource, DamageSubscription,
-    DisplayControl, DisplayGeometry, EvdevCode, Frame, InputEvent, InputSink, LockState, Rectangle,
-    Region, Resize, ScreenSource, Size, TILE, is_gone,
+    Button, Capture, Clipboard, ClipboardLease, ClipboardReceiver, CursorSource,
+    DamageSubscription, DisplayControl, DisplayGeometry, EvdevCode, Frame, InputEvent, InputSink,
+    LockState, Rectangle, Region, Resize, ScreenSource, Size, TILE, is_gone,
 };
 use x11rb::connection::Connection;
 use x11rb::protocol::Event;
@@ -1162,6 +1162,56 @@ async fn a_copy_made_before_a_client_asks_is_read_only_once_one_does() {
         Some("copied before anyone asked")
     );
     eprintln!("a copy on X display {display} waited for a client to ask for it");
+}
+
+/// The last client's share going closes the gate again: the text read
+/// is dropped, a copy made after it is not read at all, and a client
+/// that connects later is read what the desktop holds then, as the
+/// first client of a run is. Each copy here is made by a new owner, so
+/// XFixes reports an ownership change that a thread still following
+/// would convert.
+#[tokio::test]
+async fn a_copy_made_after_the_last_share_goes_is_not_read() {
+    let Some(display) = display() else {
+        return;
+    };
+    let _turn = DISPLAY_TURN.lock().await;
+    let platform = X11Platform::connect(&display).unwrap();
+    let clipboard = platform
+        .platform()
+        .clipboard
+        .expect("andris shares the clipboard");
+    let mut changes = clipboard.changes();
+
+    let _connected = Copier::new(&display, None, b"copied while connected");
+    let shared = ClipboardLease::take(&clipboard);
+    assert_eq!(
+        reported(&mut changes).await.as_deref(),
+        Some("copied while connected")
+    );
+
+    drop(shared);
+    assert!(
+        reported(&mut changes).await.is_none(),
+        "the text read stayed in andris after the last client's share went"
+    );
+
+    // A new owner, so there is an ownership change to act on, and as
+    // long as `a_copy_made_before_a_client_asks` gives andris to act.
+    let _nobody = Copier::new(&display, None, b"copied with nobody connected");
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(
+        !changes.has_changed().unwrap(),
+        "a copy was read with no client sharing the clipboard"
+    );
+
+    let _later = ClipboardLease::take(&clipboard);
+    assert_eq!(
+        reported(&mut changes).await.as_deref(),
+        Some("copied with nobody connected"),
+        "a client that connects later was not read what the desktop holds"
+    );
+    eprintln!("X display {display}'s clipboard was left alone between clients");
 }
 
 /// Text a password manager marked a secret is not read: andris asks for

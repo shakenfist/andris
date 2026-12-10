@@ -5,6 +5,8 @@
 #![allow(clippy::unwrap_used)]
 
 use std::io::{BufRead, BufReader, Write};
+use std::net::TcpListener;
+use std::ops::Range;
 use std::os::linux::net::SocketAddrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{SocketAddr, UnixStream};
@@ -43,14 +45,30 @@ fn version_prints_banner_and_exits_successfully() {
 /// it. Inside the devcontainer `make test` runs in there is no X server
 /// at all, but the number is checked rather than assumed, since these
 /// tests also run on a developer's host.
+///
+/// Drawn from [`ABSENT_DISPLAYS`], which is kept clear of
+/// [`WEDGED_DISPLAYS`]: see the assertion beside them.
 fn absent_display() -> String {
-    for number in 70..100 {
-        if !served(number) {
+    for number in ABSENT_DISPLAYS {
+        if !served(number.into()) {
             return format!(":{number}");
         }
     }
-    panic!("every display from :70 to :99 is being served");
+    panic!("every display in {ABSENT_DISPLAYS:?} is being served");
 }
+
+/// The numbers [`absent_display`] and [`wedged_display`] draw from, which
+/// must not overlap. A client that finds no socket for `:N` tries TCP on
+/// port 6000 + N, so a wedged display's listener in the absent range
+/// would make an absent display block in the connect instead of failing
+/// fast, and the tests run at once, so probing for the listener first
+/// would race it.
+const ABSENT_DISPLAYS: Range<u16> = 70..100;
+const WEDGED_DISPLAYS: Range<u16> = 100..130;
+const _: () = assert!(
+    ABSENT_DISPLAYS.end <= WEDGED_DISPLAYS.start || WEDGED_DISPLAYS.end <= ABSENT_DISPLAYS.start,
+    "the absent and wedged display numbers overlap"
+);
 
 /// Whether anything is serving display `number` on this machine.
 ///
@@ -158,6 +176,88 @@ fn an_absent_local_display_is_waited_for_until_a_signal_ends_it() {
         Some(0),
         "SIGTERM while waiting for a display stopped andris with {status}"
     );
+}
+
+/// A TCP listener on a display number nothing is serving, and the
+/// `host:N` name of that display.
+///
+/// The kernel completes the handshake of a connection to a bound socket
+/// whether or not anything accepts it, so a listener that answers
+/// nothing is a wedged X server as andris meets one: the connect
+/// succeeds and the reply to the X setup request never comes. The port
+/// is 6000 + the display number, as the X protocol says.
+///
+/// Drawn from [`WEDGED_DISPLAYS`], clear of [`absent_display`]'s, so that
+/// this test's sync point -- the connection arriving -- is its own
+/// andris and not another test's.
+fn wedged_display() -> (TcpListener, String) {
+    for number in WEDGED_DISPLAYS {
+        if let Ok(listener) = TcpListener::bind(("127.0.0.1", 6000 + number)) {
+            return (listener, format!("127.0.0.1:{number}"));
+        }
+    }
+    panic!("the TCP port of every display in {WEDGED_DISPLAYS:?} is taken");
+}
+
+/// A display whose X server is wedged blocks the connect andris makes to
+/// it for as long as the server stays that way, and a remote display
+/// behind a filter that drops packets blocks it for the kernel's SYN
+/// timeout. SIGTERM must stop andris then as promptly as it does between
+/// attempts: the connect is made on a thread of its own and raced against
+/// the signals, and the runtime is shut down without waiting for the
+/// thread the race leaves behind. Before that, the signal sat queued
+/// behind the connect while systemd's stop timeout ran down to SIGKILL.
+#[test]
+fn a_signal_stops_andris_while_a_display_connect_is_blocked() {
+    let ticket = ticket_file(b"stopping-a-blocked-connect\n");
+    let (listener, display) = wedged_display();
+    // Accepted on a thread, which hands the connection back to be held
+    // open: closing it would fail the connect rather than block it, and
+    // the handover is also how the test knows andris is in the connect.
+    let (connected, connections) = mpsc::channel();
+    thread::spawn(move || {
+        if let Ok((stream, _)) = listener.accept() {
+            let _ = connected.send(stream);
+        }
+    });
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_andris"))
+        .args([
+            "--ticket-file",
+            ticket.path().to_str().unwrap(),
+            "--display",
+            &display,
+        ])
+        .env_remove("DISPLAY")
+        .env_remove("RUST_LOG")
+        .spawn()
+        .expect("andris could not be run");
+
+    let held = connections.recv_timeout(WAIT).unwrap_or_else(|_| {
+        let _ = child.kill();
+        panic!("andris did not connect to {display} within {WAIT:?}");
+    });
+    assert!(
+        child.try_wait().unwrap().is_none(),
+        "andris exited instead of blocking in the connect to {display}"
+    );
+
+    // SIGTERM, as `systemctl --user stop` sends: status 0, which systemd
+    // does not restart. Sent through kill(1) because libc::kill is unsafe
+    // and this crate denies that.
+    let killed = Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status()
+        .expect("kill could not be run");
+    assert!(killed.success(), "kill -TERM failed: {killed}");
+    let status = wait_for_exit(&mut child, "stop while blocked in a display connect");
+    assert_eq!(
+        status.code(),
+        Some(0),
+        "SIGTERM during a blocked connect to {display} stopped andris with {status}"
+    );
+    // Held until the end, so that the connect never completes or fails.
+    drop(held);
 }
 
 #[test]

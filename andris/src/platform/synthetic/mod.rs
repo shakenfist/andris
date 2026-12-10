@@ -189,9 +189,9 @@ struct State {
     /// it has set any.
     clipboard_set: Option<Arc<str>>,
     clipboard_sets: u64,
-    /// Whether a client has asked for the clipboard, after which what is
-    /// copied on the desktop is reported.
-    clipboard_followed: bool,
+    /// How many clients are asking for the clipboard, which is while
+    /// what is copied on the desktop is reported.
+    clipboard_followers: usize,
     /// What was copied on the desktop before the first client asked for
     /// the clipboard, which is reported when one does. A real desktop's
     /// clipboard owner holds it; nothing of it has been read.
@@ -247,7 +247,7 @@ impl SyntheticPlatform {
                 holding_input: false,
                 clipboard_set: None,
                 clipboard_sets: 0,
-                clipboard_followed: false,
+                clipboard_followers: 0,
                 clipboard_unread: None,
             }),
             events: Mutex::new(VecDeque::new()),
@@ -467,12 +467,20 @@ impl SyntheticPlatform {
         let Ok(mut state) = self.state() else {
             return;
         };
-        if !state.clipboard_followed {
+        if state.clipboard_followers == 0 {
             state.clipboard_unread = text;
             return;
         }
         drop(state);
         self.clipboard.send_replace(text);
+    }
+
+    /// How many clients are sharing the desktop's clipboard: the shares
+    /// [`Clipboard::follow`] has handed out and [`Clipboard::unfollow`]
+    /// has not taken back. Reading the clipboard stops when this reaches
+    /// zero, so a test asserts on it rather than on a timing.
+    pub fn clipboard_followers(&self) -> Result<usize> {
+        Ok(self.state()?.clipboard_followers)
     }
 
     /// The text the server last put on the clipboard with
@@ -736,20 +744,42 @@ impl Clipboard for SyntheticPlatform {
 
     /// Reports what [`SyntheticPlatform::copy_text`] held unread, as the
     /// X11 backend fetches what the clipboard's owner holds when the
-    /// first client asks for it. Calling it again does nothing.
+    /// first client asks for it. A share after the first only counts.
     fn follow(&self) {
         let Ok(mut state) = self.state() else {
             return;
         };
-        if state.clipboard_followed {
+        state.clipboard_followers += 1;
+        if state.clipboard_followers > 1 {
             return;
         }
-        state.clipboard_followed = true;
         let unread = state.clipboard_unread.take();
         drop(state);
         if let Some(text) = unread {
             self.clipboard.send_replace(Some(text));
         }
+    }
+
+    /// With the last share given up, stops reporting copies and drops
+    /// the text reported last, as the X11 backend stops converting and
+    /// publishes `None`. The text stays on the desktop's clipboard, held
+    /// unread for whichever client asks next, which is the X11 backend
+    /// asking the owner afresh.
+    fn unfollow(&self) {
+        let Ok(mut state) = self.state() else {
+            return;
+        };
+        let Some(left) = state.clipboard_followers.checked_sub(1) else {
+            return;
+        };
+        state.clipboard_followers = left;
+        if left > 0 {
+            return;
+        }
+        state.clipboard_unread = self.clipboard.borrow().clone();
+        drop(state);
+        self.clipboard
+            .send_if_modified(|held| held.take().is_some());
     }
 
     /// Keeps the text for [`SyntheticPlatform::clipboard_set`], and does

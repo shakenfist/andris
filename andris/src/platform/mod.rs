@@ -67,6 +67,7 @@ pub mod x11;
 
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use anyhow::{Context, Result, bail, ensure};
@@ -713,9 +714,12 @@ pub type ClipboardReceiver = watch::Receiver<Option<Arc<str>>>;
 /// change to the same value.
 ///
 /// Nothing is read from the desktop until [`Clipboard::follow`] is
-/// called, which is a client asking to share the clipboard. Until then
-/// the desktop's text is the desktop's: it is not converted, not held in
-/// andris's memory, and not fingerprinted in its log.
+/// called, which is a client asking to share the clipboard, and nothing
+/// is read once the last caller has given that share up with
+/// [`Clipboard::unfollow`]. Either side of those, the desktop's text is
+/// the desktop's: it is not converted, not held in andris's memory, and
+/// not fingerprinted in its log. Clients hold their shares as
+/// [`ClipboardLease`]s, so the pair cannot come apart.
 pub trait Clipboard: Send + Sync {
     /// A receiver that holds the desktop's current text and sees every
     /// later change. Never blocks. Intermediate texts may be skipped;
@@ -726,27 +730,107 @@ pub trait Clipboard: Send + Sync {
     /// changes.
     fn changes(&self) -> ClipboardReceiver;
 
-    /// Start reading the desktop's clipboard, because a client has asked
-    /// to share it. Never blocks, and calling it again does nothing: the
-    /// first call reads what the desktop holds now, and every later
-    /// change follows.
+    /// Start reading the desktop's clipboard for one client that has
+    /// asked to share it. Never blocks. Each call is one share: the
+    /// first reads what the desktop holds now, and every later change
+    /// follows.
     ///
     /// Reading only on demand is what keeps the desktop's text out of a
-    /// network server with no client connected: the server calls this
-    /// once a client has presented its ticket, linked its main channel
-    /// and announced that it shares the clipboard, and never before.
+    /// network server with no client connected: the server asks for a
+    /// share once a client has presented its ticket, linked its main
+    /// channel and announced that it shares the clipboard, and never
+    /// before.
     ///
-    /// There is no way back: this is a latch, and nothing re-arms it
-    /// when the last client leaves, so the property holds before the
-    /// first client of a run and not after the last one. Re-arming it
-    /// is <https://github.com/shakenfist/andris/issues/140>, and takes
-    /// the session registry's lifecycle rather than this seam alone.
+    /// Take a [`ClipboardLease`] rather than calling this, so that the
+    /// matching [`Clipboard::unfollow`] cannot be forgotten.
     fn follow(&self);
+
+    /// Give one client's share of the desktop's clipboard up. Never
+    /// blocks. When the last share goes, reading stops and the text read
+    /// last is dropped from every [`Clipboard::changes`] receiver, so a
+    /// desktop nobody is connected to is neither read nor remembered.
+    /// The next [`Clipboard::follow`] starts afresh, reading what the
+    /// desktop holds then, exactly as the first client of a run does.
+    ///
+    /// What andris was given and has already put on the desktop's own
+    /// clipboard stays there: that text was sent to the desktop
+    /// deliberately, and what this pair governs is what andris reads,
+    /// not what the desktop holds.
+    ///
+    /// A share given up that was never taken does nothing, so this
+    /// cannot stop the reading another client is still asking for. It is
+    /// [`ClipboardLease`]'s drop that calls it.
+    fn unfollow(&self);
 
     /// Put `text` on the desktop's clipboard, for other programs to paste.
     /// Never blocks: the text is queued. An error means the clipboard can
     /// take no more, because its connection to the desktop has gone.
     fn set(&self, text: Arc<str>) -> Result<()>;
+}
+
+/// One client's share of the desktop's clipboard: it is read while a
+/// lease exists, and not when none does.
+///
+/// The agent of a session whose client announced that it takes clipboard
+/// grabs holds a lease, so the share is given up when that session's
+/// main channel ends -- the client disconnecting, being replaced, or
+/// timing out alike -- without the registry having to say so. The count
+/// belongs to the clipboard, so several clients each hold their own.
+pub struct ClipboardLease(Arc<dyn Clipboard>);
+
+impl ClipboardLease {
+    /// Start reading `clipboard`, and hold that share until this is
+    /// dropped.
+    pub fn take(clipboard: &Arc<dyn Clipboard>) -> Self {
+        clipboard.follow();
+        Self(clipboard.clone())
+    }
+}
+
+impl Drop for ClipboardLease {
+    fn drop(&mut self) {
+        self.0.unfollow();
+    }
+}
+
+/// The shares of the desktop's clipboard a [`Clipboard`] has handed out,
+/// so that it can start reading at the first and stop at the last.
+///
+/// Whether to read is [`Followers::held`], never a flag set alongside the
+/// count: a last share given up and a first one taken at the same moment
+/// would race to set such a flag, and could leave it saying nobody is
+/// asking while a client holds a share.
+#[derive(Debug, Default)]
+pub(crate) struct Followers(AtomicUsize);
+
+impl Followers {
+    /// Whether any share is held, which is whether to read.
+    pub(crate) fn held(&self) -> bool {
+        self.0.load(Ordering::Acquire) > 0
+    }
+
+    /// Count one more share, and say whether it is the first.
+    pub(crate) fn joined(&self) -> bool {
+        self.0.fetch_add(1, Ordering::AcqRel) == 0
+    }
+
+    /// Count one share fewer, and say whether it was the last. A count
+    /// already at zero stays there and says no: a share given up that was
+    /// never taken must not stop the reading a client is still asking
+    /// for, and must not wrap the count past zero either.
+    pub(crate) fn left(&self) -> bool {
+        let mut held = self.0.load(Ordering::Acquire);
+        while held > 0 {
+            match self
+                .0
+                .compare_exchange_weak(held, held - 1, Ordering::AcqRel, Ordering::Acquire)
+            {
+                Ok(_) => return held == 1,
+                Err(found) => held = found,
+            }
+        }
+        false
+    }
 }
 
 /// Captures the desktop's sound.
@@ -809,6 +893,60 @@ mod tests {
         // Not the unkeyed FNV-1a hash this replaced, whose published
         // vectors a reader could have inverted with a word list.
         assert_ne!(text_hash(""), "811c9dc5");
+    }
+
+    /// The share count's three answers, which both clipboard backends
+    /// act on: the first share taken starts the reading, the last one
+    /// given up stops it.
+    #[test]
+    fn the_first_share_counted_is_the_first_and_the_only_one_is_the_last() {
+        let followers = Followers::default();
+        assert!(!followers.held(), "nothing is read before a share is taken");
+        assert!(followers.joined(), "the first share starts the reading");
+        assert!(followers.held(), "a share taken is held");
+        assert!(followers.left(), "the only share is the last to go");
+        assert!(
+            !followers.held(),
+            "nothing is read once the last share goes"
+        );
+    }
+
+    /// What the X11 thread acts on is the count, read when it wakes, so
+    /// a last share given up and a first taken before it wakes leave it
+    /// reading: there is no flag for the two to race to set.
+    #[test]
+    fn a_share_taken_as_the_last_goes_is_held() {
+        let followers = Followers::default();
+        assert!(followers.joined());
+        assert!(followers.left());
+        assert!(followers.joined());
+        assert!(
+            followers.held(),
+            "the client that took a share as another gave its own up is not read for"
+        );
+    }
+
+    #[test]
+    fn a_share_given_up_with_another_still_held_is_not_the_last() {
+        let followers = Followers::default();
+        assert!(followers.joined());
+        assert!(!followers.joined(), "a share after the first only counts");
+        assert!(!followers.left(), "one share of two is not the last");
+        assert!(followers.left(), "the second of the two is");
+    }
+
+    /// A count already at zero stays there. Were it to wrap instead,
+    /// every later share would look like one of `usize::MAX`, so no
+    /// client would ever start the reading again.
+    #[test]
+    fn a_share_given_up_that_was_never_taken_leaves_the_count_at_zero() {
+        let followers = Followers::default();
+        assert!(
+            !followers.left(),
+            "nothing was shared, so nothing was the last to go"
+        );
+        assert!(followers.joined(), "the next share is still the first");
+        assert!(followers.left());
     }
 
     #[test]

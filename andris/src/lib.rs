@@ -72,14 +72,15 @@ pub fn banner() -> String {
 /// failed on; see [`open_desktop`]. The runtime is therefore built
 /// first, so that the wait can be interrupted by a signal, and so that
 /// the desktop's threads are started by a process that is already able
-/// to stop cleanly.
+/// to stop cleanly. It is shut down without waiting at the end, so that
+/// a blocking call left stuck in the desktop cannot hold up the stop.
 pub fn run(config: Config) -> Result<()> {
     let audio = audio_source(&config.audio);
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .context("starting the async runtime")?;
-    runtime.block_on(async move {
+    let served = runtime.block_on(async move {
         // Listened for before the desktop is opened, because opening it
         // may wait for a display that has not started yet, and a signal
         // sent during that wait has to stop andris rather than meet the
@@ -89,7 +90,18 @@ pub fn run(config: Config) -> Result<()> {
             return Ok(());
         };
         serve(config, platform, signals).await
-    })
+    });
+    // Shut the runtime down rather than dropping it, which would wait for
+    // every blocking task that has started. A display connect that a
+    // wedged X server or a filtered host:N left stuck is one such task
+    // (see open_desktop), and a platform call made as the server stopped
+    // is another. Andris has nothing left to finish by here: a
+    // signal during start-up held nothing, and `serve_until` has already
+    // waited out its own stop grace, which is where held input is
+    // released. So waiting could only turn a `systemctl stop` into the
+    // SIGKILL that follows its timeout. Process exit reaps the threads.
+    runtime.shutdown_background();
+    served
 }
 
 /// Open the desktop `config` names, waiting for a local X display that
@@ -107,18 +119,15 @@ pub fn run(config: Config) -> Result<()> {
 /// Returns `None` when a signal arrived while waiting, so that andris
 /// stops with status 0 rather than being restarted.
 ///
-/// A signal is answered between attempts, not during one. An attempt on
-/// a display that is not there fails in microseconds, so that is no wait
-/// at all; one on a display whose socket exists while its X server is
-/// wedged, or on a remote `host:N` behind a filter that drops packets,
-/// can block for much longer, and a SIGTERM sent then only takes effect
-/// when the attempt returns, since the handlers are installed before
-/// this is called and so nothing takes the signal's default action.
-/// Systemd escalates such a stop to SIGKILL, and fixing it properly
-/// needs more than racing a `spawn_blocking` against the signals --
-/// dropping the runtime waits for a blocking task that has started, so
-/// the runtime would have to be shut down without waiting and the stuck
-/// thread left for process exit. See shakenfist/andris#139.
+/// A signal is answered during an attempt as well as between them. Each
+/// attempt blocks: microseconds on a display that is not there, but as
+/// long as the server stays that way on a display whose socket exists
+/// while its X server is wedged, and the kernel's SYN timeout (minutes)
+/// on a remote `host:N` behind a filter that drops packets. So each is
+/// made on a thread of its own and raced against the signals. A signal
+/// that wins that race leaves the attempt where it is: [`run`] shuts the
+/// runtime down without waiting for it, so the stop is as prompt as one
+/// between attempts and process exit reaps the thread.
 ///
 /// Everything else still fails as it did: a display that is there and
 /// refuses andris, one whose root window andris cannot export, one that
@@ -136,11 +145,29 @@ async fn open_desktop(
     let mut waited_since = None;
     let mut said = None;
     loop {
-        // Blocking, in the runtime, which has nothing else to run yet:
-        // an attempt on a display that is not there takes microseconds,
-        // and one that is there is the start-up andris used to do before
-        // the runtime existed.
-        let opened = open_platform(&config.platform, config.clipboard, audio.clone());
+        // On a thread of its own, and raced against the signals: an
+        // attempt on a display that is not there takes microseconds, but
+        // one that blocks must not hold up a stop. The thread is left
+        // behind when a signal wins, which is why run shuts the runtime
+        // down without waiting.
+        let mut attempt = {
+            let desktop = config.platform.clone();
+            let clipboard = config.clipboard;
+            let audio = audio.clone();
+            tokio::task::spawn_blocking(move || open_platform(&desktop, clipboard, audio))
+        };
+        let opened = tokio::select! {
+            attempted = &mut attempt => attempted.context("the thread opening the desktop")?,
+            signal = signals.arrived() => {
+                info!("{signal}: stopping while opening the desktop");
+                // An attempt that succeeded in the same poll holds a
+                // platform, which dropping the handle here would drop on
+                // this worker, joining the desktop's threads. Dropped on a
+                // blocking thread instead, which run does not wait for.
+                tokio::task::spawn_blocking(move || drop(attempt));
+                return Ok(None);
+            }
+        };
         let error = match opened {
             Ok(platform) => {
                 if let Some(since) = waited_since {

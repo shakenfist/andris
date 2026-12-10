@@ -35,6 +35,9 @@ is meant to become.
 - [Reading andris](reading-guide.md) - An order to read the code in,
   from the binary through the server, its channels and the platform
   backends, with what to look at in each file
+- [Flow-control baseline](performance/flow-control-baseline.md) - Running
+  the shaped-link rig against andris: how to build its inputs, the exact
+  invocations, how to read the results, and what each run recorded
 - [Plans index](plans/index.md) - Every planning document, with its
   intent and status
 - [X11 desktop over SPICE](plans/PLAN-x11-desktop.md) - The master

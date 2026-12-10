@@ -148,7 +148,7 @@ one long block as a single event rather than guard against
 over-counting. What the code can observe directly is the episode
 and its length, so that is what is measured.
 
-### 5. One cell cannot produce a figure
+### 5. One cell was not expected to produce a figure
 
 At 150 ms / 2 Mbit the spike's helper timed out on every repeat,
 busy and heavy, and a rerun with `ACTIVITY_DELAY=12 WARMUP=14`
@@ -157,6 +157,14 @@ summary shows `nan` (`dbus-helper/summary.md:31,34`). The relay
 with streaming off also failed on 150:2 heavy, which is why the
 spike's table says "not shown" there
 (`dbus-display-spike.md:36,77`). Decision 6.
+
+**This did not hold when it was run.** At 150 ms / 2 Mbit busy
+the run took 40 samples from each of two repeats with no
+timeouts, p50 6139 ms. Only the heavy cell timed out. The
+mechanism of the old failure turned out to be specific:
+`keydraw-latency.py` gives up if its one unmeasured probe press
+draws nothing within 15 s, and this run's probe got through.
+Decision 6 and the definition of done are corrected below.
 
 ### 6. `build-andris.sh` defaults to the spike's commit
 
@@ -268,10 +276,15 @@ produced the figures.
    the time of the run, record the sha, and do not pin the plan
    branch.
 
-6. **150 ms / 2 Mbit is run and recorded as a timeout.** Not
-   skipped: that it times out is the baseline, and phase 4's claim
-   will be that it stopped. Five cells carry p50s, two carry "no
-   sample, timed out", and the doc says which and why.
+6. **150 ms / 2 Mbit is run and recorded for whatever it gives.**
+   Not skipped. This decision originally said both its cells would
+   be recorded as timeouts, because that is what the earlier
+   measurement found and reproducing it meant timing out too.
+   Corrected after the run: busy gave 80 samples with no timeouts
+   at a p50 of 6139 ms, and only heavy timed out. The page records
+   each cell as it came, says which earlier result it is being
+   compared with, and distinguishes a cell that timed out from one
+   whose repeat never cleared the sampler's probe press.
 
 7. **The doc is `docs/performance/flow-control-baseline.md`**,
    linked from `docs/index.md` in the same commit. A measurement
@@ -321,6 +334,18 @@ produced the figures.
   told from one whose session-end line was lost. The rig stops
   ryll before andris and andris handles SIGTERM, so a cell that
   served a client does log the session end the parser reads.
+- **Step 1d ran a second control cell that its row did not ask
+  for, and the plan is the better for it.** The smoke cell's
+  mismatch against the earlier figures was attributed, in the
+  commit that recorded it, to andris having changed between the
+  two commits. Building `440b782` and running the identical cell
+  disproved that, and building the proxy at October's `177fb7e`
+  disproved the next suspect too, leaving the host kernel as the
+  only variable not excluded. An unexplained mismatch is escalated
+  rather than averaged away, which is what this plan's risk table
+  asked for.
+- **The matrix took 48 minutes, not the 90 estimated** in decision
+  4, at two repeats over eight cells.
 - **Processes.** Every rig run goes under `timeout`, one per run.
   The rig starts qemu, ryll, a proxy and andris inside a user
   namespace, and a Bash-tool timeout kills the shell and not the
@@ -361,9 +386,12 @@ produced the figures.
 - The exact `run-matrix.sh` invocation is in the page, and the
   directory layout the page cites matches what that invocation
   produced.
-- The page carries p50, p95 and max for the six cells that yield
-  them, and for 150 ms / 2 Mbit busy and heavy it says "no sample,
-  timed out" with the spike's matching result cited.
+- The page carries p50, p95 and max for every cell that yields
+  them, with the earlier result cited beside it, and says for each
+  cell whether that is a figure, a timeout, a repeat whose probe
+  press drew nothing, or a session that served no frame. (Revised:
+  this criterion asserted that 150 ms / 2 Mbit busy and heavy would
+  both read "no sample, timed out". Busy produced a figure.)
 - For each cell the page states whether it reproduces the spike's
   helper figure, and for each that does not, what differed.
 - Andris's periodic summary carries how many times a due frame

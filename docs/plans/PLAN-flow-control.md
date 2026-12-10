@@ -289,7 +289,7 @@ document that lives in kerbside. Phase plans are written with
 
 | Phase | Plan | Status | Merged |
 |-------|------|--------|--------|
-| 1. A baseline on the shaped link | PLAN-flow-control-phase-01-baseline.md | Not started | |
+| 1. A baseline on the shaped link | PLAN-flow-control-phase-01-baseline.md | In progress | |
 | 2. Pace on bytes, not messages | PLAN-flow-control-phase-02-pacing.md | Not started | |
 | 3. Heat from what the platform delivers | PLAN-flow-control-phase-03-heat.md | Not started | |
 | 4. Re-measure, and the spike's verdict | PLAN-flow-control-phase-04-remeasure.md | Not started | |
@@ -332,14 +332,38 @@ helper column within the rig's own repeatability, or says where it
 does not and why; and the command that produced it is in the doc,
 with the host it ran on and the date.
 
-One cell will not yield a figure. The spike's helper timed out at
-150 ms / 2 Mbit on every repeat, on busy and on heavy, and so did
-the relay with streaming off on heavy -- so "no sample, timed
-out" is the correct baseline there rather than a failure of the
-run, and reproducing the spike means timing out too. Five cells
-carry numbers; the sixth and seventh carry a timeout.
+One cell was expected to yield no figure, and that expectation
+was wrong: it is corrected here rather than left for a reader to
+trip over. The spike's helper timed out at 150 ms / 2 Mbit on
+every repeat, on busy and on heavy, and so did the relay with
+streaming off on heavy, so this plan predicted "no sample, timed
+out" for both. Phase 1 measured 40 samples per repeat with no
+timeouts at 150 ms / 2 Mbit busy, at a p50 of 6139 ms: an
+unusable console, but a measured one. Only the heavy cell carries
+a timeout. See
+[the baseline](../performance/flow-control-baseline.md).
 
 ### Phase 2: Pace on bytes, not messages
+
+What phase 1 measured changes where this phase should look.
+Andris does not queue up against the ack window: the proxy's own
+metrics put it at the threshold 0% of the time in all eight cells,
+with no stalls, and andris sends at about half the message rate
+the window allows. The waits phase 1 added come to 1.3% of a
+session at 150 ms / 2 Mbit busy against a p50 of 6.1 s. So a
+byte-denominated window will not pay off by removing stalls,
+because there are none to remove.
+
+What the measurement does show is that the window charges sixty
+times as much for the same permission depending on what a message
+weighs -- a mean of 2.6 KiB where a stream exists and 155.9 KiB
+where none does, so 41 messages in flight is 0.10 MiB or 6.24 MiB
+-- and that andris's ack lag is, within 10% in six of eight
+cells, exactly one window of its own messages draining at the
+link's rate. The quantity missing is a byte budget before andris
+hands work to the socket, not a different argument to
+`start_acks`. See
+[the baseline](../performance/flow-control-baseline.md).
 
 Replace the `room` test at `display.rs:231-239` with one
 denominated in bytes, per open questions 2 to 4, keeping

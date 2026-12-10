@@ -1,0 +1,42 @@
+# Source files with a comment block over 15 lines, one
+# "<total> <longest> <path>" per line, sorted by path: the total length of
+# the file's oversize blocks and the length of its longest. Written by
+# tools/source-size-ratchet.py, which fails when such a file is missing from
+# this list or either of its numbers is above its entry here.
+#
+# Shrinking needs no edit by hand: `tools/source-size-ratchet.py --update`
+# lowers numbers and drops files with no oversize block left, and never
+# raises one. Raising a number or adding a file is a deliberate hand edit:
+# make it in the pull request that grows the block, and say in the pull
+# request description why it should stay that long.
+# Comments here are not preserved when the tool rewrites this file.
+
+16 16 .github/actions/cargo-cache/action.yml
+143 36 .github/workflows/ci.yml
+38 20 .github/workflows/codeql-analysis.yml
+110 54 .github/workflows/pr-re-review.yml
+18 18 .github/workflows/pr-retest.yml
+37 21 .github/workflows/prune-reviews.yml
+65 35 .github/workflows/release.yml
+70 70 .vscode/review-scope.toml
+20 20 andris/pyproject.toml
+16 16 andris/src/platform/qemu/shm.rs
+16 16 andris/src/platform/x11/shm.rs
+17 17 andris/src/server/link.rs
+19 19 scripts/build-andris-wheel-in-container.sh
+23 23 scripts/build-andris-wheel.sh
+31 31 scripts/docker-build-retry.sh
+72 51 scripts/e2e-kerbside.sh
+23 23 scripts/e2e-xrdp.sh
+79 79 scripts/e2e.sh
+24 24 scripts/kerbside-lane/compose.override.yml
+17 17 scripts/kerbside-lane/fetch.sh
+22 22 scripts/wheel-smoke-in-container.sh
+27 27 scripts/wheel-smoke.sh
+73 54 scripts/xrdp-testbed/run.sh
+70 39 tools/ci-prune-reviews.sh
+26 26 tools/propose-release.sh
+25 25 tools/release-version.sh
+35 35 tools/review-tracking.sh
+24 24 tools/sign-release-tag.sh
+27 27 tools/tag-release.sh

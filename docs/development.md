@@ -458,6 +458,23 @@ file's comments is not one of the fixes on offer.
 is the generated keycode tables and nothing else: a file that is merely
 long belongs in the baseline, where its length is visible.
 
+The same walk ratchets comment blocks against a baseline of their own,
+[`tools/comment-block-baseline`](https://github.com/shakenfist/andris/blob/develop/tools/comment-block-baseline).
+A comment block is a run of full-line comments with no code line
+between them, and one over 15 lines gets an entry holding two numbers:
+the total length of the file's oversize blocks and the length of its
+longest. Either rising fails, so one block cannot grow by another
+paying for it, and the two fixes are the same two the length pass
+offers -- rewrite the block to the `comment-proportion` rule in
+`PUSH-AUDIT.md`, or raise the entry by hand and say why. The pass reads
+configuration the length pass does not, so shell, YAML and TOML are
+measured too; `.css` has no line comment and is not. Its exclude file
+is separate,
+[`tools/comment-block-exclude`](https://github.com/shakenfist/andris/blob/develop/tools/comment-block-exclude),
+because the wider extension list would otherwise change which of the
+length pass's patterns count as used; both name the same two generated
+files here.
+
 The script is a byte-for-byte copy of
 [`templates/source-size-ratchet/`](https://github.com/shakenfist/development/tree/main/templates/source-size-ratchet)
 in shakenfist/development, as four of the release scripts are of their
@@ -486,8 +503,8 @@ hooks are:
   changes.
 - **The source size ratchet**,
   [`tools/source-size-ratchet.py`](https://github.com/shakenfist/andris/blob/develop/tools/source-size-ratchet.py),
-  described above. It always runs, since a source file, the baseline
-  and the exclude file can each change the verdict.
+  described above. It always runs, since any file it measures, either
+  baseline and either exclude file can each change the verdict.
 - **The release version check's fixtures**,
   [`tools/test-release-version.sh`](https://github.com/shakenfist/andris/blob/develop/tools/test-release-version.sh),
   which runs `tools/release-version.sh check` against fixture

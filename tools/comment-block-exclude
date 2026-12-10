@@ -1,0 +1,18 @@
+# Generated source, excluded so it never enters
+# tools/comment-block-baseline: a baseline entry is a statement that a
+# human chose to keep this comment block at this length, and nobody
+# chose the comments in a generator's output. The generators
+# themselves are measured.
+#
+# The comment pass has its own exclude file because its extensions are
+# wider than the length pass's, so the two cannot share one without
+# changing which of the other's patterns count as used. These are the
+# same two files as tools/source-size-exclude, which is the whole of
+# that overlap here.
+
+# Written by scripts/gen-evdev-names.py from xkeyboard-config's keycode
+# files.
+andris/src/platform/x11/evdev_names.rs
+
+# Written by scripts/gen-qemu-qnums.py from keycodemapdb.
+andris/src/platform/qemu/qnums.rs

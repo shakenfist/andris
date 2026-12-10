@@ -850,15 +850,17 @@ impl Agent {
         // is read while this agent holds its share of it. Before that,
         // andris read none of it; once the last agent's share goes with
         // its session, andris reads none of it again. A client that takes
-        // no grabs is never offered text, so it asks for no share.
+        // no grabs is never offered text, so it holds no share, including
+        // one that announced grabs before and has withdrawn them.
         //
         // The `is_none` guard keeps one share per agent without relying
         // on drop order: assigning over a held lease would take the new
         // share before giving the old one up, which happens to keep the
         // count off zero, but dropping first would stop the reading in
         // the middle of a session.
-        if self.takes_clipboard_grabs()
-            && self.shared.is_none()
+        if !self.takes_clipboard_grabs() {
+            self.shared = None;
+        } else if self.shared.is_none()
             && let Some(clipboard) = self.clipboard.as_ref()
         {
             self.shared = Some(ClipboardLease::take(clipboard));

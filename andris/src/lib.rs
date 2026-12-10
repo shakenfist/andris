@@ -150,16 +150,21 @@ async fn open_desktop(
         // one that blocks must not hold up a stop. The thread is left
         // behind when a signal wins, which is why run shuts the runtime
         // down without waiting.
-        let attempt = {
+        let mut attempt = {
             let desktop = config.platform.clone();
             let clipboard = config.clipboard;
             let audio = audio.clone();
             tokio::task::spawn_blocking(move || open_platform(&desktop, clipboard, audio))
         };
         let opened = tokio::select! {
-            attempted = attempt => attempted.context("the thread opening the desktop")?,
+            attempted = &mut attempt => attempted.context("the thread opening the desktop")?,
             signal = signals.arrived() => {
                 info!("{signal}: stopping while opening the desktop");
+                // An attempt that succeeded in the same poll holds a
+                // platform, which dropping the handle here would drop on
+                // this worker, joining the desktop's threads. Dropped on a
+                // blocking thread instead, which run does not wait for.
+                tokio::task::spawn_blocking(move || drop(attempt));
                 return Ok(None);
             }
         };

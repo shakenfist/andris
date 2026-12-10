@@ -134,9 +134,13 @@ A display on this machine (`:10`, `unix:10` or `unix/:10`) that has not
 started yet is waited for rather than refused: andris logs one line
 saying so, repeats it once a minute, and connects as soon as the display
 appears, which is what makes starting andris before the session it
-exports harmless (see [xrdp.md](xrdp.md)). SIGINT or SIGTERM during the
-wait stops it with status 0, and nothing is listening on the SPICE port
-until the desktop is open. Everything else still refuses to start: a
+exports harmless (see [xrdp.md](xrdp.md)). Nothing is listening on the
+SPICE port until the desktop is open. SIGINT or SIGTERM stops andris
+with status 0 at any point before then: during the wait between
+attempts, and during an attempt itself, which can block for minutes on
+a display whose socket exists while its X server answers nothing, or on
+a remote `host:N` behind a filter that drops packets, until the kernel's
+connect timeout expires. Everything else still refuses to start: a
 display that is there and will not have andris, one that fails the
 checks below, and a remote `host:N` display that cannot be reached. Run
 by hand with a display number that will never appear, andris therefore

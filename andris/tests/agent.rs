@@ -813,6 +813,45 @@ async fn announcing_twice_asks_for_one_share_of_the_clipboard() {
     .await;
 }
 
+/// A client that announces again without `CLIPBOARD_BY_DEMAND` gives
+/// its share up there and then: it is never offered the desktop's text
+/// from then on, so reading it for that client would be reading it for
+/// nobody.
+#[tokio::test]
+async fn withdrawing_clipboard_grabs_gives_the_share_up() {
+    let server = TestServer::start().await;
+    let desktop = desktop_clipboard(&server);
+    let mut agent = AgentClient::ready(&server).await;
+    server.platform.copy_text(Some("copied while shared"));
+    agent.expect(VD_AGENT_CLIPBOARD_GRAB).await;
+
+    // Announced again, asking for andris's in return, which is the sync
+    // point as in the test above.
+    agent
+        .send_agent(
+            VD_AGENT_ANNOUNCE_CAPABILITIES,
+            &body(&caps_without_by_demand(1)),
+        )
+        .await;
+    agent.expect(VD_AGENT_ANNOUNCE_CAPABILITIES).await;
+    assert_eq!(
+        server.platform.clipboard_followers().unwrap(),
+        0,
+        "the client kept its share after withdrawing clipboard grabs"
+    );
+    assert!(
+        desktop.borrow().is_none(),
+        "the text read for the client stayed in andris once it withdrew"
+    );
+    server
+        .platform
+        .copy_text(Some("copied after the client withdrew"));
+    assert!(
+        desktop.borrow().is_none(),
+        "the desktop's clipboard was read for a client that takes no grabs"
+    );
+}
+
 #[tokio::test]
 async fn the_client_clipboard_reaches_the_desktop() {
     let server = TestServer::start().await;

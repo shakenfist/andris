@@ -6,6 +6,7 @@
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
+use std::ops::Range;
 use std::os::linux::net::SocketAddrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{SocketAddr, UnixStream};
@@ -45,19 +46,29 @@ fn version_prints_banner_and_exits_successfully() {
 /// at all, but the number is checked rather than assumed, since these
 /// tests also run on a developer's host.
 ///
-/// Kept clear of [`wedged_display`]'s numbers, and it must stay that
-/// way: a client that finds no socket for `:N` tries TCP on port
-/// 6000 + N, so a listener there makes an absent display look like one
-/// that answers nothing, and this test would wait for a line that never
-/// comes.
+/// Drawn from [`ABSENT_DISPLAYS`], which is kept clear of
+/// [`WEDGED_DISPLAYS`]: see the assertion beside them.
 fn absent_display() -> String {
-    for number in 70..100 {
-        if !served(number) {
+    for number in ABSENT_DISPLAYS {
+        if !served(number.into()) {
             return format!(":{number}");
         }
     }
-    panic!("every display from :70 to :99 is being served");
+    panic!("every display in {ABSENT_DISPLAYS:?} is being served");
 }
+
+/// The numbers [`absent_display`] and [`wedged_display`] draw from, which
+/// must not overlap. A client that finds no socket for `:N` tries TCP on
+/// port 6000 + N, so a wedged display's listener in the absent range
+/// would make an absent display block in the connect instead of failing
+/// fast, and the tests run at once, so probing for the listener first
+/// would race it.
+const ABSENT_DISPLAYS: Range<u16> = 70..100;
+const WEDGED_DISPLAYS: Range<u16> = 100..130;
+const _: () = assert!(
+    ABSENT_DISPLAYS.end <= WEDGED_DISPLAYS.start || WEDGED_DISPLAYS.end <= ABSENT_DISPLAYS.start,
+    "the absent and wedged display numbers overlap"
+);
 
 /// Whether anything is serving display `number` on this machine.
 ///
@@ -176,19 +187,16 @@ fn an_absent_local_display_is_waited_for_until_a_signal_ends_it() {
 /// succeeds and the reply to the X setup request never comes. The port
 /// is 6000 + the display number, as the X protocol says.
 ///
-/// The numbers are above [`absent_display`]'s deliberately. A client
-/// given `:N` with no socket for it falls back to TCP on port 6000 + N,
-/// so a listener in that test's range would make its absent display
-/// block in the connect instead of failing fast, and this test's own
-/// sync point -- the connection arriving -- could be another test's
-/// andris rather than its own.
+/// Drawn from [`WEDGED_DISPLAYS`], clear of [`absent_display`]'s, so that
+/// this test's sync point -- the connection arriving -- is its own
+/// andris and not another test's.
 fn wedged_display() -> (TcpListener, String) {
-    for number in 100..130u16 {
+    for number in WEDGED_DISPLAYS {
         if let Ok(listener) = TcpListener::bind(("127.0.0.1", 6000 + number)) {
             return (listener, format!("127.0.0.1:{number}"));
         }
     }
-    panic!("the TCP port of every display from :100 to :129 is taken");
+    panic!("the TCP port of every display in {WEDGED_DISPLAYS:?} is taken");
 }
 
 /// A display whose X server is wedged blocks the connect andris makes to

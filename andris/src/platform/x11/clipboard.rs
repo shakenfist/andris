@@ -70,8 +70,6 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
-use std::sync::atomic::{AtomicBool, Ordering};
-
 use anyhow::{Context, Result};
 use tokio::sync::watch;
 use tracing::{debug, info, warn};
@@ -390,14 +388,11 @@ pub(super) struct ClipboardHandle {
     texts: Sender<Arc<str>>,
     pokes: Sender<Poke>,
     changes: ClipboardReceiver,
-    /// Whether any client is asking for the desktop's clipboard, which
-    /// is when the thread follows it. Shared with the thread, which reads
-    /// it when woken rather than being sent a message, so that asking
-    /// twice costs nothing.
-    wanted: Arc<AtomicBool>,
-    /// The shares handed out, which `wanted` follows: the first and the
-    /// last are the two that change it.
-    followers: Followers,
+    /// The shares handed out, while any of which the thread follows the
+    /// desktop's clipboard. Shared with the thread, which reads it when
+    /// woken rather than being sent a message, so that asking twice costs
+    /// nothing.
+    followers: Arc<Followers>,
     /// The thread's window, which the platform's drop wakes it through.
     pub(super) window: Window,
 }
@@ -417,7 +412,6 @@ impl ClipboardHandle {
     pub(super) fn follow(&self) {
         if self.followers.joined() {
             debug!("a client shares the clipboard, so the desktop's is now followed");
-            self.wanted.store(true, Ordering::Release);
             // The thread blocks on X events, so the timer wakes it.
             let _ = self.pokes.send(Poke::Now);
         }
@@ -431,7 +425,6 @@ impl ClipboardHandle {
     pub(super) fn unfollow(&self) {
         if self.followers.left() {
             debug!("no client shares the clipboard, so the desktop's is no longer followed");
-            self.wanted.store(false, Ordering::Release);
             let _ = self.pokes.send(Poke::Now);
         }
     }
@@ -534,10 +527,11 @@ pub(super) struct ClipboardThread {
     /// Whether text an owner marked a secret is read like any other:
     /// `--share-clipboard-secrets`.
     secrets: bool,
-    /// Set by [`ClipboardHandle::follow`]; see the module documentation.
-    wanted: Arc<AtomicBool>,
-    /// Whether the gate `wanted` opens has been acted on, so that the
-    /// owner is asked who it is once rather than on every wake.
+    /// The shares [`ClipboardHandle::follow`] counts; see the module
+    /// documentation.
+    followers: Arc<Followers>,
+    /// Whether a share being held has been acted on, so that the owner
+    /// is asked who it is once rather than on every wake.
     following: bool,
     published: watch::Sender<Option<Arc<str>>>,
     texts: Receiver<Arc<str>>,
@@ -593,7 +587,7 @@ pub(super) fn start_clipboard(
     let (published, changes) = watch::channel(None);
     let (texts, queued) = mpsc::channel();
     let (pokes, poked) = mpsc::channel();
-    let wanted = Arc::new(AtomicBool::new(false));
+    let followers = Arc::new(Followers::default());
     Ok(Started {
         thread: ClipboardThread {
             conn: conn.clone(),
@@ -601,7 +595,7 @@ pub(super) fn start_clipboard(
             atoms,
             chunk,
             secrets,
-            wanted: wanted.clone(),
+            followers: followers.clone(),
             following: false,
             published,
             texts: queued,
@@ -617,8 +611,7 @@ pub(super) fn start_clipboard(
             texts,
             pokes,
             changes,
-            wanted,
-            followers: Followers::default(),
+            followers,
             window,
         },
         timer: Timer {
@@ -753,16 +746,16 @@ impl ClipboardThread {
     /// event gave a time to ask at, and ownership may have changed any
     /// number of times while nothing was being followed.
     ///
-    /// The latch is set last, once there is a fetch under way or nothing
+    /// `following` is set last, once there is a fetch under way or nothing
     /// to fetch, and not on the way in. Every X call here is fallible
-    /// and the caller tolerates a failure, so a latch set first would
+    /// and the caller tolerates a failure, so a flag set first would
     /// leave andris following in name only: nothing read until the next
     /// ownership change, which a long-standing owner never makes. Set
     /// last, a tolerated failure is retried on the next wake instead,
     /// and the thread blocks on X events, so that is one round trip per
     /// wake rather than a spin.
     fn start_following(&mut self) -> Result<(), Fault> {
-        if self.following || !self.wanted.load(Ordering::Acquire) {
+        if self.following || !self.followers.held() {
             return Ok(());
         }
         let owner = xproto::get_selection_owner(&*self.conn, self.atoms.clipboard)?
@@ -793,7 +786,7 @@ impl ClipboardThread {
     /// fetch would have given it anyway, so the hand-over costs no
     /// round trip, and nothing was read in between.
     fn stop_following(&mut self) {
-        if !self.following || self.wanted.load(Ordering::Acquire) {
+        if !self.following || self.followers.held() {
             return;
         }
         debug!("the clipboard is shared with nobody now, so the desktop's is not read");

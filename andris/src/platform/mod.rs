@@ -795,10 +795,20 @@ impl Drop for ClipboardLease {
 
 /// The shares of the desktop's clipboard a [`Clipboard`] has handed out,
 /// so that it can start reading at the first and stop at the last.
+///
+/// Whether to read is [`Followers::held`], never a flag set alongside the
+/// count: a last share given up and a first one taken at the same moment
+/// would race to set such a flag, and could leave it saying nobody is
+/// asking while a client holds a share.
 #[derive(Debug, Default)]
 pub(crate) struct Followers(AtomicUsize);
 
 impl Followers {
+    /// Whether any share is held, which is whether to read.
+    pub(crate) fn held(&self) -> bool {
+        self.0.load(Ordering::Acquire) > 0
+    }
+
     /// Count one more share, and say whether it is the first.
     pub(crate) fn joined(&self) -> bool {
         self.0.fetch_add(1, Ordering::AcqRel) == 0
@@ -891,8 +901,29 @@ mod tests {
     #[test]
     fn the_first_share_counted_is_the_first_and_the_only_one_is_the_last() {
         let followers = Followers::default();
+        assert!(!followers.held(), "nothing is read before a share is taken");
         assert!(followers.joined(), "the first share starts the reading");
+        assert!(followers.held(), "a share taken is held");
         assert!(followers.left(), "the only share is the last to go");
+        assert!(
+            !followers.held(),
+            "nothing is read once the last share goes"
+        );
+    }
+
+    /// What the X11 thread acts on is the count, read when it wakes, so
+    /// a last share given up and a first taken before it wakes leave it
+    /// reading: there is no flag for the two to race to set.
+    #[test]
+    fn a_share_taken_as_the_last_goes_is_held() {
+        let followers = Followers::default();
+        assert!(followers.joined());
+        assert!(followers.left());
+        assert!(followers.joined());
+        assert!(
+            followers.held(),
+            "the client that took a share as another gave its own up is not read for"
+        );
     }
 
     #[test]

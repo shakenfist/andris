@@ -198,6 +198,7 @@ pub struct Stats {
     changed_area: AtomicU64,
     scrub_tiles: AtomicU64,
     ack_lag: Timing,
+    window_wait: Timing,
     ping: Timing,
     streams_created: AtomicU64,
     streams_destroyed: AtomicU64,
@@ -269,6 +270,13 @@ impl Stats {
     /// window to the `ACK` for it.
     pub fn ack_lag(&self, lag: Duration) {
         self.ack_lag.record(lag);
+    }
+
+    /// Record one wait for the ack window to open, from the moment a frame
+    /// or a refresh was due and the window was full to the `ACK` that let
+    /// it go. A refresh waiting on the window counts as well as a frame.
+    pub fn window_wait(&self, wait: Duration) {
+        self.window_wait.record(wait);
     }
 
     /// Record a `PING` round trip.
@@ -369,6 +377,7 @@ impl Stats {
             changed_area: self.changed_area.load(RELAXED),
             scrub_tiles: self.scrub_tiles.load(RELAXED),
             ack_lag: self.ack_lag.read(),
+            window_wait: self.window_wait.read(),
             ping: self.ping.read(),
             streams_created: self.streams_created.load(RELAXED),
             streams_destroyed: self.streams_destroyed.load(RELAXED),
@@ -429,6 +438,10 @@ pub struct StatsSnapshot {
     /// From sending the message that completes an ack window to its
     /// `ACK`.
     pub ack_lag: TimingSnapshot,
+    /// Times a due frame or refresh waited for the ack window to open,
+    /// and how long: the count is the episodes, the total the time spent
+    /// waiting.
+    pub window_wait: TimingSnapshot,
     /// `PING` round trips.
     pub ping: TimingSnapshot,
     /// Video streams started.
@@ -505,7 +518,7 @@ impl StatsSnapshot {
                 playback_bytes, captured_area, changed_area, scrub_tiles, streams_created,
                 streams_destroyed, stream_frames, stream_bytes, stream_server_drops, audio_frames,
                 audio_drops, audio_starts, audio_stops;
-            timings: capture, encode, ack_lag, ping, stream_encode, audio_encode;
+            timings: capture, encode, ack_lag, window_wait, ping, stream_encode, audio_encode;
             gauges: stream_target_bps
         )
     }
@@ -531,8 +544,9 @@ impl StatsSnapshot {
             "{:.1} fps ({} refreshes), draws lz4={} bitmap={} jpeg={}, display {:.0} kbit/s, \
              capture {} ms, encode {} ms, ack lag {} ms, ping {} ms, scrub tiles {}, \
              changed {} of captured, streams created={} destroyed={}, stream frames {} at \
-             {:.0} kbit/s, stream encode {} ms, server drops {}, stream target {}, audio frames {} \
-             at {:.0} kbit/s, opus encode {} ms, audio drops {}, audio starts={} stops={}",
+             {:.0} kbit/s, stream encode {} ms, server drops {}, \
+             window waits {} for {} ms, stream target {}, audio frames {} at {:.0} kbit/s, \
+             opus encode {} ms, audio drops {}, audio starts={} stops={}",
             (self.frames + self.refreshes) as f64 / secs,
             self.refreshes,
             self.lz4_draws,
@@ -551,6 +565,8 @@ impl StatsSnapshot {
             self.stream_bytes as f64 * 8.0 / 1000.0 / secs,
             self.stream_encode.mean_ms(),
             self.stream_server_drops,
+            self.window_wait.count,
+            self.window_wait.total.as_millis(),
             target,
             self.audio_frames,
             self.playback_bytes as f64 * 8.0 / 1000.0 / secs,
@@ -629,6 +645,7 @@ mod tests {
         "changed_area",
         "scrub_tiles",
         "ack_lag",
+        "window_wait",
         "ping",
         "streams_created",
         "streams_destroyed",
@@ -731,6 +748,7 @@ mod tests {
             changed_area = 300,
             scrub_tiles = 7,
             ack_lag = timing(3),
+            window_wait = timing(3),
             ping = timing(3),
             streams_created = 7,
             streams_destroyed = 7,
@@ -921,6 +939,32 @@ mod tests {
     }
 
     #[test]
+    fn window_waits_are_counted_and_summed_per_interval() {
+        let stats = Stats::default();
+        stats.window_wait(Duration::from_millis(40));
+        let first = stats.snapshot();
+        assert_eq!(first.window_wait.count, 1);
+        assert_eq!(first.window_wait.total, Duration::from_millis(40));
+        stats.window_wait(Duration::from_millis(250));
+        stats.window_wait(Duration::from_millis(100));
+        let total = stats.snapshot();
+        assert_eq!(total.window_wait.count, 3);
+        assert_eq!(total.window_wait.total, Duration::from_millis(390));
+        // The interval carries only what was waited since the last one,
+        // and the summary says so in its own words.
+        let delta = total.since(&first);
+        assert_eq!(delta.window_wait.count, 2);
+        assert_eq!(delta.window_wait.total, Duration::from_millis(350));
+        let line = delta.summary(Duration::from_secs(10));
+        assert!(line.contains("window waits 2 for 350 ms"), "{line}");
+        let line = total.summary(Duration::from_secs(10));
+        assert!(line.contains("window waits 3 for 390 ms"), "{line}");
+        // An interval with no waits says so rather than omitting it.
+        let line = total.since(&total).summary(Duration::from_secs(10));
+        assert!(line.contains("window waits 0 for 0 ms"), "{line}");
+    }
+
+    #[test]
     fn summary_formats_the_interval() {
         let line = busy().summary(Duration::from_secs(1));
         assert_eq!(
@@ -928,15 +972,17 @@ mod tests {
             "1.0 fps (0 refreshes), draws lz4=1 bitmap=0 jpeg=0, display 100 kbit/s, \
              capture 2.0 ms, encode 4.0 ms, ack lag 6.0 ms, ping 0.5 ms, scrub tiles 0, \
              changed 25.0% of captured, streams created=0 destroyed=0, stream frames 0 at \
-             0 kbit/s, stream encode - ms, server drops 0, stream target -, audio frames 0 at \
-             0 kbit/s, opus encode - ms, audio drops 0, audio starts=0 stops=0"
+             0 kbit/s, stream encode - ms, server drops 0, \
+             window waits 0 for 0 ms, stream target -, audio frames 0 at 0 kbit/s, \
+             opus encode - ms, audio drops 0, audio starts=0 stops=0"
         );
         let line = streaming().summary(Duration::from_secs(2));
         assert!(
             line.ends_with(
                 "streams created=1 destroyed=0, stream frames 2 at 100 kbit/s, \
-                 stream encode 3.0 ms, server drops 1, stream target 1500 kbit/s, audio frames 0 \
-                 at 0 kbit/s, opus encode - ms, audio drops 0, audio starts=0 stops=0"
+                 stream encode 3.0 ms, server drops 1, window waits 0 for 0 ms, \
+                 stream target 1500 kbit/s, audio frames 0 at 0 kbit/s, opus encode - ms, \
+                 audio drops 0, audio starts=0 stops=0"
             ),
             "{line}"
         );

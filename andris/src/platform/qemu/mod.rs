@@ -34,7 +34,11 @@
 //! platform's waits for qemu to close the display connection, which it
 //! does when it exits, and then sets the [`GoneSignal`]; another sends
 //! input. If attaching fails or times out, or the platform is dropped,
-//! that thread lets the connections go, so qemu drops the client.
+//! that thread lets the connections go, so qemu drops the client. A third,
+//! the lag watchdog ([`watch_lag`]), replaces the listener's connection
+//! when the listener falls behind, as the listener module's "Falling
+//! behind" section describes; it is the only thing that changes a
+//! connection after attaching.
 
 mod framebuffer;
 mod input;
@@ -57,12 +61,13 @@ compile_error!("the qemu platform reads qemu's pixel formats as little-endian");
 use std::os::fd::AsFd;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use qemu_display::{ConsoleProxy, KeyboardProxy, MouseProxy};
-use tracing::{debug, info};
+use tracing::{debug, info, warn};
 use zbus::Fd;
 use zbus::proxy::CacheProperties;
 
@@ -85,6 +90,16 @@ pub const ATTACH_TIMEOUT: Duration = Duration::from_secs(10);
 /// the input thread for ever.
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// How often the lag watchdog asks whether the listener is behind. Well
+/// inside `BEHIND_WINDOW`, so that a window the listener spent saturated
+/// is noticed within a fraction of it, and cheap: it reads one mutex.
+const LAG_CHECK_INTERVAL: Duration = Duration::from_millis(250);
+
+/// The least time between two re-registrations of the listener. Each
+/// costs the guest a stall, so a listener that goes on falling behind
+/// pays one stall an interval rather than one a check.
+const REREGISTER_INTERVAL: Duration = Duration::from_secs(10);
+
 /// The name the display socket is passed to qemu under.
 const DISPLAY_FD_NAME: &str = "andris-dbus-display";
 
@@ -101,6 +116,8 @@ pub struct QemuPlatform {
     /// Keeps the platform's thread waiting on the display connection;
     /// see [`QemuPlatform::start`].
     _keep: tokio::sync::oneshot::Sender<()>,
+    /// Keeps the lag watchdog running; see [`watch_lag`].
+    _watchdog: Sender<()>,
 }
 
 impl QemuPlatform {
@@ -167,8 +184,9 @@ impl QemuPlatform {
                 },
             )
             .context("starting the qemu platform's thread")?;
-        // Every step of attaching is bounded but the D-Bus handshakes, which
-        // a qemu that stops answering could hold for ever.
+        // Every step of attaching is bounded but the display connection's
+        // D-Bus handshake, which a qemu that stops answering could hold for
+        // ever.
         let (connections, devices) = match attached.recv_timeout(ATTACH_TIMEOUT * 3) {
             Ok(result) => result?,
             Err(_) => bail!(
@@ -178,6 +196,18 @@ impl QemuPlatform {
         };
         let size = shared.wait_for_screen(ATTACH_TIMEOUT)?;
         let input = InputQueue::start(devices, shared.clone())?;
+        let (watchdog, stop) = std::sync::mpsc::channel();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .context("starting the qemu platform's lag watchdog's runtime")?;
+        let display = connections.display.clone();
+        let watched = shared.clone();
+        let listener = connections.listener.clone();
+        std::thread::Builder::new()
+            .name("andris-qemu-lag".to_string())
+            .spawn(move || watch_lag(&runtime, &display, &watched, &listener, &stop))
+            .context("starting the qemu platform's lag watchdog")?;
         info!("attached to qemu's D-Bus display; the guest's screen is {size}");
         Ok(Arc::new(Self {
             shared,
@@ -185,6 +215,7 @@ impl QemuPlatform {
             input,
             _connections: connections,
             _keep: keep,
+            _watchdog: watchdog,
         }))
     }
 
@@ -214,7 +245,198 @@ impl QemuPlatform {
 /// and the listener's.
 struct Connections {
     display: zbus::Connection,
-    _listener: zbus::Connection,
+    /// The listener's connection, in a slot so that [`watch_lag`] can put
+    /// a fresh one in it. The attachment holds the slot, so dropping the
+    /// platform still drops whichever connection is in it, and qemu lets
+    /// the listener go.
+    listener: ListenerSlot,
+}
+
+/// Where the listener's connection lives: shared between the attachment
+/// that holds it open and the watchdog that replaces it.
+type ListenerSlot = Arc<Mutex<Option<zbus::Connection>>>;
+
+/// Register a listener feeding `shared` with the first console on
+/// `display`, and serve it. Gives up after [`ATTACH_TIMEOUT`], so it must
+/// run inside a tokio runtime, for the timer.
+///
+/// qemu answers `RegisterListener` before it opens the listener's
+/// connection, and then waits, main loop held, for the handshake that
+/// building the connection makes; both interfaces are served from the
+/// start, since qemu asks for the shared screen at once. Nothing bounds
+/// that handshake but the timeout here, and a qemu that answered and then
+/// never finished it would otherwise hold the caller for ever.
+///
+/// The listener is built for a fresh registration, which from here on is
+/// the one whose writes `shared` applies, so that the listener being
+/// replaced cannot write over the fresh one's screen. A registration
+/// that fails is handed back before this returns; one that succeeds is
+/// the caller's, which must [`Shared::serve_again`] what it replaced if
+/// it does not put the connection in front of qemu.
+async fn register(display: &zbus::Connection, shared: &Arc<Shared>) -> Result<zbus::Connection> {
+    let replaced = shared.served();
+    let registration = shared.serve_next();
+    let registering = async {
+        let console = ConsoleProxy::builder(display)
+            .path(CONSOLE_PATH)
+            .cache_properties(CacheProperties::No)
+            .build()
+            .await
+            .context("finding qemu's first console")?;
+        let (listener, theirs) = UnixStream::pair().context("making the listener's socket")?;
+        console
+            .register_listener(Fd::from(&theirs))
+            .await
+            .context("registering andris's display listener with qemu")?;
+        drop(theirs);
+        zbus::connection::Builder::unix_stream(listener)
+            .p2p()
+            .serve_at(LISTENER_PATH, Listener::new(shared.clone(), registration))
+            .serve_at(
+                LISTENER_PATH,
+                MapListener::new(shared.clone(), registration),
+            )
+            .build()
+            .await
+            .context("serving andris's display listener to qemu")
+    };
+    let registered = tokio::time::timeout(ATTACH_TIMEOUT, registering)
+        .await
+        .with_context(|| {
+            format!(
+                "qemu did not take andris's display listener within {}s",
+                ATTACH_TIMEOUT.as_secs()
+            )
+        })
+        .and_then(|registered| registered);
+    if registered.is_err() {
+        // Nothing was ever built for this registration, so the listener
+        // it would have replaced is still the one qemu has: its writes
+        // must be applied again, or the picture freezes.
+        shared.serve_again(replaced);
+    }
+    registered
+}
+
+/// Re-register the listener whenever it falls behind, so that qemu lets
+/// go of the display messages it queued for a listener that was not
+/// draining them. Runs on a thread of its own until the platform is
+/// dropped.
+///
+/// Registering before dropping leaves qemu with two listeners for an
+/// instant rather than none, and the one being replaced goes on draining
+/// the queue qemu built for it. Both feed the same `Shared`, so which of
+/// them it applies the writes of is decided by registration, as the
+/// listener module's "One registration at a time" describes: only the
+/// fresh one's. The old connection going then takes its queue with it,
+/// and the new registration brings a fresh `ScanoutMap` or `Scanout`, so
+/// a copy the old listener was cancelled part way through does not leave
+/// the screen half old: it is replaced whole.
+///
+/// Dropping the old registration's writes costs the client nothing it
+/// does not get back: it is the fresh registration's whole screen that
+/// replaces them, and if registering fails the old one is served again.
+/// Each write asks whether its registration is the served one while
+/// holding the lock it writes under, which is a lock the fresh
+/// registration's first screen takes too. A write that gets past that
+/// question asked it before the answer changed, and so before the fresh
+/// listener existed; the fresh screen therefore lands after it and
+/// replaces it whole. Nothing of a replaced registration can land on
+/// top of the fresh one's screen.
+///
+/// A re-registration costs the guest a stall, since qemu holds its main
+/// loop for that `ScanoutMap`, so [`REREGISTER_INTERVAL`] bounds how
+/// often one can happen. A guest that andris simply cannot keep up with
+/// therefore pays a stall every interval, for as long as it keeps that
+/// up, and says so in the log each time. That is the trade this makes: a
+/// brief, bounded and visible cost to andris's own client, against
+/// unbounded growth in another process that no limit of andris's reaches.
+///
+/// Only the saturation test is acted on promptly. A listener stuck inside
+/// one copy holds up the fresh registration too, so it is replaced only
+/// once that copy ends, or not at all if it outlasts [`ATTACH_TIMEOUT`],
+/// and qemu's queue grows meanwhile. Worse, if the stall is inside
+/// `ScanoutMap` or `UpdateMap` it holds the mapping the fresh listener's
+/// own `ScanoutMap` needs, and qemu waits for that one with its main
+/// loop held: the guest is stopped, not merely queuing, until the stall
+/// ends. That case is a lock andris is waiting on or a thread the host
+/// took away, and the warning is there to point at it rather than at a
+/// slow screen. A copy that outlives the re-registration is not
+/// re-registered for again, since the next fresh listener would wait on
+/// the same thing, but is warned about once an interval for as long as
+/// it lasts.
+fn watch_lag(
+    runtime: &tokio::runtime::Runtime,
+    display: &zbus::Connection,
+    shared: &Arc<Shared>,
+    listener: &ListenerSlot,
+    stop: &Receiver<()>,
+) {
+    // `stop` is never sent on: it carries no message, only the platform's
+    // lifetime. Its timeout is the poll interval, and its disconnection
+    // -- the platform dropping the sender -- ends the watchdog at the
+    // next check. A registration in flight is not interrupted by it, so
+    // a platform dropped during one holds the connections, and qemu the
+    // client, until it finishes or ATTACH_TIMEOUT ends it.
+    while stop.recv_timeout(LAG_CHECK_INTERVAL) == Err(RecvTimeoutError::Timeout) {
+        let Some(why) = shared.behind() else {
+            if let Some(stuck) = shared.stuck() {
+                warn!(
+                    "andris's display listener is still stuck in one copy, after {}ms; \
+                     re-registering again cannot help until it ends",
+                    stuck.as_millis()
+                );
+                if stop.recv_timeout(REREGISTER_INTERVAL) != Err(RecvTimeoutError::Timeout) {
+                    return;
+                }
+            }
+            continue;
+        };
+        warn!(
+            "andris is not keeping up with qemu's display updates ({why}); re-registering the \
+             listener so that qemu drops what it has queued for the old one"
+        );
+        let replaced = shared.served();
+        let registered = runtime.block_on(register(display, shared));
+        // Registering can take up to ATTACH_TIMEOUT, and a platform
+        // dropped meanwhile must not have a listener put back.
+        if stop.try_recv() == Err(TryRecvError::Disconnected) {
+            return;
+        }
+        match registered {
+            // Putting the fresh connection in the slot drops the old one,
+            // which is what frees qemu's queue. The fresh registration is
+            // already the one whose writes are applied.
+            Ok(fresh) => match listener.lock() {
+                Ok(mut held) => {
+                    *held = Some(fresh);
+                    info!("re-registered andris's display listener with qemu");
+                }
+                Err(_) => {
+                    // The fresh connection is dropped with `fresh`, so
+                    // the listener in the slot is qemu's only one and
+                    // must be the one written from again.
+                    shared.serve_again(replaced);
+                    warn!(
+                        "cannot replace andris's display listener, as its slot's lock is poisoned, \
+                         so qemu's queue stays"
+                    );
+                }
+            },
+            // `register` has already handed the old registration back.
+            Err(error) => warn!(
+                "cannot re-register andris's display listener, so qemu's queue stays: {error:#}"
+            ),
+        }
+        // Whichever listener is serving, it is judged from the moment it
+        // took over and not on the stall that brought us here, which
+        // `register` or `serve_again` has just seen to. Wait out the
+        // interval, so that a guest andris cannot keep up with pays one
+        // stall an interval rather than one a check.
+        if stop.recv_timeout(REREGISTER_INTERVAL) != Err(RecvTimeoutError::Timeout) {
+            return;
+        }
+    }
 }
 
 /// Open qemu's D-Bus display on `display`, as the module describes, and
@@ -234,12 +456,6 @@ fn attach(display: UnixStream, shared: &Arc<Shared>) -> Result<(Connections, Dev
             .build()
             .await
             .context("opening qemu's D-Bus display")?;
-        let console = ConsoleProxy::builder(&display)
-            .path(CONSOLE_PATH)
-            .cache_properties(CacheProperties::No)
-            .build()
-            .await
-            .context("finding qemu's first console")?;
         let devices = Devices {
             keyboard: KeyboardProxy::builder(&display)
                 .path(CONSOLE_PATH)
@@ -255,26 +471,10 @@ fn attach(display: UnixStream, shared: &Arc<Shared>) -> Result<(Connections, Dev
                 .context("finding the first console's mouse")?,
         };
 
-        // qemu answers RegisterListener before it opens the listener's
-        // connection, and then waits, main loop held, for the handshake
-        // that building the connection makes; both interfaces are served
-        // from the start, since qemu asks for the shared screen at once.
-        let (listener, theirs) = UnixStream::pair().context("making the listener's socket")?;
-        console
-            .register_listener(Fd::from(&theirs))
-            .await
-            .context("registering andris's display listener with qemu")?;
-        drop(theirs);
-        let listener = zbus::connection::Builder::unix_stream(listener)
-            .p2p()
-            .serve_at(LISTENER_PATH, Listener::new(shared.clone()))
-            .serve_at(LISTENER_PATH, MapListener::new(shared.clone()))
-            .build()
-            .await
-            .context("serving andris's display listener to qemu")?;
+        let listener = register(&display, shared).await?;
         let connections = Connections {
             display,
-            _listener: listener,
+            listener: Arc::new(Mutex::new(Some(listener))),
         };
         anyhow::Ok((connections, devices))
     })

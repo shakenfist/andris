@@ -9,6 +9,7 @@ use std::sync::mpsc::{self, Receiver};
 
 use zbus::fdo;
 
+use super::listener::STALLED;
 use super::*;
 use crate::platform::{Button, EvdevCode};
 
@@ -46,6 +47,19 @@ impl FakeConsole {
             .map_err(|error| fdo::Error::Failed(error.to_string()))?;
         let _ = self.listeners.send(listener);
         Ok(())
+    }
+}
+
+/// `org.qemu.Display1.Console` that refuses every listener, for the
+/// path where registering fails. The refusal comes back at once, where
+/// a console that simply never answered would cost the test
+/// [`CALL_TIMEOUT`]; `register` takes the same path either way.
+struct RefusingConsole;
+
+#[zbus::interface(name = "org.qemu.Display1.Console")]
+impl RefusingConsole {
+    async fn register_listener(&self, _listener: Fd<'_>) -> fdo::Result<()> {
+        Err(fdo::Error::Failed("this console takes no listeners".into()))
     }
 }
 
@@ -512,5 +526,220 @@ fn a_fake_qemu_shares_its_screen_and_takes_input() {
         let why = tokio::time::timeout(WAIT, gone.wait()).await.unwrap();
         assert!(why.contains("closed"), "{why}");
         assert!(crate::platform::is_gone(&damage.take().unwrap_err()));
+    });
+}
+
+/// A listener that stops draining is re-registered, and the connection
+/// qemu had been queueing for is dropped.
+///
+/// The stall is a held screen lock rather than a slow copy, because a
+/// test cannot make a copy slow reliably; what the watchdog measures is
+/// the same either way -- time inside a screen handler.
+#[test]
+fn a_stalled_listener_is_re_registered() {
+    let (ours, theirs) = UnixStream::pair().unwrap();
+    let (listener_sender, listeners) = mpsc::channel();
+    let (call_sender, _calls) = mpsc::channel();
+    let connecting = std::thread::spawn(move || QemuPlatform::from_display(ours));
+
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async move {
+        let _display = zbus::connection::Builder::unix_stream(theirs)
+            .server(zbus::Guid::generate())
+            .p2p()
+            .serve_at(
+                CONSOLE_PATH,
+                FakeConsole {
+                    listeners: listener_sender,
+                },
+            )
+            .serve_at(
+                CONSOLE_PATH,
+                FakeKeyboard {
+                    calls: call_sender.clone(),
+                },
+            )
+            .serve_at(CONSOLE_PATH, FakeMouse { calls: call_sender })
+            .build()
+            .await
+            .unwrap();
+
+        // Serve the first listener and share a screen, so that attaching
+        // finishes and the platform exists.
+        let first = listeners.recv_timeout(WAIT).unwrap();
+        let first = zbus::connection::Builder::unix_stream(UnixStream::from(first))
+            .server(zbus::Guid::generate())
+            .p2p()
+            .build()
+            .await
+            .unwrap();
+        let map = QemuMapProxy::builder(&first)
+            .cache_properties(CacheProperties::No)
+            .build()
+            .await
+            .unwrap();
+        let screen = tempfile::tempfile().unwrap();
+        screen.set_len(u64::from(STRIDE * HEIGHT)).unwrap();
+        paint(&screen, Rectangle::new(0, 0, WIDTH, HEIGHT), 1);
+        map.scanout_map(Fd::from(&screen), 0, WIDTH, HEIGHT, STRIDE, X8R8G8B8)
+            .await
+            .unwrap();
+        let platform = connecting.join().unwrap().unwrap();
+
+        // Stall the listener: the update's handler blocks on the screen
+        // for as long as the lock is held. A thread of its own holds it,
+        // rather than this task, so that no guard is held across an
+        // await -- and it lets go after a fixed time rather than when
+        // this test says so. The difference matters: a handler blocked
+        // in the connection's one handler slot drains nothing, so andris
+        // cannot finish registering a fresh listener until the block
+        // ends, and a test that waited for the re-registration before
+        // letting go would be waiting on itself. The time is several
+        // STALLEDs, so that the watchdog has seconds to see the stall
+        // rather than one poll, which a slow CI runner could miss.
+        //
+        // The update is spawned, since qemu does not wait for an
+        // UpdateMap and nor can this test.
+        let registration = platform.shared.served();
+        let shared = platform.shared.clone();
+        let (holding, held) = mpsc::channel();
+        let holder = std::thread::spawn(move || {
+            let _screen = shared.screen().unwrap();
+            holding.send(()).unwrap();
+            std::thread::sleep(STALLED * 4);
+        });
+        held.recv_timeout(WAIT).unwrap();
+        let stalling = tokio::spawn(async move {
+            let _ = map.update_map(0, 0, WIDTH as i32, HEIGHT as i32).await;
+        });
+
+        // The watchdog notices and registers a second listener. Serving
+        // it is what lets andris finish registering and drop the first.
+        let second = listeners
+            .recv_timeout(WAIT)
+            .expect("the watchdog did not re-register the listener");
+        let second = zbus::connection::Builder::unix_stream(UnixStream::from(second))
+            .server(zbus::Guid::generate())
+            .p2p()
+            .build()
+            .await
+            .unwrap();
+
+        // The fresh listener is a registration of its own, which is what
+        // keeps the old one, still draining its queue, from writing over
+        // the screen the fresh one is about to be given.
+        assert_ne!(
+            platform.shared.served(),
+            registration,
+            "the fresh listener was not a registration of its own"
+        );
+
+        // andris drops the first connection, which is the whole point:
+        // whatever qemu had queued for it goes with it.
+        tokio::time::timeout(WAIT, first.closed())
+            .await
+            .expect("the stalled listener's connection was not dropped");
+
+        // The fresh listener feeds the same screen: let the stalled copy
+        // finish, then send a scanout on the new connection only.
+        holder.join().unwrap();
+        tokio::time::timeout(WAIT, stalling).await.unwrap().unwrap();
+        let map = QemuMapProxy::builder(&second)
+            .cache_properties(CacheProperties::No)
+            .build()
+            .await
+            .unwrap();
+        paint(&screen, Rectangle::new(0, 0, WIDTH, HEIGHT), 9);
+        map.scanout_map(Fd::from(&screen), 0, WIDTH, HEIGHT, STRIDE, X8R8G8B8)
+            .await
+            .unwrap();
+        let [b, g, r, _] = bgrx(3, 4, 9);
+        assert_eq!(captured(&platform, 3, 4), [b, g, r, 0]);
+    });
+}
+
+/// A qemu that takes the listener's socket and never finishes the
+/// handshake on it is given up on after [`ATTACH_TIMEOUT`]. The watchdog
+/// registers through the same code, and without the bound would wait for
+/// ever, keeping the display connection open after the platform went.
+#[test]
+fn a_listener_handshake_qemu_never_finishes_is_given_up_on() {
+    let (ours, theirs) = UnixStream::pair().unwrap();
+    let (listener_sender, listeners) = mpsc::channel();
+    let (call_sender, _calls) = mpsc::channel();
+    let started = std::time::Instant::now();
+    let connecting = std::thread::spawn(move || QemuPlatform::from_display(ours));
+
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async move {
+        let _display = zbus::connection::Builder::unix_stream(theirs)
+            .server(zbus::Guid::generate())
+            .p2p()
+            .serve_at(
+                CONSOLE_PATH,
+                FakeConsole {
+                    listeners: listener_sender,
+                },
+            )
+            .serve_at(
+                CONSOLE_PATH,
+                FakeKeyboard {
+                    calls: call_sender.clone(),
+                },
+            )
+            .serve_at(CONSOLE_PATH, FakeMouse { calls: call_sender })
+            .build()
+            .await
+            .unwrap();
+        // Held open, and never answered on.
+        let _listener = listeners.recv_timeout(WAIT).unwrap();
+        let Err(error) = connecting.join().unwrap() else {
+            panic!("attached through a listener qemu never served");
+        };
+        assert!(
+            started.elapsed() < ATTACH_TIMEOUT * 2,
+            "gave up only after {:?}: {error:#}",
+            started.elapsed()
+        );
+    });
+}
+
+/// Registering that fails hands the old registration back, so that the
+/// listener andris still has goes on writing: it is the only one qemu
+/// has, and a watchdog that muted it would freeze the picture for good.
+///
+/// The two ends of the socket pair are built together rather than one
+/// after the other: building either waits on the D-Bus handshake with
+/// the other, so awaiting the first before the second exists waits for a
+/// peer that is not there yet, and no timeout in `register` is reached
+/// because the call that would start it has not been made.
+#[test]
+fn a_registration_that_fails_hands_the_old_one_back() {
+    let (ours, theirs) = UnixStream::pair().unwrap();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async move {
+        let (qemu, display) = tokio::join!(
+            zbus::connection::Builder::unix_stream(theirs)
+                .server(zbus::Guid::generate())
+                .p2p()
+                .serve_at(CONSOLE_PATH, RefusingConsole)
+                .build(),
+            zbus::connection::Builder::unix_stream(ours)
+                .p2p()
+                .method_timeout(CALL_TIMEOUT)
+                .build(),
+        );
+        let _qemu = qemu.unwrap();
+        let display = display.unwrap();
+
+        let shared = Arc::new(Shared::new());
+        let serving = shared.serve_next();
+        let error = register(&display, &shared).await.unwrap_err();
+        assert!(format!("{error:#}").contains("registering"), "{error:#}");
+        assert_eq!(
+            shared.served(),
+            serving,
+            "the only listener qemu has was left muted"
+        );
     });
 }

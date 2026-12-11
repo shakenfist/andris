@@ -527,6 +527,53 @@ standalone attempts and has not recurred in the runs since the
 teardown began stopping the workload first, which leaves the clients
 idle rather than mid-frame. If it returns it belongs near ryll#810.
 
+### Step 4c, 2026-12-11 (AEDT)
+
+The two-client lane is step 10b of `scripts/e2e.sh`, reusing the
+first andris at its shipped default of three clients rather than
+starting a third instance. The `10b` label breaks the script's
+numbering, which was left alone: renumbering every later section
+would have churned the diff for nothing.
+
+Two scripts grew beyond the brief, both necessarily. The driver
+gained a `--shared frames|resize|toggle` mode, because it had no
+frames-only mode and every existing mode wants a keylog. The
+keylogger gained a `y` key that flips a second square between two
+colours: the existing `x` paints the same colour however often it is
+pressed, and earlier clients in the same run have already pressed
+it, so it cannot prove that a *new* frame arrived. Proving the
+survivor still receives frames after the other client leaves needs a
+change that is visible, which is the point of the lane.
+
+The lane proved the three things in-process tests could not, against
+a real X server: a periodic metrics line reporting `clients 2`; a
+resize from one client refused with only that client told, the
+desktop keeping 1024x768; and the survivor's square changing colour
+after the first client left. It also confirmed step 4a's drop-order
+invariant in a live run rather than a unit test -- the first
+client's own last line reads `clients 2`, because the count includes
+the session that is ending.
+
+Metrics-line assertions are anchored on the field each one needs and
+what follows it: `clients N` followed by a space or end of field for
+a periodic line, and `clients N; M kB written in all` for a last
+line. Nothing relies on either line ending where it does, which is
+the mistake step 4a made. `EXTRA_LOGS` needed no change: the drivers
+are started through the library's `start`, so `cleanup` already
+dumps their logs with the other processes'.
+
+### Reordering, 2026-12-11 (AEDT)
+
+The operator was asked, after step 4b found the ceiling tracks how
+much of the desktop is changing rather than which encoder runs, how
+to resolve decision 4 being silent about the workload. **His answer:
+the dogfood anchor run moves ahead of step 4d and chooses the
+workload, and decision 4 is sharpened to apply its threshold at the
+workload matching the real desktop's measured change rate.** He also
+agreed to the anchor run proceeding immediately. So the step order
+is now 4a, 4b, 4c, the anchor run, 4d, 4e, and step 4d's brief
+measures the workload the anchor selects rather than a default.
+
 ## Risks and mitigations
 
 | Risk | Mitigation |

@@ -310,6 +310,120 @@ if ! echo "$line" | grep 'streams created=0 ' >/dev/null || ! echo "$line" | gre
 fi
 say "the --no-h264 session's metrics: ${line#*: }"
 
+# 10b. Two clients at once, against the first andris, which runs the
+# shipped default of three and so admits both. Each client has a control
+# socket of its own, and a driver of its own, run at the same time.
+#
+# The metrics lines are matched on the one field each assertion needs
+# and what follows it: a periodic line has `clients N` and then at most
+# a session=ID field, and a session's last line has `clients N; M kB
+# written in all` before the fields that name the session. Fields have
+# been appended to both before, so nothing else on either is relied on.
+count_session_ends() {
+    plain "$work/andris.log" | grep -c 'session ends after'
+}
+session_ends_are() {
+    [ "$(count_session_ends)" -eq "$1" ]
+}
+two_clients_live() {
+    plain "$work/andris.log" | grep 'metrics: ' | grep -E 'clients 2( |$)'
+}
+# shared_driver NAME CLIENT PHASE: start a driver for one of the two
+# clients, which prints its checks to $work/NAME.log.
+shared_driver() {
+    local name=$1 client=$2 phase=$3
+    start "$name" python3 "$here/e2e-drive.py" --socket "$work/ryll-$client.sock" --display "$X_DISPLAY" \
+        --andris-log "$work/andris.log" --ryll-log "$work/ryll-$client.log" --work "$work" --shared "$phase" \
+        --watch "andris=${pids[andris]}" --watch "ryll-$client=${pids[ryll-$client]}"
+}
+# driver_passed NAME: wait for the driver to exit, show what it said, and
+# fail the run unless it exited zero.
+driver_passed() {
+    local name=$1 rc=0
+    wait "${pids[$name]}" || rc=$?
+    cat "$work/$name.log"
+    if [ "$rc" -ne 0 ]; then
+        say "FAIL: the $name driver exited $rc"
+        exit 1
+    fi
+}
+
+start ryll-a env NO_COLOR=1 PULSE_SERVER="$no_sound_server" "$RYLL" --headless --file "$work/andris.vv" \
+    --control-socket "$work/ryll-a.sock" --verbose
+start ryll-b env NO_COLOR=1 PULSE_SERVER="$no_sound_server" "$RYLL" --headless --file "$work/andris.vv" \
+    --control-socket "$work/ryll-b.sock" --verbose
+shared_driver drive-shared-a a frames
+shared_driver drive-shared-b b frames
+driver_passed drive-shared-a
+driver_passed drive-shared-b
+say "both clients received frames"
+
+# Both sessions are live, from andris's own count: a periodic line that
+# says so. Two processes existing proves nothing: a second client that
+# replaced the first would leave one session.
+wait_until "$STOP_BOUND" andris "a metrics line with two clients live" two_clients_live
+if [ "$(count_session_ends)" -ne 2 ]; then
+    say "FAIL: a session ended while two clients were meant to be live"
+    exit 1
+fi
+
+# The desktop is shared, so a resize is refused, and the client that
+# asked is told why; the other is not.
+shared_driver drive-shared-resize a resize
+driver_passed drive-shared-resize
+if [ "$(plain "$work/ryll-a.log" | grep -c 'main: server notify (warn): .*size is fixed')" -ne 1 ]; then
+    say "FAIL: the client that asked for a resize was not told once that the size is fixed"
+    exit 1
+fi
+if plain "$work/ryll-b.log" | grep 'main: server notify (warn)' >/dev/null; then
+    say "FAIL: the client that asked for nothing was told something"
+    exit 1
+fi
+if [ "$(plain "$work/andris.log" | grep -c 'clients hold the desktop, so it keeps its size')" -ne 1 ]; then
+    say "FAIL: andris did not log one refusal of a resize on a shared desktop"
+    exit 1
+fi
+if ! xdpyinfo -display "$X_DISPLAY" | grep -E "dimensions: +${GEOMETRY} pixels" >/dev/null; then
+    say "FAIL: the desktop changed size while two clients held it"
+    exit 1
+fi
+say "the resize was refused, only its client was told, and the desktop kept its ${GEOMETRY} size"
+
+# The first client leaves. Its last line counts itself, so it says two
+# were live when it went.
+stop ryll-a INT
+wait_until "$STOP_BOUND" andris "the first of the two clients' metrics line" \
+    session_ends_are 3
+line=$(last_session_end)
+if ! echo "$line" | grep 'clients 2; [0-9]* kB written in all' >/dev/null; then
+    say "FAIL: the session that ended first did not see two clients live: $line"
+    exit 1
+fi
+say "the first of the two clients ended with two live: ${line#*: }"
+
+# The second keeps its session, and goes on receiving frames: the toggled
+# square changes on its surface, which only a frame sent since the key
+# was pressed can do.
+shared_driver drive-shared-toggle b toggle
+driver_passed drive-shared-toggle
+if [ "$(count_session_ends)" -ne 3 ]; then
+    say "FAIL: the second client's session ended when the first left"
+    exit 1
+fi
+stop ryll-b INT
+wait_until "$STOP_BOUND" andris "the second of the two clients' metrics line" \
+    session_ends_are 4
+line=$(last_session_end)
+if ! echo "$line" | grep 'clients 1; [0-9]* kB written in all' >/dev/null; then
+    say "FAIL: the session that ended last did not see itself alone: $line"
+    exit 1
+fi
+if plain "$work/andris.log" | grep 'session ends after' | tail -n2 | grep 'replaced_by' >/dev/null; then
+    say "FAIL: one of the two clients' sessions was replaced rather than ending"
+    exit 1
+fi
+say "the second of the two clients ended alone: ${line#*: }"
+
 # 11. An andris without audio, alongside the first on another port: a
 # ryll connected to it gets no playback channel. The driver checks ryll's
 # stats, and ryll's log must show none offered and none linked.

@@ -144,6 +144,19 @@ then watches the same picture for five seconds: it must see no stream
 created, and andris's session-end line for it must count JPEG draws
 and no stream.
 
+Two clients then hold the desktop at once, against the same andris,
+which runs the shipped default of three clients: the only place in the
+suite where two do. Each has its own control socket and its own driver,
+and the two drivers run together. Both must receive a frame; andris's
+own `clients` count must reach two on a metrics line, which a second
+client replacing the first would not give; a resize from one is
+refused, only that client is told the size is fixed, and the desktop
+keeps its size. When the first client stops, its last metrics line
+must still count two live, and the second must keep its session and
+receive a frame sent after the first left, a change to a square the
+keylogger flips with each press of `y`. Its own last line then counts
+one, and neither session may have been replaced.
+
 **Audio.** Before andris starts, the script runs an unprivileged
 PulseAudio daemon whose only sink, so its default, is a null sink at
 48 kHz, and exports `PULSE_SERVER` naming its socket. Andris, `pacat`

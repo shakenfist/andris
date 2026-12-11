@@ -50,6 +50,19 @@ impl FakeConsole {
     }
 }
 
+/// `org.qemu.Display1.Console` that refuses every listener, for the
+/// path where registering fails. The refusal comes back at once, where
+/// a console that simply never answered would cost the test
+/// [`CALL_TIMEOUT`]; `register` takes the same path either way.
+struct RefusingConsole;
+
+#[zbus::interface(name = "org.qemu.Display1.Console")]
+impl RefusingConsole {
+    async fn register_listener(&self, _listener: Fd<'_>) -> fdo::Result<()> {
+        Err(fdo::Error::Failed("this console takes no listeners".into()))
+    }
+}
+
 /// `org.qemu.Display1.Keyboard`, with Caps Lock and Num Lock on.
 struct FakeKeyboard {
     calls: mpsc::Sender<Call>,
@@ -587,6 +600,7 @@ fn a_stalled_listener_is_re_registered() {
         //
         // The update is spawned, since qemu does not wait for an
         // UpdateMap and nor can this test.
+        let registration = platform.shared.served();
         let shared = platform.shared.clone();
         let (holding, held) = mpsc::channel();
         let holder = std::thread::spawn(move || {
@@ -610,6 +624,15 @@ fn a_stalled_listener_is_re_registered() {
             .build()
             .await
             .unwrap();
+
+        // The fresh listener is a registration of its own, which is what
+        // keeps the old one, still draining its queue, from writing over
+        // the screen the fresh one is about to be given.
+        assert_ne!(
+            platform.shared.served(),
+            registration,
+            "the fresh listener was not a registration of its own"
+        );
 
         // andris drops the first connection, which is the whole point:
         // whatever qemu had queued for it goes with it.
@@ -677,6 +700,46 @@ fn a_listener_handshake_qemu_never_finishes_is_given_up_on() {
             started.elapsed() < ATTACH_TIMEOUT * 2,
             "gave up only after {:?}: {error:#}",
             started.elapsed()
+        );
+    });
+}
+
+/// Registering that fails hands the old registration back, so that the
+/// listener andris still has goes on writing: it is the only one qemu
+/// has, and a watchdog that muted it would freeze the picture for good.
+///
+/// The two ends of the socket pair are built together rather than one
+/// after the other: building either waits on the D-Bus handshake with
+/// the other, so awaiting the first before the second exists waits for a
+/// peer that is not there yet, and no timeout in `register` is reached
+/// because the call that would start it has not been made.
+#[test]
+fn a_registration_that_fails_hands_the_old_one_back() {
+    let (ours, theirs) = UnixStream::pair().unwrap();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async move {
+        let (qemu, display) = tokio::join!(
+            zbus::connection::Builder::unix_stream(theirs)
+                .server(zbus::Guid::generate())
+                .p2p()
+                .serve_at(CONSOLE_PATH, RefusingConsole)
+                .build(),
+            zbus::connection::Builder::unix_stream(ours)
+                .p2p()
+                .method_timeout(CALL_TIMEOUT)
+                .build(),
+        );
+        let _qemu = qemu.unwrap();
+        let display = display.unwrap();
+
+        let shared = Arc::new(Shared::new());
+        let serving = shared.serve_next();
+        let error = register(&display, &shared).await.unwrap_err();
+        assert!(format!("{error:#}").contains("registering"), "{error:#}");
+        assert_eq!(
+            shared.served(),
+            serving,
+            "the only listener qemu has was left muted"
         );
     });
 }

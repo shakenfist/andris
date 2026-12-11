@@ -753,7 +753,10 @@ Built only with the `qemu` cargo feature. Read `mod.rs` first.
 listener's), and the seams over what the listener keeps. Look at
 `register()`: qemu answers `RegisterListener` before it opens the
 listener's connection, and both listener interfaces must be served from
-the start, since qemu asks for the shared screen at once. Look at
+the start, since qemu asks for the shared screen at once. It also takes
+a registration of its own before the handshake, and hands the old one
+back if registering fails, since the listener andris still has is then
+the only one qemu has. Look at
 `start()`: QMP is closed once qemu has the display socket, and qemu's
 exit is seen when it closes the display connection, which the platform's
 thread waits for; that thread lets the connections go if attaching
@@ -784,10 +787,17 @@ running for a second. Each screen handler holds a `Busy` guard for its
 whole scope, so that one leaving early cannot leave the listener marked
 busy. `Lag` keeps every running copy, since two connections are served
 for an instant after a re-registration, but `Lag::behind()` and
-`Lag::finished()` ignore a copy from before the record began, which is
-how a replaced listener's stall stays out of its replacement's verdict;
-`Lag::stuck()` reports such a copy that has still not ended, so that the
-watchdog can go on warning about it without re-registering for it.
+`Lag::finished()` count only the registration the record judges, which
+is how a replaced listener's stall stays out of its replacement's
+verdict; `Lag::stuck()` reports such a copy that has still not ended, so
+that the watchdog can go on warning about it without re-registering for
+it. The registration decides which writes land as well as which copies
+count: `Shared::serve_next()` numbers each one, each `Listener` and
+`MapListener` carries the number it was built for, and
+`Shared::serves()` is asked under the lock every write takes, so a
+`Scanout` the listener qemu outran began cannot take away the screen
+qemu shared with the fresh one. The module's "One registration at a
+time" section has the argument.
 
 ### `andris/src/platform/qemu/shm.rs`
 

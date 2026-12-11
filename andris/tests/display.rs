@@ -878,8 +878,11 @@ async fn a_resize_forgets_the_lossy_areas() {
         start_jpeg(Some(JpegQuality::DEFAULT), image_compression::AUTO_GLZ).await;
     expect_photo_as_jpeg(&server, &mut client, &mut screen).await;
 
+    // Narrower than [`PHOTO`]'s left edge, so that the photograph is
+    // off the new surface: its tiles were the lossy ones, and they are
+    // outside the new surface's tile grid as well as its pixels.
     let size = Size {
-        width: 320,
+        width: PHOTO.x,
         height: 200,
     };
     server.platform.set_size(size).unwrap();
@@ -887,8 +890,10 @@ async fn a_resize_forgets_the_lossy_areas() {
     assert_eq!(message.header.message_type, display_server::SURFACE_DESTROY);
     expect_surface_create(&mut client, size).await;
     let mut screen = Screen::new(size);
-    // The new surface's complete frame is not photographic as a whole, so
-    // it goes losslessly, and there is nothing lossy left to refresh.
+    // No tile of the new surface is photographic, so its complete frame
+    // goes losslessly as one draw, and there is nothing lossy to
+    // refresh -- neither of its own nor carried over from the surface it
+    // replaced.
     let images = expect_complete_frame(&mut client, &mut screen).await;
     assert_eq!(images[0].0, ImageType::Lz4 as u8);
     screen.assert_shows(&server.platform.desktop().unwrap());

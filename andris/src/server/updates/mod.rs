@@ -30,7 +30,10 @@
 //!    that fit, so that every message stays far below kerbside's 16 MiB
 //!    cap. The pieces are whole tile rows, so every draw covers whole
 //!    tiles (clipped to the surface).
-//! 5. Each piece is encoded from the shadow as one `DRAW_COPY`.
+//! 5. Each piece is cut again where its tiles hold different kinds of
+//!    content, so that no draw sends text as part of a photograph; see
+//!    [`encode`]. A piece whose tiles agree is one piece still.
+//! 6. Each part is encoded from the shadow as one `DRAW_COPY`.
 //!
 //! The shadow is brought up to date before anything is encoded, and every
 //! piece is encoded from it. A tile the merge covered but that did not
@@ -39,10 +42,11 @@
 //!
 //! # Encoding
 //!
-//! Each piece is sent as JPEG, LZ4 or an uncompressed bitmap; [`encode`]
-//! says how one is chosen. Only JPEG is lossy, and [`LossyTiles`] tracks
-//! where the client holds its approximation, so that it can be sent
-//! again losslessly once it stops changing.
+//! Each part is sent as JPEG, LZ4 or an uncompressed bitmap; [`encode`]
+//! says how one is chosen, and at what granularity it is chosen. Only
+//! JPEG is lossy, and [`LossyTiles`] tracks where the client holds its
+//! approximation, so that it can be sent again losslessly once it stops
+//! changing.
 //!
 //! # Layout
 //!
@@ -73,9 +77,9 @@ use anyhow::{Context, Result, bail, ensure};
 
 pub use encode::{
     EncodeOptions, Encoding, JPEG_MAX_PERCENT, JPEG_MIN_AREA, JPEG_MIN_LZ4_PERCENT, JPEG_MIN_SIDE,
-    JpegQuality, SURFACE_ID, looks_photographic,
+    JpegQuality, SURFACE_ID, big_enough_for_jpeg, compresses_poorly, looks_photographic,
 };
-use encode::{encode_draw, split};
+use encode::{encode_draw, parts, split};
 pub use heat::{Candidate, Choice, HOT_FRAMES, HeatMap, choose};
 pub use lossy::LossyTiles;
 use shadow::Shadow;
@@ -292,9 +296,11 @@ impl UpdateEncoder {
         let mut draws = Vec::new();
         for rect in region.rectangles(MAX_RECTS_PER_FRAME) {
             for piece in split(rect, MAX_DRAW_BYTES) {
-                let image_id = *next_image_id;
-                *next_image_id = next_image_id.wrapping_add(1).max(1);
-                draws.push(encode_draw(shadow, piece, image_id, options)?);
+                for (part, photographic) in parts(shadow, piece, options)? {
+                    let image_id = *next_image_id;
+                    *next_image_id = next_image_id.wrapping_add(1).max(1);
+                    draws.push(encode_draw(shadow, part, image_id, options, photographic)?);
+                }
             }
         }
         Ok(draws)

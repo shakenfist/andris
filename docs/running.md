@@ -577,10 +577,12 @@ frames. Frames start at most once every `--frame-interval-ms`, and
 only when there is damage to send, so the option bounds the frame rate
 and the work a busy desktop costs; it does nothing for a still one.
 Each rectangle is a JPEG
-when it looks photographic and JPEG is allowed (below), an
+when its content looks photographic and JPEG is allowed (below), an
 LZ4-compressed image when the client can decode LZ4 and the result is
 smaller, and an uncompressed bitmap otherwise; a client that asks for
-no compression gets bitmaps.
+no compression gets bitmaps. A rectangle holding both kinds of content
+is cut along its tiles first, so that one draw never sends text as
+part of a photograph.
 If the desktop changes size, the display surface is recreated at the
 new size. A slow client is not flooded: while too much is
 unacknowledged, no frame starts, and changes merge until the client
@@ -605,12 +607,27 @@ only when the client leaves the choice of compression to the server:
 it has sent no compression preference, or has asked for `auto-glz` (ryll's default) or
 `auto-lz`. A client that asks for a particular compression (`lz4`,
 say) gets lossless images only, and one that asks for `OFF` gets bitmaps, and `--jpeg-quality 0` turns JPEG off
-for every client. A rectangle goes as JPEG when it covers at least 4096
-pixels and its shortest side is at least 16 pixels, LZ4 would save less than half of its bytes, and the JPEG
-is at most half the size of what would otherwise be sent. Text and
-user interface compress far better than that, so they are never sent
-as JPEG; photographs are. Smooth gradients compress well
-enough with LZ4 that they stay lossless.
+for every client. Whether content looks photographic is decided one
+64x64 tile at a time: a tile goes as JPEG when LZ4 would save less
+than half of its bytes. Text and user interface compress far better
+than that, so they are never sent as JPEG; photographs are. Smooth
+gradients compress well enough with LZ4 that they stay lossless.
+
+Tiles that agree are merged back into rectangles, and a rectangle is
+sent as JPEG only if it then covers at least 4096 pixels, its shortest
+side is at least 16 pixels, and the JPEG is at most half the size of
+what would otherwise be sent. The size tests are the draw's question,
+not the tile's: a tile the desktop's edge clips is too small for a
+JPEG of its own, but it is not cut out of the photograph it belongs
+to. A rectangle whose two kinds of content interleave tile by tile,
+which would take more than eight draws to separate, is sent losslessly
+instead -- exact pixels for more bytes, rather than a message for
+every run of tiles. Eight is what the shape this is for needs: a
+photograph with changed content around it separates into the
+photograph, a band above it, a strip either side and a band below,
+and a caption inside that ring adds one or two more. The budget stays
+small because the pacing above counts messages rather than bytes, so
+cutting a rectangle up spends the thing a slow client is short of.
 
 A JPEG is approximate, so the tiles it drew are sent again
 losslessly once they have gone half a second without changing. That
@@ -619,6 +636,13 @@ frame rate cap and for a slow client like any frame. A still screen
 therefore always ends up exact, while an area that keeps changing,
 such as a video, stays JPEG for as long as it changes, unless the
 client can take it as a [video stream](#video-streams).
+
+That is why the cut above matters, rather than being a nicety: fresh
+damage to a tile postpones its refresh, so a caption or a window
+border beside a playing video is re-damaged on every frame of it and
+its refresh never comes while the video plays. Text next to moving
+content is kept out of the JPEG in the first place instead of being
+mended afterwards.
 
 **Keys.** Keys are typed by position, not by character. The client's
 scancodes become evdev key codes, and those become whichever

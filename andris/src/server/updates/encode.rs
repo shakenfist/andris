@@ -6,11 +6,30 @@
 //! preference:
 //!
 //! 1. JPEG, when the client may take it ([`EncodeOptions::jpeg`]), the
-//!    rectangle [`looks_photographic`], and the JPEG comes to at most
+//!    rectangle's content [`compresses_poorly`], it is
+//!    [`big_enough_for_jpeg`], and the JPEG comes to at most
 //!    [`JPEG_MAX_PERCENT`] of what lossless would send;
 //! 2. LZ4, when the client may take LZ4 and the result is smaller than
 //!    the raw pixels;
 //! 3. an uncompressed top-down 32-bit `BITMAP`.
+//!
+//! # Where the decision is made
+//!
+//! Which content a rectangle holds is judged one [`TILE`] at a time, by
+//! [`parts`], and a rectangle is cut so that no draw mixes the two
+//! kinds. A draw is the unit andris sends, not the unit the guest drew
+//! with: one damage rectangle can cover a video and the caption beside
+//! it, and judging that rectangle whole sent the caption as JPEG with
+//! the video. The repair that would have put it right -- lossy tiles
+//! sent again losslessly -- is postponed by every fresh damage, so
+//! while the video played the caption stayed blurred rather than being
+//! mended a moment later.
+//!
+//! The tile is also the granularity the thresholds below were measured
+//! at, so [`JPEG_MIN_LZ4_PERCENT`] means what the corpus measured when
+//! it is asked of a tile. The size thresholds are a different question
+//! -- whether a rectangle is worth a JPEG at all -- and so are asked of
+//! the draw rather than of the tile, after the tiles have been merged.
 //!
 //! The classifier's thresholds were chosen from measurements of real
 //! screens; each constant says what they showed. JPEG is never sent with
@@ -32,7 +51,7 @@ use shakenfist_spice_protocol::messages::{
 
 use super::Draw;
 use super::shadow::Shadow;
-use crate::platform::{Rectangle, TILE};
+use crate::platform::{Rectangle, Region, TILE};
 
 /// The surface every update draws on: the primary surface.
 pub const SURFACE_ID: u32 = 0;
@@ -75,6 +94,20 @@ pub const JPEG_MIN_LZ4_PERCENT: u64 = 50;
 /// this limit turned none away; it bounds the waste on content the
 /// classifier misjudges.
 pub const JPEG_MAX_PERCENT: u64 = 50;
+
+/// The most draws one rectangle is cut into so that none of them holds
+/// both kinds of content.
+///
+/// The shape this is for is a photograph with changed content around
+/// it, and that costs five: the merge turns the ring around a central
+/// block into a band above, a strip either side and a band below, which
+/// with the photograph itself is five rectangles. Eight leaves room for
+/// a caption inside the ring as well, while a rectangle whose tiles
+/// alternate still collapses to one lossless draw rather than paying a
+/// message each. The budget is small on purpose: every draw waits on
+/// the ack window, which counts messages rather than bytes, so the cut
+/// spends messages to save bytes and must not spend many.
+const MAX_PIECE_DRAWS: usize = 8;
 
 /// A JPEG quality, 1 to 100: `--jpeg-quality` when it is not 0.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -186,29 +219,131 @@ pub(super) fn wire_rect(rect: Rectangle) -> Result<Rect> {
 /// Whether a `width` x `height` image whose LZ4 encoding is `lz4_len`
 /// bytes looks photographic enough to try as JPEG: large enough, and
 /// LZ4 leaves more than [`JPEG_MIN_LZ4_PERCENT`] of its raw bytes.
+///
+/// Both halves, for the corpus measurements in
+/// `andris/tests/jpeg_corpus.rs`, which judge a rectangle as a whole.
+/// The encoder asks them separately: [`compresses_poorly`] of each
+/// tile, and [`big_enough_for_jpeg`] of the draw its tiles merge into.
 pub fn looks_photographic(width: u32, height: u32, lz4_len: usize) -> bool {
-    let area = u64::from(width) * u64::from(height);
-    let raw_len = area * 4;
-    width.min(height) >= JPEG_MIN_SIDE
-        && area >= JPEG_MIN_AREA
-        && (lz4_len as u64).saturating_mul(100) > raw_len * JPEG_MIN_LZ4_PERCENT
+    big_enough_for_jpeg(width, height) && compresses_poorly(width, height, lz4_len)
+}
+
+/// Whether a `width` x `height` image's content looks photographic: LZ4
+/// leaves more than [`JPEG_MIN_LZ4_PERCENT`] of its raw bytes.
+///
+/// This is the classifier's signal, and it is asked of one [`TILE`],
+/// which is what [`JPEG_MIN_LZ4_PERCENT`] was measured on.
+pub fn compresses_poorly(width: u32, height: u32, lz4_len: usize) -> bool {
+    let raw_len = u64::from(width) * u64::from(height) * 4;
+    (lz4_len as u64).saturating_mul(100) > raw_len * JPEG_MIN_LZ4_PERCENT
+}
+
+/// Whether a `width` x `height` rectangle is worth a JPEG at all:
+/// [`JPEG_MIN_AREA`] in area and [`JPEG_MIN_SIDE`] on its shortest
+/// side.
+///
+/// Asked of a draw rather than of a tile. A tile the surface's edge
+/// clipped is under the area, but it is not sent on its own: it merges
+/// with the tiles beside it, and what that merge comes to is what this
+/// judges.
+pub fn big_enough_for_jpeg(width: u32, height: u32) -> bool {
+    width.min(height) >= JPEG_MIN_SIDE && u64::from(width) * u64::from(height) >= JPEG_MIN_AREA
+}
+
+/// How `rect` of `shadow` is cut up so that no draw holds both
+/// photographic and non-photographic tiles, each part with whether JPEG
+/// may be tried for it.
+///
+/// Every tile `rect` covers is judged on its own pixels with
+/// [`compresses_poorly`]. Tiles that agree are merged back into
+/// rectangles by [`Region::rectangles`], which is the same merge the
+/// update pipeline uses for changed tiles, asked for an exact answer so
+/// that no part reaches over a tile of the other kind. A part is
+/// offered as JPEG only if the merge leaves it [`big_enough_for_jpeg`].
+///
+/// Three cases come back as the whole rectangle, one draw as before:
+/// every tile photographic, no tile photographic, and a mixture whose
+/// parts would take more than [`MAX_PIECE_DRAWS`] draws. The last is
+/// the guard on the cost of this: a message is paced by the ack window
+/// and the client pays per message, so a rectangle whose two kinds of
+/// content are interleaved tile by tile is sent losslessly rather than
+/// as a dozen draws. Lossless is never wrong, only larger.
+pub(super) fn parts(
+    shadow: &Shadow,
+    rect: Rectangle,
+    options: EncodeOptions,
+) -> Result<Vec<(Rectangle, bool)>> {
+    let whole = |photographic| Ok(vec![(rect, photographic)]);
+    if options.jpeg.is_none() {
+        return whole(false);
+    }
+    let mut photographic = Region::empty(shadow.size);
+    let mut rest = Region::empty(shadow.size);
+    for (col, row) in rect.tiles() {
+        let Some(part) = rect.tile_part(col, row) else {
+            continue;
+        };
+        // Only a rectangle made of whole tiles is cut up: the merge
+        // below works in tiles, so a rectangle that holds part of one
+        // would come back covering pixels outside itself. The pipeline
+        // does not produce such a rectangle -- the merge it comes from
+        // works in tiles, and `split` cuts whole tile rows -- so this
+        // keeps the verdict it would have had before tiles were judged
+        // separately rather than inventing one.
+        if part != photographic.tile_rect(col, row) {
+            let lz4 = encode_spice_lz4(&shadow.image(rect)?);
+            return whole(looks_photographic(rect.width, rect.height, lz4.len()));
+        }
+        let lz4 = encode_spice_lz4(&shadow.image(part)?);
+        if compresses_poorly(part.width, part.height, lz4.len()) {
+            photographic.insert_tile(col, row);
+        } else {
+            rest.insert_tile(col, row);
+        }
+    }
+    if photographic.is_empty() {
+        return whole(false);
+    }
+    if rest.is_empty() {
+        // The size question is still the draw's, even when no cutting
+        // up is called for: a rectangle of one tile the surface's edge
+        // clipped is photographic and too small to be worth a JPEG.
+        return whole(big_enough_for_jpeg(rect.width, rect.height));
+    }
+    let exact = usize::MAX;
+    let mut parts: Vec<(Rectangle, bool)> = photographic
+        .rectangles(exact)
+        .into_iter()
+        .map(|part| (part, big_enough_for_jpeg(part.width, part.height)))
+        .chain(rest.rectangles(exact).into_iter().map(|part| (part, false)))
+        .collect();
+    if parts.len() > MAX_PIECE_DRAWS {
+        return whole(false);
+    }
+    parts.sort_by_key(|(part, _)| (part.y, part.x));
+    Ok(parts)
 }
 
 /// Choose how to encode `image`, and encode it.
 ///
-/// - JPEG if `options` allow it, the image [`looks_photographic`], and
-///   the JPEG is at most [`JPEG_MAX_PERCENT`] of what lossless would
-///   send. The LZ4 the classifier needs is made whether or not LZ4 may
-///   be sent.
+/// - JPEG if `options` allow it, `photographic` says its tiles earned
+///   it ([`parts`]), and the JPEG is at most [`JPEG_MAX_PERCENT`] of
+///   what lossless would send. The LZ4 that comparison needs is made
+///   whether or not LZ4 may be sent.
 /// - Otherwise LZ4 if `options` allow it and it comes out smaller than
 ///   the raw pixels.
 /// - Otherwise a top-down 32-bit `BITMAP` with no row padding.
-fn choose_encoding(image: &Bgrx<'_>, options: EncodeOptions) -> Result<(Encoding, ImagePayload)> {
+fn choose_encoding(
+    image: &Bgrx<'_>,
+    options: EncodeOptions,
+    photographic: bool,
+) -> Result<(Encoding, ImagePayload)> {
     let row_bytes = image.width() as usize * 4;
     let raw_len = row_bytes * image.height() as usize;
-    let lz4 = (options.lz4 || options.jpeg.is_some()).then(|| encode_spice_lz4(image));
+    let needs_lz4 = options.lz4 || (photographic && options.jpeg.is_some());
+    let lz4 = needs_lz4.then(|| encode_spice_lz4(image));
     if let (Some(quality), Some(lz4)) = (options.jpeg, &lz4)
-        && looks_photographic(image.width(), image.height(), lz4.len())
+        && photographic
     {
         let lossless_len = if options.lz4 {
             lz4.len().min(raw_len)
@@ -250,15 +385,17 @@ fn choose_encoding(image: &Bgrx<'_>, options: EncodeOptions) -> Result<(Encoding
 }
 
 /// The `DRAW_COPY` that puts `rect` of `shadow` on the surface, its image
-/// carrying id `image_id`.
+/// carrying id `image_id`. `photographic` is [`parts`]'s verdict on the
+/// rectangle's tiles.
 pub(super) fn encode_draw(
     shadow: &Shadow,
     rect: Rectangle,
     image_id: u64,
     options: EncodeOptions,
+    photographic: bool,
 ) -> Result<Draw> {
     let image = shadow.image(rect)?;
-    let (encoding, payload) = choose_encoding(&image, options)?;
+    let (encoding, payload) = choose_encoding(&image, options, photographic)?;
     let image = SpiceImage {
         descriptor: ImageDescriptor {
             image_id,
@@ -462,5 +599,195 @@ mod tests {
         let raw = (TILE * TILE * 4) as usize;
         assert!(!looks_photographic(TILE, TILE, raw / 2));
         assert!(looks_photographic(TILE, TILE, raw / 2 + 1));
+    }
+
+    #[test]
+    fn the_content_question_is_the_tiles_and_the_size_question_the_draws() {
+        let raw = (TILE * TILE * 4) as usize;
+        assert!(!compresses_poorly(TILE, TILE, raw / 2));
+        assert!(compresses_poorly(TILE, TILE, raw / 2 + 1));
+        // A tile the surface's edge clipped cannot earn a JPEG of its
+        // own, whatever it holds, and a thin strip is mostly padding.
+        assert!(!big_enough_for_jpeg(TILE - 1, TILE));
+        assert!(!big_enough_for_jpeg(4096, JPEG_MIN_SIDE - 1));
+        assert!(big_enough_for_jpeg(TILE, TILE));
+        // The corpus asks both at once, of a rectangle.
+        assert!(looks_photographic(TILE, TILE, usize::MAX));
+        assert!(!looks_photographic(TILE - 1, TILE, usize::MAX));
+    }
+
+    /// A photograph with text beside it, inside one damage rectangle,
+    /// which used to be judged whole: the text went out as JPEG with
+    /// the photograph, and while the photograph kept changing the
+    /// lossless repair was postponed on every frame, so the text stayed
+    /// blurred for as long as the content moved rather than for
+    /// `LossyTiles`'s delay.
+    #[test]
+    fn a_rectangle_holding_a_photo_and_text_keeps_the_text_exact() {
+        let size = size(TILE * 4, TILE * 2);
+        let photo = rect(0, 0, TILE * 2, TILE * 2);
+        let text = rect(TILE * 2, 0, TILE * 2, TILE * 2);
+        let mut desktop = Desktop::photo(size);
+        desktop.paste(text, &Desktop::text(size));
+
+        let update = UpdateEncoder::new()
+            .update(&desktop.capture_all(), AUTO)
+            .unwrap();
+
+        // The merge made one rectangle of the whole desktop; its
+        // content cut it in two.
+        assert_eq!(rects(&update), vec![photo, text]);
+        assert_eq!(update.draws[0].encoding, Encoding::Jpeg, "the photograph");
+        assert!(!update.draws[1].is_lossy(), "the text");
+
+        let mut client = Client::new(size);
+        client.apply_all(&update);
+        assert_eq!(
+            client.worst_difference_in(&desktop, text),
+            0,
+            "the text is not exact"
+        );
+        assert!(
+            client.worst_difference_in(&desktop, photo) > 0,
+            "the photograph was not sent as a JPEG of it"
+        );
+    }
+
+    #[test]
+    fn a_photograph_with_changed_content_around_it_is_still_one_jpeg() {
+        // The shape [`MAX_PIECE_DRAWS`] is sized for: the merge turns
+        // the ring of text around the photograph into four rectangles,
+        // which with the photograph is five draws, and only the
+        // photograph's is lossy.
+        let size = size(TILE * 5, TILE * 5);
+        let middle = rect(TILE, TILE, TILE * 3, TILE * 3);
+        let mut desktop = Desktop::text(size);
+        desktop.paste(middle, &Desktop::photo(size));
+        let update = UpdateEncoder::new()
+            .update(&desktop.capture_all(), AUTO)
+            .unwrap();
+        assert_eq!(rects(&update).len(), 5, "{:?}", rects(&update));
+        let lossy: Vec<_> = update
+            .draws
+            .iter()
+            .filter(|draw| draw.is_lossy())
+            .map(|draw| draw.rect)
+            .collect();
+        assert_eq!(lossy, vec![middle]);
+        let mut client = Client::new(size);
+        client.apply_all(&update);
+        for band in [
+            rect(0, 0, size.width, TILE),
+            rect(0, TILE, TILE, TILE * 3),
+            rect(TILE * 4, TILE, TILE, TILE * 3),
+            rect(0, TILE * 4, size.width, TILE),
+        ] {
+            assert_eq!(
+                client.worst_difference_in(&desktop, band),
+                0,
+                "the text in {band} is not exact"
+            );
+        }
+        assert!(
+            client.worst_difference_in(&desktop, middle) > 0,
+            "the photograph was not sent as a JPEG of it"
+        );
+    }
+
+    #[test]
+    fn tiles_that_alternate_go_lossless_rather_than_as_many_draws() {
+        let size = size(TILE * 10, TILE * 2);
+        let mut desktop = Desktop::photo(size);
+        let text = Desktop::text(size);
+        for col in [1, 3, 5, 7, 9] {
+            desktop.paste(rect(col * TILE, 0, TILE, TILE * 2), &text);
+        }
+        let update = UpdateEncoder::new()
+            .update(&desktop.capture_all(), AUTO)
+            .unwrap();
+        // Ten draws would be the exact cut; one lossless draw is the
+        // trade, and nothing is approximate.
+        assert_eq!(rects(&update), vec![Rectangle::full(size)]);
+        assert!(!update.draws[0].is_lossy());
+        let mut client = Client::new(size);
+        client.apply_all(&update);
+        client.assert_shows(&desktop);
+    }
+
+    #[test]
+    fn a_photograph_the_surfaces_edge_clips_is_still_one_jpeg() {
+        // SIZE's last column is 36 pixels wide and its last row 8 rows
+        // tall. Those tiles are photographic and too small for a JPEG
+        // of their own, and must not be cut out of the draw that
+        // covers them.
+        let desktop = Desktop::photo(SIZE);
+        let update = UpdateEncoder::new()
+            .update(&desktop.capture_all(), AUTO)
+            .unwrap();
+        assert_eq!(rects(&update), vec![Rectangle::full(SIZE)]);
+        assert_eq!(update.draws[0].encoding, Encoding::Jpeg);
+    }
+
+    #[test]
+    fn a_photographic_sliver_beside_text_stays_lossless() {
+        // SIZE's last tile column is 36 pixels wide, so a photograph
+        // there is cut out as a part too small to be worth a JPEG --
+        // the size question being the draw's, asked after the merge.
+        let mut desktop = Desktop::text(SIZE);
+        desktop.paste(
+            rect(TILE * 3, 0, SIZE.width - TILE * 3, TILE),
+            &Desktop::photo(SIZE),
+        );
+        let update = UpdateEncoder::new()
+            .update(&desktop.capture_all(), AUTO)
+            .unwrap();
+        assert!(
+            update.draws.iter().all(|draw| !draw.is_lossy()),
+            "{:?}",
+            rects(&update)
+        );
+        let mut client = Client::new(SIZE);
+        client.apply_all(&update);
+        client.assert_shows(&desktop);
+    }
+
+    #[test]
+    fn a_rectangle_that_cuts_a_tile_is_judged_whole() {
+        let size = size(TILE * 2, TILE * 2);
+        let mut desktop = Desktop::photo(size);
+        desktop.paste(rect(0, 0, TILE, TILE * 2), &Desktop::text(size));
+        let shadow = Shadow::from_capture(&desktop.capture_all()).unwrap();
+        // Half a tile row: the pipeline does not ask this, and the
+        // answer must still be one rectangle that reaches no further
+        // than it was asked about, since the merge works in tiles.
+        let half = rect(0, 0, TILE * 2, TILE / 2);
+        let cut = parts(&shadow, half, AUTO).unwrap();
+        assert_eq!(cut.len(), 1, "{cut:?}");
+        for (part, _) in cut {
+            assert!(half.contains(&part), "{part} reaches outside {half}");
+        }
+        // And a rectangle of whole tiles is cut by its content.
+        let whole = rect(0, 0, TILE * 2, TILE * 2);
+        assert_eq!(
+            parts(&shadow, whole, AUTO).unwrap(),
+            vec![
+                (rect(0, 0, TILE, TILE * 2), false),
+                (rect(TILE, 0, TILE, TILE * 2), true)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_lossless_refresh_is_never_cut_up() {
+        let size = size(TILE * 4, TILE * 2);
+        let mut desktop = Desktop::photo(size);
+        desktop.paste(rect(TILE * 2, 0, TILE * 2, TILE * 2), &Desktop::text(size));
+        let mut encoder = UpdateEncoder::new();
+        encoder.update(&desktop.capture_all(), AUTO).unwrap();
+        let mut region = Region::empty(size);
+        region.add(Rectangle::full(size));
+        let update = encoder.refresh(&region, AUTO.lossless()).unwrap();
+        assert_eq!(rects(&update), vec![Rectangle::full(size)]);
+        assert!(!update.draws[0].is_lossy());
     }
 }

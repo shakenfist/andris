@@ -28,6 +28,9 @@ is meant to become.
 - [Running andris on a desktop of its own](own-session.md) - Starting an
   X server and a desktop session for andris to export, as systemd user
   units, and how that desktop differs from the xrdp session
+- [Performance](performance.md) - What a SPICE client costs andris, measured: the
+  CPU, memory and bandwidth of one, two and three clients, how that
+  tracks how much of the desktop changes, and choosing `--max-clients`
 - [Development](development.md) - Building, testing, mutation
   testing, pre-commit, CI and the merge queue
 - [Releasing andris](releasing.md) - Publishing the wheels to PyPI:

@@ -1122,6 +1122,9 @@ line and the startup log:
 - No metrics line at all means no frame or refresh was sent in the interval, so
   any CPU use is the scrub's.
 
+For what to expect, and what each additional client adds, see
+[Performance](performance.md).
+
 ## Connecting with ryll
 
 Use ryll 0.3.0 or newer. Ryll 0.1.7 and earlier decode LZ4 images

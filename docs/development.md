@@ -343,16 +343,18 @@ over the window -- not a per-event mean, which for capture is a couple
 of milliseconds and invites the opposite conclusion.
 
 The two modes do not measure the same cost, so a quoted number should
-say which one produced it. Measured on one machine at 1024x768 with
-the same 320x240 picture, they cost much the same CPU a client -- the
-draws path about 6.2 points of a core, the stream path about 6.3 --
-and differ in bandwidth, where the draws path sends roughly four times
-as much. What moves the shared-capture ceiling is not the encoder but
-how much of the desktop is changing: the same draws mode reported
-3.78% of a core with a 320x240 picture and 5.71% with a 640x480 one,
-and at 640x480 the two paths agree closely, 5.69% for draws against
-5.82% for stream. A number from this rig is therefore a statement
-about a picture size as much as about a client.
+say which one produced it -- and at one picture size they cost much
+the same CPU a client, differing mostly in bandwidth. What moves the
+cost of a client, and the shared-capture ceiling with it, is how much
+of the desktop is changing rather than which encoder runs. A number
+from this rig is therefore a statement about a picture size as much
+as about a client, and a picture chosen to resemble a real desktop is
+the only one worth quoting on its own.
+
+The measured figures live in [Performance](performance.md), which is
+the page to update when they are measured again; this section
+describes the rig rather than its results, so that one set of numbers
+does not age in two places.
 
 `--workload`, `--geometry`, `--duration`, `--warmup`, `--clients` and
 `--video` change what is measured; `--help` lists them. Options reach

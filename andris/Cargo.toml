@@ -55,18 +55,22 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 x11rb = { version = "0.14", features = ["damage", "randr", "shm", "xfixes", "xkb", "xtest"] }
 
-# ryll's shared crates, pinned to 38c51ef, ryll#578's merge on develop,
-# which adds the playback wire types (ryll 0.3.0 also has `H264Content`,
-# which tunes the H.264 encoder for video). The
-# encoder itself (in shakenfist-spice-compression, behind its `encode`
-# feature) and the control-socket `stats` verb that `make e2e` needs came
-# with ryll#552.
+# ryll's shared crates, pinned to 01016f0f on develop, still at version
+# 0.3.0. The playback wire types came with ryll#578, the H.264 encoder
+# itself (in shakenfist-spice-compression, behind its `encode` feature)
+# and the control-socket `stats` verb that `make e2e` needs with
+# ryll#552, and `H264Content`, which tunes that encoder for video, with
+# ryll 0.3.0.
 # Both crates come from one ryll workspace, so they must always carry the
-# same rev, here and in [dev-dependencies]; move them together.
-shakenfist-spice-protocol = { version = "0.3.0", git = "https://github.com/shakenfist/ryll", rev = "38c51eff3351795342b4ba283cf283b0eb2bab94" }
-# Only the encoders. openh264 is also built, because the crate depends on
-# it unconditionally (ryll#499), and is now used too, for the H.264 encoder.
-shakenfist-spice-compression = { version = "0.3.0", git = "https://github.com/shakenfist/ryll", rev = "38c51eff3351795342b4ba283cf283b0eb2bab94", default-features = false, features = [
+# same rev, here and in [dev-dependencies]; move them together. A move
+# also carries ryll's workspace MSRV, which applies to every crate it
+# publishes: this pin is why the workspace declares 1.89.
+shakenfist-spice-protocol = { version = "0.3.0", git = "https://github.com/shakenfist/ryll", rev = "01016f0fa87535c79f63ac93d646c03c534927f7" }
+# Only the encoders. openh264 comes in with `encode`, which is where
+# ryll keeps the H.264 encoder andris uses; the crate no longer depends
+# on it unconditionally, as it did when ryll#499 was the reason it was
+# built.
+shakenfist-spice-compression = { version = "0.3.0", git = "https://github.com/shakenfist/ryll", rev = "01016f0fa87535c79f63ac93d646c03c534927f7", default-features = false, features = [
     "encode",
 ] }
 
@@ -138,11 +142,15 @@ rcgen = "0.14"
 # ones above in test builds.
 tokio = { version = "1", features = ["full", "test-util"] }
 # The LZ4 and pure-Rust JPEG decoders too, so tests can decode what the
-# encoders produced. `jpeg` also gates the video stream decoders
-# (`video::for_stream`), H.264's among them. Cargo unifies these features
-# with the ones above in test builds only.
-shakenfist-spice-compression = { version = "0.3.0", git = "https://github.com/shakenfist/ryll", rev = "38c51eff3351795342b4ba283cf283b0eb2bab94", default-features = false, features = [
+# encoders produced. `jpeg` compiles the `video` module and its MJPEG
+# stream decoder; H.264's is behind `h264-decode`, without which
+# `video::for_stream(CODEC_TYPE_H264, ..)` returns `UnsupportedCodec`
+# and the two tests that decode an H.264 stream panic on its `unwrap`
+# (`tests/stream.rs` and `server/updates/stream.rs`). Cargo unifies
+# these features with the ones above in test builds only.
+shakenfist-spice-compression = { version = "0.3.0", git = "https://github.com/shakenfist/ryll", rev = "01016f0fa87535c79f63ac93d646c03c534927f7", default-features = false, features = [
     "encode",
+    "h264-decode",
     "jpeg",
     "lz4",
 ] }

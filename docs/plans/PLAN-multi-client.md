@@ -252,6 +252,65 @@ is planned. Each carries a recommendation.
    to optimise; sharing the capture while keeping per-client
    shadows is a real piece of work and should not be bought
    speculatively.
+
+   **Answered 2026-12-11: deferred, as recommended.** Phase 4's
+   ceiling on what sharing could ever save, `(N-1) x per-session
+   capture time` at three clients, measured **0.54% to 0.70% of a
+   core** on the workload the anchor run chose for the rig -- a
+   128x96 picture at 2 frames a second, picked to sit beside the real
+   desktop's measured 1.4 fps and 53 kbit/s -- and **4.6% of a core**
+   on the real desktop itself, over a 45 s window in which that
+   desktop ran at about 10.9 fps because the run's own output was
+   scrolling on it. At that desktop's median activity the same
+   arithmetic gives about 0.2%. The threshold phase 4 committed to
+   before measuring, 5% of a core sustained at three clients, was not
+   crossed on any of them, so the shared capture path is not built
+   and stays in Future work with these numbers against it.
+
+   The ceiling cannot be compared with that threshold as it was
+   written, because `capture` records wall time inside the call
+   rather than CPU: on the real desktop the three sessions' capture
+   time added to 6.9% of a core while the whole process used 5.4% of
+   a core of CPU, so much of capture is waiting on the X server and
+   not burning anything. It was weighed instead against that process
+   CPU figure, which is what an operator actually spends. Three
+   clients on the real desktop cost 5.4% of a core in all, about 1.2
+   points of a core a client, and the rig's headline agrees at 5.9%
+   and about 1.6 points a client. Sharing capture would have to
+   remove nearly everything andris does to save 5% of a core at that
+   load, which no change to one seam can. Note too how 5% was
+   calibrated: as "roughly the cost of one whole client" at the 3% a
+   client this question assumed. A client measures 1.2 to 1.6 points,
+   so the threshold as written asks sharing to buy back three or four
+   clients' worth of machine rather than one, and on a quiet desktop
+   it was never a test sharing could pass. So what decides this is the
+   margin rather than the arithmetic: about an order of magnitude at
+   the workload the anchor chose, and more than twenty times at the
+   real desktop's median. Only a transiently busy moment on a real
+   desktop came anywhere near the threshold, and it was still under
+   it.
+
+   The one measured ceiling that does exceed 5% is the rig at 640x480
+   and 25 fps, 6.07% of a core of wall time. That picture sends
+   15,828 kbit/s a client, three hundred times the real desktop's
+   median of 53 kbit/s, and in 400 metrics intervals over six hours
+   of ordinary use that desktop neither approached it nor created a
+   video stream even once. It is the far end of the curve, not a
+   desktop anyone runs, and the verdict does not rest on it.
+
+   What would flip the answer, and what to look at before reopening
+   this: a desktop that sustains a large repaint at a high frame rate
+   as its normal state -- full-screen video or continuous animation,
+   where per-session capture stays above roughly 250 ms in every 10 s
+   interval -- or evidence that the wall time matters in its own
+   right, because capture waiting on X is saturating the blocking
+   pool rather than leaving it idle. Both are visible in the `fps`,
+   `process cpu` and per-session capture figures on the metrics line.
+   Note also that sharing only ever addresses capture: encode stays
+   per session, and at every workload measured it is of the same
+   order as capture, so a desktop whose cost turns out to be encode
+   is not a case for this work. The figures and the method are in
+   `docs/performance.md`.
 5. **Does kerbside need to know?** Each kerbside connection to
    andris would be one more session, and kerbside's own limits on
    concurrent clients per console source are not yet read.
@@ -520,7 +579,15 @@ because the following statements will be true:
 * At `--max-clients 1`, andris behaves as it did before this plan,
   and the test suite that proved that still passes.
 * The cost of each additional client is written down as a measured
-  number, not an estimate.
+  number, not an estimate. **Met.** `docs/performance.md` carries
+  it, for a named machine and date: about 1.2 points of a core a
+  client on a real desktop and about 1.6 on the rig's headline
+  picture, with roughly 10 MB of RSS a client, the spread across
+  three runs at each client count, and a curve showing how the
+  figure rises with how much of the desktop changes. It is
+  repeatable rather than a one-off: `scripts/client-cost.sh`
+  produces it, and the `process cpu`, `rss` and `clients` fields on
+  andris's metrics line produce it again on any desktop.
 * Every SPICE message type andris sends is named in ryll's
   `logging::message_names`, so kerbside will accept it.
 * No code was translated from x11spice or spice-server.
@@ -537,8 +604,24 @@ and every finding it raises.
 
 ### Future work
 
-- **A shared capture path**, if phase 4's measurements say the
-  duplication is worth removing and the phase defers it.
+- **A shared capture path** -- one capture per frame feeding N
+  encoders, each keeping its own shadow. Deferred on 2026-12-11 by
+  phase 4's measurements, which is a result and not a
+  postponement. The ceiling on what sharing could save,
+  `(N-1) x per-session capture time` at three clients, is 0.54% to
+  0.70% of a core on a rig workload matched to a real desktop, 4.6%
+  on the real desktop during a busier-than-median 45 s window, and
+  about 0.2% at that desktop's median; the threshold phase 4 set
+  before measuring was 5% of a core sustained at three clients.
+  Those figures are wall time inside the capture call rather than
+  CPU, and three clients cost the whole process only 5.4% of a
+  core, so there is no 5% of CPU there to win. What would change
+  the answer is a desktop that sustains a large repaint at a high
+  frame rate as its normal state -- the rig reaches a 6.07% ceiling
+  at 640x480 and 25 fps, at three hundred times a real desktop's
+  median bandwidth -- or a blocking pool starved by the wall time
+  capture spends waiting on X. The numbers and the method are in
+  `docs/performance.md`; open question 4 has the reasoning.
 - **Per-client views.** Different clients seeing different sizes
   of the desktop would remove the resize arbitration problem
   rather than managing it, and is a much larger piece of work:

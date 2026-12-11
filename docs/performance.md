@@ -142,6 +142,10 @@ The ceiling is a figure of **wall time**, not CPU. It is well under any
 level an operator would act on, and it is at most a looser bound on
 the CPU involved.
 
+Andris therefore captures the screen separately for each client rather
+than once for all of them: on the evidence above the duplication is too
+small to be worth removing, and sharing the capture remains unbuilt.
+
 ### The curve: cost follows change, not client count
 
 The same rig at busier pictures. One run each (the headline's three

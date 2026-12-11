@@ -646,11 +646,18 @@ output was scrolling in a terminal on it:
 * process CPU: 5.2 to 5.6% of a core, RSS 91 MB, `clients 3`
 * no streams, no refreshes, all lz4 draws
 
-Two things follow. **The marginal cost of a client on this desktop is
-about 1.2 points of a core**, since three clients cost 5.4% against
-the roughly 3% open question 4 records for one -- an order of
-magnitude below the 13 to 15 points a client the rig measured at
-640x480, and the anchor's main result. And **the ceiling is 4.6% of
+Two things follow. **A client on this desktop costs on the order of
+one or two points of a core**, an order of magnitude below the 13 to
+15 points a client the rig measured at 640x480. Treat the arithmetic
+behind that loosely: subtracting the roughly 3% open question 4
+records for one client from this run's 5.4% for three gives about 1.2
+points, but the 3% is a systemd figure for v0.1.0 at 2128x1264 over
+eleven hours of mixed activity, and the 5.4% is this build at
+2032x1344 over 45 s at about 10.9 fps. The two are not like for like.
+Step 4d's rig headline, where one, two and three clients were
+measured the same way in the same minutes, is the better-controlled
+number at about 1.6 points a client; the anchor's agreement with it is
+corroboration rather than an independent measurement. And **the ceiling is 4.6% of
 a core at this activity, but of wall time, which here exceeds the
 whole process's CPU**: see the correction in decision 4. At the
 desktop's median activity rather than this busy moment the same
@@ -662,6 +669,64 @@ picture small and slow enough to put the rig near a real desktop's
 the curve. What step 4e has to weigh is a ceiling expressed in wall
 time against a process that spends 5.4% of a core serving three
 clients.
+
+### Step 4d, 2026-12-11 (AEDT)
+
+The headline configuration is a 128x96 picture at 2 frames a second,
+which sends 62 kbit/s against the real desktop's median 53, found by
+probing three sizes at one client. Three runs at each client count,
+because the two-to-three step varied almost threefold between them:
+no marginal number here rests on one sample. The raw logs are kept
+outside the repository, under this session's scratch directory, and
+the management session checked each run's ceiling against its log
+rather than against the report.
+
+Two claims in `docs/performance.md` were corrected on review. It said
+the process CPU figure comes from `getrusage`, which is the approach
+step 4a rejected; it reads `/proc/self/stat`, and because the rig's
+cross-check reads the same two fields from outside, that check tests
+the interval arithmetic and the choice of process rather than being
+an independent source. And it said raising `--frame-interval-ms` cuts
+cost in proportion, which nothing measured: the rig varied picture
+size and frame rate together, never the rate alone.
+
+`docs/development.md` had grown its own ceiling figures while
+describing the rig, and they already disagreed with
+`docs/performance.md` at the third digit because the windows differed.
+It now describes the rig and points at that page for numbers, so one
+set of figures cannot age in two places.
+
+### Step 4e, 2026-12-11 (AEDT)
+
+**Deferred.** Open question 4 carries the answer and the reasoning,
+Future work carries the numbers, and `docs/performance.md` states the
+outcome as a fact about andris rather than a plan decision. Nothing
+of the shared capture path was built, and `ARCHITECTURE.md` did not
+change, the shape of the system being unaltered.
+
+The step was briefed to give its own reading rather than ratify the
+management session's, and it returned two corrections worth keeping.
+The brief said "the ceiling exceeded total process CPU"; it did not.
+The ceiling on the real desktop is 4.6% of a core, below the process's
+5.4% of CPU. The figure that exceeds it is the *total* capture wall
+time across three sessions, 6.9%. Decision 4's correction and
+`docs/performance.md` both state it correctly; the error was in the
+brief alone, and the answer keeps the two apart. It also pushed back
+on the 1.2-points-a-client figure as less well controlled than the
+rig's 1.6, which was right, and the anchor-run note above is softened
+accordingly.
+
+Its own argument is better than the arithmetic the plan asked for, and
+it is recorded in the answer: three clients cost the whole process
+5.4% of a core, so a 5%-of-a-core saving would mean removing nearly
+everything andris does. And the 5% was calibrated as "roughly the cost
+of one whole client" when a client was assumed to cost 3%; a client
+measures one to two points, so as written the threshold asked sharing
+to buy back three or four clients' worth of machine. On a quiet desktop
+it was never a test sharing could pass. The verdict therefore rests on
+the margin -- an order of magnitude at the anchor-chosen workload, more
+than twenty times at the real desktop's median -- rather than on the
+threshold being a sound instrument.
 
 ## Risks and mitigations
 
@@ -697,14 +762,18 @@ clients.
 - [ ] `docs/performance.md` exists and states, for a named machine
       and date: the CPU, RSS and bandwidth at one, two and three
       clients; the spread across at least three runs at each count;
-      the per-session capture and encode totals; and decision 4's
-      ceiling at three clients as a percentage of a core.
+      the per-session capture and encode totals; and the ceiling at
+      three clients, said to be a share of a core of **wall** time
+      per decision 4's correction, never quoted as CPU.
 - [ ] `docs/performance.md` is linked from `docs/index.md`'s
       Documentation Index and from `docs/running.md`'s "High CPU
       use" section.
 - [ ] Open question 4 in `PLAN-multi-client.md` carries an
-      **Answered \<date\>:** paragraph naming the measured ceiling
-      and whether the 5%-of-a-core threshold was crossed.
+      **Answered \<date\>:** paragraph naming the measured ceiling,
+      on the anchor-chosen workload and on the real desktop, and
+      whether the threshold was crossed -- and, since decision 4's
+      correction means the ceiling is wall time rather than CPU,
+      saying what it was weighed against instead.
 - [ ] Either the shared capture path is deferred and Future work
       states the number it failed to reach, or it is accepted and
       has a row of its own in the Execution table -- and in neither

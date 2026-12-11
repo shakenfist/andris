@@ -28,8 +28,8 @@ is meant to become.
 - [Running andris on a desktop of its own](own-session.md) - Starting an
   X server and a desktop session for andris to export, as systemd user
   units, and how that desktop differs from the xrdp session
-- [Development](development.md) - Building, testing, pre-commit, CI
-  and the merge queue
+- [Development](development.md) - Building, testing, mutation
+  testing, pre-commit, CI and the merge queue
 - [Releasing andris](releasing.md) - Publishing the wheels to PyPI:
   the one-time setup, the two-stage release, and what it produces
 - [Reading andris](reading-guide.md) - An order to read the code in,

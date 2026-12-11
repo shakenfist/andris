@@ -52,6 +52,17 @@ KERBSIDE_ROOT := $(CARGO_CACHE_DIR)/kerbside
 FEATURES ?=
 CARGO_FEATURES := $(if $(strip $(FEATURES)),--features $(FEATURES))
 
+# Further arguments for `make test`, appended to the cargo test command
+# and empty by default: `make test TESTARGS=serves_the_registration`
+# runs only the tests whose name contains that string. The shell that
+# runs the recipe splits the value on whitespace, so several arguments
+# can be given at once (TESTARGS='--test qemu serves'), and a filter
+# containing a space cannot be. Mutation testing is the caller this
+# exists for -- it runs one test per mutant, and the whole suite per
+# mutant would make a run of any size impractical; see
+# docs/development.md.
+TESTARGS ?=
+
 # The architecture `make wheel` builds for: the host's by default, since
 # the wheel is built natively, not under emulation. Set on the command
 # line (`make wheel ARCH=x86_64`), which overrides this; an ARCH in the
@@ -167,7 +178,7 @@ help:
 	@echo "  make lock                   - Refresh Cargo.lock after a dependency change"
 	@echo "  make build                  - Build debug version"
 	@echo "  make release                - Build release version"
-	@echo "  make test                   - Run tests"
+	@echo "  make test [TESTARGS=NAME]   - Run tests, or only those matching NAME"
 	@echo "  make ryll-headless          - Build ryll's headless client at the pinned revision"
 	@echo "  make e2e                    - Run the end-to-end test against Xvfb and ryll"
 	@echo "  make e2e-xrdp               - Run andris against a real xrdp session, in a container"
@@ -243,11 +254,12 @@ release: fetch target-dir
 		$(ANDRIS_IMAGE) \
 		cargo build --release --frozen --workspace $(CARGO_FEATURES)
 
-# Run tests
+# Run tests. TESTARGS narrows the run to the tests whose name matches,
+# or passes cargo test further arguments; see its comment above.
 test: fetch target-dir
 	$(DOCKER_RUN_OFFLINE) \
 		$(ANDRIS_IMAGE) \
-		cargo test --frozen --workspace $(CARGO_FEATURES)
+		cargo test --frozen --workspace $(CARGO_FEATURES) $(TESTARGS)
 
 # Run linting checks (rustfmt + clippy), on the default build and on the
 # qemu feature's, which compiles code the default build leaves out.

@@ -85,7 +85,8 @@ locally:
 - **Cargo runs through the `Makefile`, inside Docker, never on the
   host.** Use `make build`,
   `make test` and `make lint`, which wrap cargo in a devcontainer as
-  ryll's do. Do not install a Rust toolchain on the host.
+  ryll's do; `make test TESTARGS=NAME` runs only the tests whose name
+  contains NAME. Do not install a Rust toolchain on the host.
 - **`make e2e` runs andris against Xvfb and ryll's headless client.**
   It needs nothing on the host beyond Docker, and runs in CI's merge
   tier.

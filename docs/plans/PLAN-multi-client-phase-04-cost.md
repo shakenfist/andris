@@ -293,6 +293,30 @@ it as a percentage of a core.
 exceeds 5% of a core sustained at three clients, and defer it with
 the number if it does not.**
 
+**Corrected 2026-12-11, by the anchor run, in two ways. Step 4e
+decides the verdict against this corrected reading, not the one
+above.**
+
+First, the ceiling is computed from `capture`, which records **wall
+time inside the capture call**, not CPU time. Decision 1 said as
+much about per-session timings and this decision then compared the
+result against a share of a core anyway. On the real desktop the two
+cannot be reconciled: three sessions each spent about 230 ms a
+10 s interval capturing, which is 6.9% of a core of wall time, while
+the whole process reported 5.4% of a core of CPU. Capture wall time
+exceeded the entire process's CPU, so part of it is waiting on the X
+server rather than burning a core. The ceiling is therefore an upper
+bound on *wall time* that sharing could remove from the blocking
+pool, and a strictly looser upper bound on CPU. It cannot be compared
+against a CPU threshold as though the two were the same quantity.
+
+Second, the workload. The ceiling tracks how much of the desktop is
+changing, and this decision never said at what. The operator settled
+it on 2026-12-11: the anchor run measures the real desktop and
+chooses the workload, and the threshold applies there. What the
+anchor found is in the Execution notes; the short version is that a
+real desktop is far quieter than any workload the rig runs.
+
 Five percent is chosen as roughly the cost of one whole client at
 open question 4's figure. Below it, the entire optimisation buys
 less than admitting one fewer client would, and a change to the
@@ -573,6 +597,71 @@ workload matching the real desktop's measured change rate.** He also
 agreed to the anchor run proceeding immediately. So the step order
 is now 4a, 4b, 4c, the anchor run, 4d, 4e, and step 4d's brief
 measures the workload the anchor selects rather than a default.
+
+### The dogfood anchor run, 2026-12-11 (AEDT)
+
+Run by the management session with the operator's go-ahead, in two
+parts. The desktop is `:20` at **2032x1344**, not the 2128x1264 this
+plan and open question 4 quote: that figure is from the 2026-11-17
+journal and the desktop has been resized since. The areas are within
+1.5% of each other, so the comparison stands, but the number in the
+master plan is stale.
+
+A second andris exported that display read-only, with `--no-audio`
+and `--no-clipboard` so that nothing could write to the operator's
+session, and injected no input. The operator's own andris, pid 1670
+from the pipx install, was left alone throughout; it is an older
+build and has neither the new fields nor the capture totals.
+
+**Part one: what a real desktop does.** 400 metrics intervals over
+six hours of real use, one client, read from Loki rather than
+generated:
+
+| | median | mean | min | max |
+|---|---|---|---|---|
+| fps | 1.40 | 2.71 | 1.30 | 21.50 |
+| capture (mean a pass) | 0.70 ms | 0.70 ms | 0.50 ms | 1.50 ms |
+| encode (mean a pass) | 0.20 ms | 0.27 ms | 0.10 ms | 1.40 ms |
+| display | 53 kbit/s | 140 kbit/s | 45 kbit/s | 2535 kbit/s |
+
+**Streams created in all 400 intervals: zero.** A real desktop is a
+draws-only desktop, and a quiet one: 1.4 fps and 53 kbit/s at the
+median. Every workload the rig runs is far busier -- its `draws` mode
+at 640x480 sends 15,820 kbit/s, three hundred times the median. So
+the 5.69% ceiling the rig measured there says nothing about this
+desktop, and the `stream` mode describes a case this desktop has
+never once entered. Note also that `changed N% of captured` is a
+ratio of changed area to *captured* area, not to the screen: at
+1.4 fps its median is 94%, because what little is captured has
+nearly all changed. It is not a measure of how much of the desktop
+moves.
+
+**Part two: three clients on the real desktop.** Three headless ryll
+clients, 45 s, twelve intervals. The desktop was busier than its
+median while this ran, at about 10.9 fps, because the run's own
+output was scrolling in a terminal on it:
+
+* capture a session: 165 to 266 ms an interval, median about 230 ms
+* encode a session: 76 to 93 ms an interval
+* process CPU: 5.2 to 5.6% of a core, RSS 91 MB, `clients 3`
+* no streams, no refreshes, all lz4 draws
+
+Two things follow. **The marginal cost of a client on this desktop is
+about 1.2 points of a core**, since three clients cost 5.4% against
+the roughly 3% open question 4 records for one -- an order of
+magnitude below the 13 to 15 points a client the rig measured at
+640x480, and the anchor's main result. And **the ceiling is 4.6% of
+a core at this activity, but of wall time, which here exceeds the
+whole process's CPU**: see the correction in decision 4. At the
+desktop's median activity rather than this busy moment the same
+arithmetic gives a few tenths of a point.
+
+What step 4d should measure, therefore, is the `draws` path at a
+picture small and slow enough to put the rig near a real desktop's
+1.4 fps and tens of kbit/s, with the busier sizes kept only to show
+the curve. What step 4e has to weigh is a ceiling expressed in wall
+time against a process that spends 5.4% of a core serving three
+clients.
 
 ## Risks and mitigations
 

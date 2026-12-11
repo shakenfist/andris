@@ -243,7 +243,9 @@ is planned. Each carries a recommendation.
    wider than phase 3; it is in Future work.
 4. **Is a shared capture in scope, or deferred on measurement?**
    *Recommendation: deferred until phase 4 has numbers.* One
-   session on the dogfood display (2128x1264) costs about 3% of a
+   session on the dogfood display (2128x1264 when this was written;
+   2032x1344 when phase 4's anchor run measured it on 2026-12-11,
+   within 1.5% of the same area) costs about 3% of a
    core: the service instance that ran 08:30–20:02 on 2026-11-17
    consumed 21 min 59 s of CPU over 11 h 32 m, and the one before
    it 1 h 25 m over 46 h. If two clients cost 6% there is nothing

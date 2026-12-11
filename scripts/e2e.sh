@@ -440,7 +440,7 @@ if ! echo "$line" | grep 'streams created=1 destroyed=1,' >/dev/null; then
     exit 1
 fi
 audio_frames=$(echo "$line" | sed -n 's/.*audio frames \([0-9]*\) at .*/\1/p')
-if [ "${audio_frames:-0}" -lt "$AUDIO_FRAMES" ] || ! echo "$line" | grep 'audio starts=1 stops=1;' >/dev/null; then
+if [ "${audio_frames:-0}" -lt "$AUDIO_FRAMES" ] || ! echo "$line" | grep 'audio starts=1 stops=1,' >/dev/null; then
     say "FAIL: the first session's metrics do not count $AUDIO_FRAMES audio frames and one start and stop: $line"
     exit 1
 fi

@@ -1025,7 +1025,7 @@ Nothing is logged for an interval in which no frame, refresh, stream
 frame or audio frame was sent, so an idle desktop is silent. A line reads:
 
 ```
-metrics: 12.4 fps (1 refreshes), draws lz4=118 bitmap=0 jpeg=6, display 842 kbit/s, capture 1.8 ms, encode 3.2 ms, ack lag 4.1 ms, ping 0.6 ms, scrub tiles 0, changed 31.5% of captured, streams created=0 destroyed=0, stream frames 0 at 0 kbit/s, stream encode - ms, server drops 0, window waits 0 for 0 ms, stream target -, audio frames 0 at 0 kbit/s, opus encode - ms, audio drops 0, audio starts=0 stops=0
+metrics: 12.4 fps (1 refreshes), draws lz4=118 bitmap=0 jpeg=6, display 842 kbit/s, capture 1.8 ms, encode 3.2 ms, ack lag 4.1 ms, ping 0.6 ms, scrub tiles 0, changed 31.5% of captured, streams created=0 destroyed=0, stream frames 0 at 0 kbit/s, stream encode - ms, server drops 0, window waits 0 for 0 ms, stream target -, audio frames 0 at 0 kbit/s, opus encode - ms, audio drops 0, audio starts=0 stops=0, process cpu 6.3% of a core, rss 412 MB, clients 1
 ```
 
 - `fps` is frames per second over the interval, and `refreshes` how
@@ -1074,6 +1074,16 @@ metrics: 12.4 fps (1 refreshes), draws lz4=118 bitmap=0 jpeg=6, display 842 kbit
   fell behind.
 - `audio starts` and `stops` count the `START` and `STOP` messages
   sent; the silence rule makes them come in pairs.
+- `process cpu` is the CPU andris itself used over the interval, as a
+  share of one core, so it can pass 100%. On a session's last line it
+  is what the process used while that session lasted, rather than
+  since andris started. It is read from `/proc` in 10 ms ticks, so
+  over a 10 s interval it moves in steps of 0.1%. It and `rss`, the
+  process's resident memory in megabytes as it is when the line is
+  written, are process-wide rather than the session's, and so are
+  repeated on every session's line.
+- `clients` is how many sessions were live when the line was written.
+  On a session's last line that includes the session that is ending.
 
 A `-` means there was nothing to average in the interval.
 

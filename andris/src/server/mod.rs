@@ -54,6 +54,7 @@ pub mod link;
 pub mod main_channel;
 pub mod opcodes;
 pub mod playback;
+pub mod process;
 pub mod session;
 pub mod stats;
 pub mod tls;
@@ -781,7 +782,8 @@ async fn serve_channel(stream: SpiceStream, linked: Linked, shared: &Shared) {
             };
             // Dropped before `_end`, so the summary precedes "session
             // ends", and after `drive`, so it sees how main closed.
-            let _summary = main_channel::SessionSummary::new(session.clone());
+            let _summary =
+                main_channel::SessionSummary::new(session.clone(), shared.registry.clone());
             let conn = ChannelConn::<MainOpcode>::new(stream, session.clone());
             // A replaced session ends when its main channel has said
             // goodbye, or after FAREWELL_TIMEOUT if it has not.

@@ -927,7 +927,7 @@ async fn the_counters_move_as_frames_are_sent() {
     assert!(second.changed_area - first.changed_area <= second.captured_area - first.captured_area);
     let delta = second.since(&first);
     assert!(delta.has_frames());
-    assert!(delta.summary(Duration::from_secs(1)).contains("1.0 fps"));
+    assert!(delta.summary(Duration::from_secs(1), 1).contains("1.0 fps"));
 }
 
 #[tokio::test]

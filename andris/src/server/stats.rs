@@ -31,6 +31,7 @@ use std::time::Duration;
 
 use shakenfist_spice_protocol::ChannelType;
 
+use super::process;
 use super::updates::Encoding;
 
 /// How often the main channel logs the summary, while frames flow.
@@ -91,7 +92,7 @@ fn saturating_add(counter: &AtomicU64, value: u64) {
 }
 
 /// A duration in whole microseconds, saturating.
-fn micros(duration: Duration) -> u64 {
+pub(super) fn micros(duration: Duration) -> u64 {
     u64::try_from(duration.as_micros()).unwrap_or(u64::MAX)
 }
 
@@ -401,6 +402,8 @@ impl Stats {
             audio_drops: self.audio_drops.load(RELAXED),
             audio_starts: self.audio_starts.load(RELAXED),
             audio_stops: self.audio_stops.load(RELAXED),
+            process_cpu_us: process::cpu_time().map(micros),
+            process_rss_bytes: process::resident_bytes(),
         }
     }
 }
@@ -483,6 +486,14 @@ pub struct StatsSnapshot {
     pub audio_starts: u64,
     /// Playback `STOP`s sent.
     pub audio_stops: u64,
+    /// The CPU time the whole andris process, not this session, had
+    /// used when the snapshot was taken, in microseconds, or `None` if
+    /// it could not be read. A running total, so
+    /// [`StatsSnapshot::since`] differences it.
+    pub process_cpu_us: Option<u64>,
+    /// The whole process's resident memory in bytes, or `None` if it
+    /// could not be read. A gauge: [`StatsSnapshot::since`] keeps it.
+    pub process_rss_bytes: Option<u64>,
 }
 
 impl StatsSnapshot {
@@ -515,11 +526,19 @@ impl StatsSnapshot {
         macro_rules! since {
             (
                 counters: $($counter:ident),*;
+                optional_counters: $($optional:ident),*;
                 timings: $($timing:ident),*;
                 gauges: $($gauge:ident),*
             ) => {
                 Self {
                     $($counter: self.$counter.saturating_sub(prev.$counter),)*
+                    // A counter that may be unreadable. A difference
+                    // needs both readings: with either missing it is
+                    // unknown, not the whole total.
+                    $($optional: self
+                        .$optional
+                        .zip(prev.$optional)
+                        .map(|(now, was)| now.saturating_sub(was)),)*
                     $($timing: self.$timing.since(&prev.$timing),)*
                     $($gauge: self.$gauge,)*
                 }
@@ -531,14 +550,19 @@ impl StatsSnapshot {
                 playback_bytes, captured_area, changed_area, scrub_tiles, streams_created,
                 streams_destroyed, stream_frames, stream_bytes, stream_server_drops, audio_frames,
                 audio_drops, audio_starts, audio_stops;
+            optional_counters: process_cpu_us;
             timings: capture, encode, ack_lag, window_wait, ping, stream_encode, audio_encode;
-            gauges: stream_target_bps
+            gauges: stream_target_bps, process_rss_bytes
         )
     }
 
     /// The one-line summary of this snapshot (normally a
-    /// [`StatsSnapshot::since`] difference) over `elapsed`.
-    pub fn summary(&self, elapsed: Duration) -> String {
+    /// [`StatsSnapshot::since`] difference) over `elapsed`, with
+    /// `clients` as the number of sessions live when it is written.
+    ///
+    /// The process's CPU and memory are the whole process's, not the
+    /// session's, so every session's line carries the same figures.
+    pub fn summary(&self, elapsed: Duration, clients: usize) -> String {
         let secs = elapsed.as_secs_f64().max(f64::EPSILON);
         let changed = if self.captured_area > 0 {
             format!(
@@ -553,13 +577,22 @@ impl StatsSnapshot {
         } else {
             '-'.to_string()
         };
+        // The CPU used over the interval, as a share of one core.
+        let cpu = self.process_cpu_us.map_or_else(
+            || '-'.to_string(),
+            |us| format!("{:.1}", us as f64 / 1e6 / secs * 100.0),
+        );
+        let rss = self
+            .process_rss_bytes
+            .map_or_else(|| '-'.to_string(), |bytes| (bytes / 1_000_000).to_string());
         format!(
             "{:.1} fps ({} refreshes), draws lz4={} bitmap={} jpeg={}, display {:.0} kbit/s, \
              capture {} ms, encode {} ms, ack lag {} ms, ping {} ms, scrub tiles {}, \
              changed {} of captured, streams created={} destroyed={}, stream frames {} at \
              {:.0} kbit/s, stream encode {} ms, server drops {}, \
              window waits {} for {} ms, stream target {}, audio frames {} at {:.0} kbit/s, \
-             opus encode {} ms, audio drops {}, audio starts={} stops={}",
+             opus encode {} ms, audio drops {}, audio starts={} stops={}, \
+             process cpu {}% of a core, rss {} MB, clients {}",
             (self.frames + self.refreshes) as f64 / secs,
             self.refreshes,
             self.lz4_draws,
@@ -587,6 +620,9 @@ impl StatsSnapshot {
             self.audio_drops,
             self.audio_starts,
             self.audio_stops,
+            cpu,
+            rss,
+            clients,
         )
     }
 }
@@ -607,10 +643,15 @@ impl Reporter {
     /// The summary line for the `elapsed` since the last call, or `None`
     /// if no frame was sent in it. Either way the next interval starts
     /// from `now`.
-    pub fn interval_line(&mut self, now: StatsSnapshot, elapsed: Duration) -> Option<String> {
+    pub fn interval_line(
+        &mut self,
+        now: StatsSnapshot,
+        elapsed: Duration,
+        clients: usize,
+    ) -> Option<String> {
         let delta = now.since(&self.prev);
         self.prev = now;
-        delta.has_frames().then(|| delta.summary(elapsed))
+        delta.has_frames().then(|| delta.summary(elapsed, clients))
     }
 }
 
@@ -673,6 +714,8 @@ mod tests {
         "audio_starts",
         "audio_stops",
         "playback_bytes",
+        "process_cpu_us",
+        "process_rss_bytes",
     ];
 
     /// The fields it deliberately leaves out: the per-encoding and
@@ -740,7 +783,7 @@ mod tests {
                     named.push(stringify!($field));
                     let mut snapshot = base();
                     snapshot.$field = $value;
-                    if snapshot.summary(SECOND) == base().summary(SECOND) {
+                    if snapshot.summary(SECOND, 1) == base().summary(SECOND, 1) {
                         silent.push(stringify!($field));
                     }
                 )*
@@ -776,6 +819,8 @@ mod tests {
             audio_starts = 7,
             audio_stops = 7,
             playback_bytes = 7000,
+            process_cpu_us = Some(500_000),
+            process_rss_bytes = Some(123_000_000),
         );
         assert!(
             silent.is_empty(),
@@ -800,7 +845,17 @@ mod tests {
         stats.area_updated(1000, 250);
         stats.ack_lag(Duration::from_millis(6));
         stats.ping_round_trip(Duration::from_micros(500));
-        stats.snapshot()
+        unmeasured(stats.snapshot())
+    }
+
+    /// `snapshot` as if the process's CPU and memory could not be read:
+    /// they are the test binary's own, which a test cannot predict.
+    fn unmeasured(snapshot: StatsSnapshot) -> StatsSnapshot {
+        StatsSnapshot {
+            process_cpu_us: None,
+            process_rss_bytes: None,
+            ..snapshot
+        }
     }
 
     /// A session with one live stream that sent two frames.
@@ -813,7 +868,7 @@ mod tests {
         stats.stream_encode_done(Duration::from_millis(4));
         stats.stream_server_drop();
         stats.stream_target(1_500_000);
-        stats.snapshot()
+        unmeasured(stats.snapshot())
     }
 
     #[test]
@@ -867,11 +922,11 @@ mod tests {
         );
         assert_eq!(first.audio_encode.mean(), Some(Duration::from_micros(50)));
         assert_eq!(first.total_bytes(), 12_500);
-        let line = first.summary(Duration::from_secs(1));
+        let line = first.summary(Duration::from_secs(1), 1);
         assert!(
-            line.ends_with(
+            line.contains(
                 "audio frames 100 at 100 kbit/s, opus encode 0.05 ms, audio drops 5, \
-                 audio starts=1 stops=1"
+                 audio starts=1 stops=1, process cpu "
             ),
             "{line}"
         );
@@ -968,18 +1023,18 @@ mod tests {
         let delta = total.since(&first);
         assert_eq!(delta.window_wait.count, 2);
         assert_eq!(delta.window_wait.total, Duration::from_millis(350));
-        let line = delta.summary(Duration::from_secs(10));
+        let line = delta.summary(Duration::from_secs(10), 1);
         assert!(line.contains("window waits 2 for 350 ms"), "{line}");
-        let line = total.summary(Duration::from_secs(10));
+        let line = total.summary(Duration::from_secs(10), 1);
         assert!(line.contains("window waits 3 for 390 ms"), "{line}");
         // An interval with no waits says so rather than omitting it.
-        let line = total.since(&total).summary(Duration::from_secs(10));
+        let line = total.since(&total).summary(Duration::from_secs(10), 1);
         assert!(line.contains("window waits 0 for 0 ms"), "{line}");
     }
 
     #[test]
     fn summary_formats_the_interval() {
-        let line = busy().summary(Duration::from_secs(1));
+        let line = busy().summary(Duration::from_secs(1), 1);
         assert_eq!(
             line,
             "1.0 fps (0 refreshes), draws lz4=1 bitmap=0 jpeg=0, display 100 kbit/s, \
@@ -987,20 +1042,22 @@ mod tests {
              changed 25.0% of captured, streams created=0 destroyed=0, stream frames 0 at \
              0 kbit/s, stream encode - ms, server drops 0, \
              window waits 0 for 0 ms, stream target -, audio frames 0 at 0 kbit/s, \
-             opus encode - ms, audio drops 0, audio starts=0 stops=0"
+             opus encode - ms, audio drops 0, audio starts=0 stops=0, \
+             process cpu -% of a core, rss - MB, clients 1"
         );
-        let line = streaming().summary(Duration::from_secs(2));
+        let line = streaming().summary(Duration::from_secs(2), 1);
         assert!(
             line.ends_with(
                 "streams created=1 destroyed=0, stream frames 2 at 100 kbit/s, \
                  stream encode 3.0 ms, server drops 1, window waits 0 for 0 ms, \
                  stream target 1500 kbit/s, audio frames 0 at 0 kbit/s, opus encode - ms, \
-                 audio drops 0, audio starts=0 stops=0"
+                 audio drops 0, audio starts=0 stops=0, \
+                 process cpu -% of a core, rss - MB, clients 1"
             ),
             "{line}"
         );
         // With nothing measured the means are dashes.
-        let line = StatsSnapshot::default().summary(Duration::from_secs(10));
+        let line = StatsSnapshot::default().summary(Duration::from_secs(10), 1);
         assert!(line.contains("capture - ms"), "{line}");
         assert!(line.contains("changed - of captured"), "{line}");
     }
@@ -1064,11 +1121,95 @@ mod tests {
     fn an_idle_interval_logs_nothing() {
         let mut reporter = Reporter::default();
         let idle = StatsSnapshot::default();
-        assert_eq!(reporter.interval_line(idle, STATS_INTERVAL), None);
+        assert_eq!(reporter.interval_line(idle, STATS_INTERVAL, 1), None);
 
         let busy = busy();
-        assert!(reporter.interval_line(busy, STATS_INTERVAL).is_some());
+        assert!(reporter.interval_line(busy, STATS_INTERVAL, 1).is_some());
         // Nothing more was sent, so the next interval is quiet.
-        assert_eq!(reporter.interval_line(busy, STATS_INTERVAL), None);
+        assert_eq!(reporter.interval_line(busy, STATS_INTERVAL, 1), None);
+    }
+
+    #[test]
+    fn process_cpu_is_the_difference_as_a_share_of_a_core() {
+        let earlier = StatsSnapshot {
+            process_cpu_us: Some(40_000_000),
+            process_rss_bytes: Some(900_000_000),
+            ..StatsSnapshot::default()
+        };
+        let later = StatsSnapshot {
+            process_cpu_us: Some(42_500_000),
+            process_rss_bytes: Some(250_000_000),
+            ..earlier
+        };
+        let delta = later.since(&earlier);
+        assert_eq!(delta.process_cpu_us, Some(2_500_000));
+        // RSS is a gauge: the latest reading, not a difference.
+        assert_eq!(delta.process_rss_bytes, Some(250_000_000));
+        // 2.5 s of CPU in 10 s is a quarter of a core.
+        let line = delta.summary(Duration::from_secs(10), 1);
+        assert!(
+            line.ends_with("process cpu 25.0% of a core, rss 250 MB, clients 1"),
+            "{line}"
+        );
+        // More than one core's worth shows as over 100%.
+        let line = delta.summary(Duration::from_secs(1), 1);
+        assert!(line.contains("process cpu 250.0% of a core"), "{line}");
+    }
+
+    #[test]
+    fn an_unreadable_process_figure_is_a_dash() {
+        let readable = StatsSnapshot {
+            process_cpu_us: Some(1_000_000),
+            process_rss_bytes: Some(5_000_000),
+            ..StatsSnapshot::default()
+        };
+        let line = readable.summary(Duration::from_secs(1), 1);
+        assert!(
+            line.contains("process cpu 100.0% of a core, rss 5 MB"),
+            "{line}"
+        );
+
+        let no_rss = StatsSnapshot {
+            process_rss_bytes: None,
+            ..readable
+        };
+        let line = no_rss.summary(Duration::from_secs(1), 1);
+        assert!(
+            line.contains("process cpu 100.0% of a core, rss - MB"),
+            "{line}"
+        );
+
+        let no_cpu = StatsSnapshot {
+            process_cpu_us: None,
+            ..readable
+        };
+        let line = no_cpu.summary(Duration::from_secs(1), 1);
+        assert!(
+            line.contains("process cpu -% of a core, rss 5 MB"),
+            "{line}"
+        );
+        // And a CPU reading that is unreadable now stays so in a
+        // difference, whatever came before.
+        assert_eq!(no_cpu.since(&readable).process_cpu_us, None);
+        // And so does one that was unreadable before: the difference
+        // is not the whole total.
+        assert_eq!(readable.since(&no_cpu).process_cpu_us, None);
+    }
+
+    #[test]
+    fn the_summary_names_the_client_count_it_is_given() {
+        let snapshot = StatsSnapshot::default();
+        for clients in [0, 1, 3] {
+            let line = snapshot.summary(Duration::from_secs(1), clients);
+            assert!(line.ends_with(&format!("clients {clients}")), "{line}");
+        }
+    }
+
+    #[test]
+    fn a_session_snapshot_carries_the_process_figures() {
+        let snapshot = Stats::default().snapshot();
+        assert!(snapshot.process_cpu_us.is_some());
+        #[cfg(target_os = "linux")]
+        assert!(snapshot.process_rss_bytes.is_some_and(|rss| rss > 0));
     }
 }

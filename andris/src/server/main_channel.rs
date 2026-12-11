@@ -58,8 +58,9 @@ use tracing::{debug, info};
 use super::agent::{AGENT_WINDOW, Agent, ClipboardChange};
 use super::channel::{ChannelConn, ChannelContext};
 use super::opcodes::MainOpcode;
-use super::session::{MouseMode, Session};
-use super::stats::{Reporter, STATS_INTERVAL};
+use super::process;
+use super::session::{MouseMode, Session, SessionRegistry};
+use super::stats::{Reporter, STATS_INTERVAL, StatsSnapshot, micros};
 
 /// How often the main channel pings the client.
 pub const PING_INTERVAL: Duration = Duration::from_secs(30);
@@ -108,12 +109,47 @@ pub async fn run(ctx: ChannelContext, conn: ChannelConn<MainOpcode>) -> Result<(
 /// channel's task ends or is cancelled, which is the session's end. It
 /// is held outside [`drive`](super::channel::drive), so the line also
 /// says which channel closed first, and why, even when that was main.
-pub struct SessionSummary(Arc<Session>);
+pub struct SessionSummary {
+    session: Arc<Session>,
+    registry: Arc<SessionRegistry>,
+    /// The process's CPU time, in microseconds, when the session began:
+    /// the line reports what the process used during the session, not
+    /// since it started.
+    cpu_at_start: Option<u64>,
+}
 
 impl SessionSummary {
-    pub fn new(session: Arc<Session>) -> Self {
-        Self(session)
+    /// A summary of `session`, written when it is dropped. `registry` is
+    /// where the line's count of live clients is read: the summary is
+    /// dropped before the session is ended, so the count includes
+    /// `session` itself.
+    pub fn new(session: Arc<Session>, registry: Arc<SessionRegistry>) -> Self {
+        Self {
+            session,
+            registry,
+            cpu_at_start: process::cpu_time().map(micros),
+        }
     }
+}
+
+/// The whole-session summary line for `stats`. Every counter in it
+/// counts from the session's start, except the process's CPU, which
+/// counts from the process's: `cpu_at_start` is what it had used when
+/// the session began, and the line reports the difference.
+fn session_summary(
+    stats: StatsSnapshot,
+    cpu_at_start: Option<u64>,
+    elapsed: Duration,
+    clients: usize,
+) -> String {
+    StatsSnapshot {
+        process_cpu_us: stats
+            .process_cpu_us
+            .zip(cpu_at_start)
+            .map(|(now, start)| now.saturating_sub(start)),
+        ..stats
+    }
+    .summary(elapsed, clients)
 }
 
 /// How long the summary reports `session` as having been quiet for:
@@ -133,16 +169,18 @@ fn reported_quiet_for(session: &Session) -> Option<Duration> {
 
 impl Drop for SessionSummary {
     fn drop(&mut self) {
-        let elapsed = self.0.elapsed();
+        let elapsed = self.session.elapsed();
+        let stats = self.session.stats();
         info!(
-            session = self.0.id(),
-            replaced_by = self.0.replaced_by().map(tracing::field::display),
-            closed_first = self.0.closed_first().map(tracing::field::display),
-            timed_out_quiet_for_ms = reported_quiet_for(&self.0).map(|quiet| quiet.as_millis()),
+            session = self.session.id(),
+            replaced_by = self.session.replaced_by().map(tracing::field::display),
+            closed_first = self.session.closed_first().map(tracing::field::display),
+            timed_out_quiet_for_ms =
+                reported_quiet_for(&self.session).map(|quiet| quiet.as_millis()),
             "session ends after {:.1} s: {}; {} kB written in all",
             elapsed.as_secs_f64(),
-            self.0.stats().summary(elapsed),
-            self.0.stats().total_bytes() / 1000,
+            session_summary(stats, self.cpu_at_start, elapsed, self.registry.len()),
+            stats.total_bytes() / 1000,
         );
     }
 }
@@ -238,7 +276,11 @@ pub async fn serve_reporting(
             }
             _ = reports.tick() => {
                 let now = Instant::now();
-                if let Some(line) = reporter.interval_line(session.stats(), now - reported) {
+                if let Some(line) = reporter.interval_line(
+                    session.stats(),
+                    now - reported,
+                    ctx.registry.len(),
+                ) {
                     info!(session = session.id(), "metrics: {line}");
                 }
                 reported = now;
@@ -358,11 +400,28 @@ mod tests {
 
     use super::*;
     use crate::platform::Size;
+
+    /// A process that has used 1319 s of CPU, a session of it that
+    /// began at 1259 s and lasted 60 s: the line reports the session's
+    /// 60 s, a whole core, not the process's 2198% of one.
+    #[test]
+    fn the_session_end_line_reports_the_cpu_used_during_the_session() {
+        let stats = StatsSnapshot {
+            process_cpu_us: Some(1_319_000_000),
+            ..StatsSnapshot::default()
+        };
+        let line = session_summary(stats, Some(1_259_000_000), Duration::from_secs(60), 1);
+        assert!(line.contains("process cpu 100.0% of a core"), "{line}");
+
+        // With no reading from the start there is no difference to
+        // report, rather than the process's whole total.
+        let line = session_summary(stats, None, Duration::from_secs(60), 1);
+        assert!(line.contains("process cpu -% of a core"), "{line}");
+    }
     use crate::platform::synthetic::SyntheticPlatform;
     use crate::server::channel::ClientCaps;
     use crate::server::display::DisplayOptions;
     use crate::server::opcodes::ServerOpcode;
-    use crate::server::session::SessionRegistry;
     use crate::test_wire::WireReader;
 
     /// A session recorded as both overdue and replaced is reported as

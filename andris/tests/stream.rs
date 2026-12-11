@@ -893,7 +893,7 @@ async fn the_metrics_count_streams_and_carry_the_target() {
     assert!(during.stream_bytes > 0);
     assert!(during.stream_encode.count >= during.stream_frames);
     assert_eq!(during.stream_target_bps, video_cap());
-    let line = during.summary(Duration::from_secs(1));
+    let line = during.summary(Duration::from_secs(1), 1);
     assert!(
         line.contains("streams created=1 destroyed=0, stream frames ")
             && line.contains("stream target 1000 kbit/s"),
@@ -912,7 +912,7 @@ async fn the_metrics_count_streams_and_carry_the_target() {
     // been read.
     assert_eq!(after.stream_frames, viewer.frames as u64);
     assert_eq!(after.stream_target_bps, 0);
-    let line = after.summary(Duration::from_secs(1));
+    let line = after.summary(Duration::from_secs(1), 1);
     assert!(line.contains("stream target -"), "{line}");
 }
 

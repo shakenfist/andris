@@ -220,12 +220,28 @@ printed three times. That is accepted -- each line stays
 self-contained for analysis, which a separate process-level line
 logged by a fourth owner would not be worth the task to arrange.
 
-CPU comes from `getrusage(RUSAGE_SELF)`, user plus system, which
-is POSIX and needs no `/proc`. RSS comes from `/proc/self/statm`,
-behind `#[cfg(target_os = "linux")]`, because `ru_maxrss` is a
-peak that never falls and a peak cannot show a client leaving. On
-any platform where the read is unavailable the field prints `-`,
-as `stream target` and `opus encode` already do.
+Both figures are read from `/proc`, as text: CPU from
+`/proc/self/stat`'s `utime` and `stime`, RSS from
+`/proc/self/status`'s `VmRSS`. Both sit behind
+`#[cfg(target_os = "linux")]` and print `-` elsewhere, as
+`stream target` and `opus encode` already do.
+
+**Corrected 2026-12-11, during step 4a.** This decision first said
+CPU would come from `getrusage(RUSAGE_SELF)`, "which is POSIX and
+needs no `/proc`", and RSS from `/proc/self/statm`. That was
+written without checking that the crate has
+`#![deny(unsafe_code)]` (`andris/src/lib.rs:23`) and that the only
+three modules opting out are all under `platform/`, where andris
+talks to C. `getrusage`, and the `sysconf` that `statm`'s page
+count needs, would together have made `server/` the first part of
+the crate to contain `unsafe`. Reading `/proc` needs none:
+`VmRSS` is already in kilobytes, so no page size is wanted, and
+`/proc/self/stat` counts in USER_HZ, which proc(5) fixes at 100.
+The cost is resolution -- one tick, 10 ms, which over a 10 s
+interval quantises to 0.1% of a core -- and that is far finer than
+the differences this phase measures. `ru_maxrss` stays rejected
+for the original reason, which still holds: it is a peak that
+never falls, so it cannot show a client leaving.
 
 ### 3. The rig runs on Xvfb at a fixed geometry; one dogfood run anchors it
 
@@ -375,6 +391,61 @@ premises that were checked, and anything a later step should not
 re-derive. The dogfood anchor run of decision 3 is recorded here
 by the management session, before step 4e.
 
+### Back brief, 2026-12-11 (AEDT)
+
+The operator's answers to the gates below:
+
+* **The rig's shape:** factor out `scripts/e2e-lib.sh`, which both
+  `scripts/e2e.sh` and the new `scripts/client-cost.sh` source.
+  Step 4b therefore refactors `e2e.sh`, which is the merge-tier
+  gate, so its existing lanes must still pass unchanged.
+  `scripts/e2e-xrdp.sh` and `scripts/e2e-kerbside.sh` duplicate
+  two of the same helpers each and are **left alone**: converting
+  them is follow-up, not part of this phase.
+* **The workload:** driven against the desktop independently of
+  the clients, so that it is identical whatever the client count.
+  The default geometry is 1024x768, as `scripts/e2e.sh:90` uses,
+  and a pass runs 60 s, which is several `STATS_INTERVAL`s.
+* **The dogfood anchor run:** held. Step 4d runs the Xvfb passes
+  only; the management session asks the operator before the
+  anchor, and so before step 4e.
+* **Pushing and opening the pull request:** granted for this phase.
+
+### Step 4a, 2026-12-11 (AEDT)
+
+The rig will write under `/tmp` rather than the session's scratch
+directory, because `make e2e` runs these scripts in the
+devcontainer against a read-only checkout; `scripts/e2e.sh:1-6`
+says so. Step 4b should not re-derive that.
+
+Decision 2's reading of CPU and RSS was corrected at source; the
+note there has the detail. In short, the crate denies `unsafe`
+outside three `platform/` modules and `/proc` needs none, so the
+convention was not widened: `AGENTS.md`, `ARCHITECTURE.md`,
+`docs/reading-guide.md` and `andris/src/lib.rs` are untouched by
+this phase.
+
+Two defects were found by reading the diff rather than the report,
+and fixed before the step was committed.
+
+* The session-end line formatted a raw cumulative snapshot, so it
+  divided the *process's* CPU since andris started by the
+  *session's* lifetime. With the figures in open question 4 -- a
+  process 11 h 32 m old having used 21 m 59 s -- a 60 s session
+  would have reported about 2198% of a core. `SessionSummary` now
+  records the process's CPU as the session begins, and the line
+  reports the difference. Every other field on that line is
+  per-session already and stays raw.
+* The `since!` macro's new optional counter treated a missing
+  earlier reading as zero, so the line after any failed read would
+  have reported the cumulative total as one interval's worth. It
+  now yields `None`, which prints `-`.
+
+Incidentally fixed: the session-end line called `Session::stats()`
+twice and so formatted two different snapshots in one line. It
+takes one snapshot now and uses it for both the summary and the
+byte total.
+
 ## Risks and mitigations
 
 | Risk | Mitigation |
@@ -382,7 +453,7 @@ by the management session, before step 4e.
 | The rig's numbers are dominated by Xvfb and ryll rather than by andris, and the marginal cost looks like noise | The rig reports per-session `capture` and `encode` totals from andris's own `Stats` beside the process figure, so the share of the process that is andris's display path is visible. If the marginal CPU is within the run-to-run spread that step 4d measures across three runs per client count, the verdict in 4e says so rather than reporting a difference that is not there. Checked by the management session when it reviews 4d's diff, against the spread in the table. |
 | A synthetic 1024x768 workload says nothing about a 2128x1264 desktop, and the published number misleads an operator | Decision 3's anchor run, and `docs/performance.md` stating in its own words that the numbers come from a fixed-geometry Xvfb. The management session runs the anchor and records it in Execution notes before 4e; if the scaled rig figure is nowhere near open question 4's 3%, 4e says the rig does not predict a real desktop instead of publishing a prediction. |
 | Decision 4's threshold turns out to be the wrong question -- capture is cheap but something else duplicates expensively | The rig reports encode totals as well as capture, so a duplicated cost that is not capture shows up in the same table. 4e is briefed to reconcile and report, not to force the answer into the shared-capture frame; a finding that the duplication is somewhere else goes to Future work with its number. |
-| Step 4a's `getrusage` or `/proc/self/statm` read is wrong, and every number after it is wrong | Unit tests in 4a assert the delta arithmetic against a known `elapsed`, and 4b's rig cross-checks the process CPU it reads from andris's own line against what it can read externally for the same pid -- a disagreement of more than a few percent is a failed pass. Management session checks that cross-check exists when reviewing 4b. |
+| Step 4a's `/proc/self/stat` or `/proc/self/status` read is wrong, and every number after it is wrong | Unit tests in 4a assert the delta arithmetic against a known `elapsed`, and 4b's rig cross-checks the process CPU it reads from andris's own line against what it can read externally for the same pid -- a disagreement of more than a few percent is a failed pass. Management session checks that cross-check exists when reviewing 4b. |
 | The two-client e2e lane flakes in the merge queue, as the liveness tests did (#131) | 4c asserts on what arrives through each client's control socket with the script's existing `wait_until` bounds, never on a timeout, and the lane runs in the merge tier only. #131 is the standing example and is open; if the new lane flakes the same way it is reported against #131 rather than retried. |
 | The anchor run disturbs the operator's working desktop | It is not a sub-agent's to run. The back brief gates it, the management session runs it at a time the operator picks, and the operator is told in advance that phase 3's rule will refuse resizes from all three clients while it is up. |
 

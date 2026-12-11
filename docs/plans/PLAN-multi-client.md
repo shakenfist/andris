@@ -41,7 +41,7 @@ authenticates begins a session and replaces the one before it:
 `RegistryState` holds `current: Option<Arc<Session>>`, and
 `SessionRegistry::begin` swaps it (`andris/src/server/session.rs`).
 A secondary channel must name the current session or be refused
-with `BadConnectionId` (`server/link.rs:267`). That was the right
+with `BadConnectionId` (`server/link.rs:337`). That was the right
 call for phase 4 of the X11 desktop plan, and it is written down
 as a commitment in seven places:
 
@@ -138,6 +138,21 @@ and the platform handles every task shares.
   and the replacement tests in `tests/{link,main_channel,inputs,
   display,agent,stream,x11}.rs` assert the one-at-a-time
   behaviour.
+
+**Since this was written** (noted 2026-12-11, while phase 4 was
+planned; the bullets above describe 2026-11-17 on purpose and are
+left as they were). Phase 1 closed the first bullet: the registry
+holds up to `--max-clients` sessions, three by default
+(`andris/src/config.rs:40` and `:217`), with the cap enforced in
+`SessionRegistry::begin` (`andris/src/server/session.rs:574`), and
+closed the last: the rig drives several headless sessions at once
+through `start_with_max_clients` (`andris/tests/support/mod.rs:147`).
+Phase 2 closed the second: `--client-timeout`
+(`andris/src/config.rs:231`, 90 s by default), waited on at
+`andris/src/server/mod.rs:732`. Phase 3 answered the third, by
+stating a rule for each of the three resources and enforcing the
+one that needed it. The fourth bullet, capture and encode being per
+session, is still true and is phase 4's subject.
 
 ### What the two-viewer semantics already are
 
@@ -265,7 +280,7 @@ as each phase comes up.
 | 1. A registry of N sessions | PLAN-multi-client-phase-01-registry.md | Complete | dc460de |
 | 2. Liveness and eviction | PLAN-multi-client-phase-02-liveness.md | Complete | f2b9f34 |
 | 3. Arbitrating the unshareable | PLAN-multi-client-phase-03-arbitration.md | Complete | cd8fb72 |
-| 4. The cost of a second client | PLAN-multi-client-phase-04-cost.md | Not started | |
+| 4. The cost of a second client | PLAN-multi-client-phase-04-cost.md | In progress | |
 | 5. The documentation reversal | PLAN-multi-client-phase-05-docs.md | Not started | |
 | 6. Push audit | This file, below | Not started | |
 
@@ -414,9 +429,22 @@ that line goes, rather than a mechanism.
 
 Measure one, two and three clients against the dogfood display,
 and compare with the ~3% of a core per client recorded in open
-question 4. Add a two-client lane to `scripts/e2e.sh`, which is
-also what phase 3's arbitration rules need in order to be tested
-end to end.
+question 4. Add a two-client lane to `scripts/e2e.sh`.
+
+**Corrected 2026-12-11, while phase 4 was planned.** This section
+said the two-client e2e lane was "also what phase 3's arbitration
+rules need in order to be tested end to end". Phase 3 tested them
+in process instead (`andris/tests/multi_client.rs`), so the lane
+needs its own justification, which
+[phase 4's plan](PLAN-multi-client-phase-04-cost.md) gives it. The
+section also assumed the measurement was a matter of running
+clients and reading a number: andris cannot measure CPU or memory
+at all -- no `getrusage`, no read of `/proc/self/stat`, no
+criterion bench, no soak harness, no control socket -- so phase 4
+has to build the instrument before it can take the measurement.
+The per-session `capture` and `encode` totals it needs for the
+shared-capture question are, however, already recorded
+(`andris/src/server/stats.rs:144-151`); only the mean is printed.
 
 Then decide whether a shared capture — one capture per frame
 feeding N encoders, each keeping its own shadow — is worth
@@ -568,7 +596,8 @@ asked:
   `pipx install andris` has the behaviour that caused the incident.
   Filed as #116: a release, or a note in `docs/running.md`, so
   that the next person to install it does not debug what is
-  already fixed.
+  already fixed. **Closed.** Release 0.2.0 was cut on 2026-12-10
+  (`7ee97a4`), and it carries `42ef302`.
 
 ### Back brief
 

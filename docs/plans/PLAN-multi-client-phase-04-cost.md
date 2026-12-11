@@ -1,0 +1,451 @@
+# Phase 4: The cost of a second client
+
+Open question 4 asks whether a shared capture -- one capture per
+frame feeding N encoders, each keeping its own shadow -- is worth
+building, and answers itself with "deferred until phase 4 has
+numbers". This phase produces the numbers, and then answers it.
+
+Master plan:
+[PLAN-multi-client.md](PLAN-multi-client.md), phase 4 of six.
+
+**Planning effort: medium.** The master plan assigns medium effort
+to phases 4 and 5. Nothing here turns on SPICE protocol semantics
+or concurrency: the mechanism this phase adds is a gauge, and the
+judgement it carries is about what to measure and what threshold
+to decide on, which is in this plan rather than in the code.
+
+## Scope
+
+In scope:
+
+* A process CPU and resident-size gauge on the metrics line,
+  beside the live client count, so that the cost of a client is
+  observable in production and not only in a rig.
+* A repeatable measurement rig, `scripts/client-cost.sh`, which
+  runs andris against a fixed-geometry Xvfb with a scripted
+  workload and one, two and three clients, and reports CPU, RSS,
+  bandwidth and the per-session capture and encode totals.
+* A two-client lane in `scripts/e2e.sh`.
+* `docs/performance.md`: the measured numbers, the method that
+  produced them, and what they mean for an operator choosing
+  `--max-clients`.
+* A written answer to open question 4, with the shared-capture
+  work either built or deferred to Future work on the evidence.
+
+Out of scope, and stated here because each is a thing a reader
+will expect:
+
+* **Building the shared capture path**, unless decision 4's
+  threshold is crossed. If it is crossed, it is its own phase
+  rather than a step of this one: it changes the damage and
+  capture seam for every session, and that is not a change to make
+  at the end of a measurement phase. The phase's deliverable is
+  the verdict; the build follows the verdict.
+* **Per-session CPU attribution.** Decision 1 explains why andris
+  cannot have it.
+* **A performance lane in CI.** Decision 6.
+* **Fixing ryll#810**, the two connections per reconnect attempt.
+  Decision 7 works around it rather than waiting on it.
+* **The documentation reversal**, which is phase 5's. This phase
+  writes one new page and edits the metrics section; it does not
+  go back over the seven places that promised one client.
+
+## What the survey found
+
+Phase 4's section in the master plan was written on 2026-11-17,
+before phases 1, 2 and 3 executed. Two of its four sentences no
+longer hold, and the gap it does not mention is the one that
+matters most.
+
+### 1. Andris cannot measure CPU at all, and that is the whole deliverable
+
+The master plan's success criteria include "the cost of each
+additional client is written down as a measured number, not an
+estimate". Nothing in the tree can produce that number.
+
+* There is no `getrusage` call and no read of `/proc/self/stat` or
+  `/proc/self/statm` anywhere in `andris/src/`. The only `/proc`
+  read is the effective uid, `andris/src/config.rs:574-580`.
+* There are no criterion benches: no `benches/` directory, no
+  `[[bench]]` entry, and no `criterion` dependency in
+  `Cargo.toml` or `andris/Cargo.toml`.
+* There is no soak harness and no CI performance lane. The `e2e`
+  and `e2e-kerbside` jobs (`.github/workflows/ci.yml:370`
+  and `:414`) are functional only, and neither `scripts/e2e.sh`
+  nor `scripts/e2e-drive.py` measures CPU.
+* Andris has no control socket. The `stats` verb that
+  `scripts/e2e-drive.py` polls is ryll's, on the client side.
+
+The ~3% of a core in open question 4
+([PLAN-multi-client.md:229-237](PLAN-multi-client.md)) is
+whole-process CPU from `systemd` accounting divided by wall time,
+read out of a journal that is not in the repository. It is a real
+number and it is not reproducible by anyone reading this plan.
+
+What *does* exist is per-session instrumentation, and it is good.
+Each `Session` owns a `Stats` (`andris/src/server/session.rs:210`)
+of about a thousand lines (`andris/src/server/stats.rs`), with
+`capture` and `encode` recorded as `Timing`s
+(`stats.rs:117-140`) whose snapshots carry `total`, `count` and
+`last` (`stats.rs:144-151`). `summary` prints only the mean
+(`stats.rs:538-539`), but the total is already there. That total
+is what decision 4 computes the shared-capture ceiling from, and
+no new instrumentation is needed for it.
+
+What it cannot see is CPU and memory, and nothing records how many
+clients were connected when a line was logged.
+
+### 2. "which is also what phase 3's arbitration rules need in order to be tested end to end" is stale
+
+Phase 3 tested its arbitration rules in process, not end to end.
+`andris/tests/multi_client.rs` is 930 lines of `#[tokio::test]`:
+the resize refusal and its `NOTIFY` at `:332`, `:372`, `:397`,
+`:420` and `:461`, the clipboard at `:556-810`, the lock keys at
+`:885`. The rig holds N sessions through `start_with_max_clients`
+(`andris/tests/support/mod.rs:147`).
+
+So the two-client e2e lane is no longer the thing that lets phase
+3 be tested. It is still worth building, for a different reason
+(decision 5), and this plan says so rather than repeating a
+justification that has expired. Corrected at source in the master
+plan's phase 4 section.
+
+### 3. `scripts/e2e.sh` exists, and nothing in it ever runs two clients at once
+
+The file is 592 lines. Every ryll is stopped before the next
+starts: the `--no-h264` client at `:476-489` begins after
+`stop ryll INT` at `:434`, and the `--no-audio` client at
+`:502-513` runs against a second andris on another port. The
+script never passes `--max-clients`, so the shipped default of 3
+would admit a concurrent client -- nothing starts one.
+
+It does have the helpers the rig needs: `start`, `stop`,
+`wait_until`, `say`, and `last_session_end` (`:425-428`), which
+already parses assertions out of andris's metrics lines.
+
+`scripts/e2e-drive.py` drives one ryll control socket per
+invocation (`--socket`) and has no multi-client mode.
+
+### 4. Several of the master plan's "What is not ready" bullets have been overtaken
+
+Phases 1 to 3 closed them, which is what phases are for. The
+Situation section narrates 2026-11-17 deliberately, so the bullets
+were not rewritten; a dated note was added after the list instead,
+and one stale pointer was fixed: `BadConnectionId` moved from
+`server/link.rs:267` to `:337`.
+
+For the record, what has shipped: `--max-clients`
+(`andris/src/config.rs:217`), defaulting to 3 (`:40`, asserted at
+`:1114`), with the cap enforced in `SessionRegistry::begin`
+(`andris/src/server/session.rs:574`); `--client-timeout`
+(`config.rs:231`, 90 s by default) with the deadline waited on at
+`andris/src/server/mod.rs:732`; and a test rig that drives several
+headless sessions at once against a synthetic 256x192 platform.
+
+### 5. The capture and encode seam is untouched and ready to be shared
+
+Each display channel subscribes for itself
+(`andris/src/server/display.rs:189-193`), `DamageHub` gives every
+subscriber its own pending region (`andris/src/platform/damage.rs:640-648`)
+and fans out at `:652`, and capture runs per session through
+`capture_or_skip` (`display.rs:548-557`). Nothing shared exists
+and nothing is prepared for one. Phase 1 left this alone on
+purpose (`PLAN-multi-client-phase-01-registry.md:363-364`).
+
+So the design in the master plan's phase 4 section is still the
+right design if the numbers call for it. Nothing has foreclosed
+it.
+
+### 6. Nothing else was wrong
+
+The remaining claims in the section hold. The deferral target
+exists in Future work (`PLAN-multi-client.md:510-511`), and
+`libc = "0.2"` is already a dependency of the `andris` crate
+(`andris/Cargo.toml:23`), so decision 2 adds none.
+
+## Decisions
+
+### 1. The measurement is differential and whole-process
+
+Andris cannot attribute CPU to a session, and this phase does not
+teach it to. Sessions are tokio tasks on a shared runtime with a
+shared blocking pool; capture runs on that pool
+(`andris/src/server/inputs.rs:146-152` is the pattern), so the
+thread that burns the CPU is not the session's. Per-task CPU
+accounting would mean instrumenting every await point, which is a
+far larger change than the question justifies.
+
+So the headline number is produced by subtraction: run the same
+workload with one, two and three clients, measure whole-process
+CPU each time, and report the marginal cost as the difference. The
+per-session capture and encode totals from `Stats` corroborate it
+and apportion it, but they are not the headline, because wall time
+inside a blocking call is not CPU time and summing it across
+sessions would double-count nothing in particular.
+
+### 2. Andris reports its own CPU, RSS and client count on the metrics line
+
+This is the decision most likely to be argued with, so the
+argument against it goes first. The phase owes a measurement, not
+a feature. An external sampler -- `/proc/<pid>/stat` read by the
+rig, or `systemd-cgtop` -- would produce the same numbers without
+touching `andris/src/` at all, and adding a gauge to a server in
+order to measure it is how measurement phases turn into
+instrumentation phases.
+
+It goes in anyway, for three reasons.
+
+The rig needs the samples aligned with the per-session stats.
+Decision 4's threshold compares a process-wide CPU delta against
+per-session capture totals accumulated over the same interval. An
+external sampler runs on its own clock and samples a different
+10 seconds, and reconciling two clocks after the fact is more
+fragile than reading the counter where the other counters are
+already read.
+
+`docs/running.md` already sends the operator looking for this. Its
+"High CPU use" guidance tells them what to change and gives them
+nothing to compare against; a client count and a CPU figure on the
+same line turns that section from advice into a diagnosis.
+
+And the plan's success criterion is a number that stays written
+down. A number in `docs/performance.md` ages the moment the
+encoder changes. A gauge keeps producing it.
+
+The scope is deliberately small: process-wide, not per session,
+and no new task or lifecycle. The fields join the existing
+per-session periodic line (`andris/src/server/main_channel.rs:242`),
+which means that with three clients the same process figure is
+printed three times. That is accepted -- each line stays
+self-contained for analysis, which a separate process-level line
+logged by a fourth owner would not be worth the task to arrange.
+
+CPU comes from `getrusage(RUSAGE_SELF)`, user plus system, which
+is POSIX and needs no `/proc`. RSS comes from `/proc/self/statm`,
+behind `#[cfg(target_os = "linux")]`, because `ru_maxrss` is a
+peak that never falls and a peak cannot show a client leaving. On
+any platform where the read is unavailable the field prints `-`,
+as `stream target` and `opus encode` already do.
+
+### 3. The rig runs on Xvfb at a fixed geometry; one dogfood run anchors it
+
+The marginal cost of a client is a difference, and a difference
+needs the workload held still. The dogfood display cannot hold
+still: its cost depends on what the operator is doing, which is
+why open question 4's two figures differ by a factor of two
+(21 min 59 s over 11 h 32 m, against 1 h 25 m over 46 h) for the
+same software and the same desktop.
+
+So the reproducible rig uses Xvfb, as `scripts/e2e.sh:90` already
+does, at a fixed geometry and with a scripted workload. Its
+numbers are the ones this phase stands behind.
+
+But a synthetic workload at 1024x768 does not predict a 2128x1264
+desktop, and open question 4's baseline came from that desktop. So
+one run on the dogfood display anchors the rig: if the rig's
+one-client figure scaled for area is nowhere near 3% of a core,
+the rig is measuring the wrong thing and we find that out before
+publishing the number rather than after.
+
+The anchor run is the management session's, with the operator's
+go-ahead, and not a sub-agent's. It attaches three clients to the
+desktop the operator is using and will refuse their resizes while
+it does (phase 3's rule). That is a thing to do knowingly at a
+time of the operator's choosing. There is a gate for it in the
+back brief.
+
+### 4. The shared-capture verdict is decided by a pre-committed threshold
+
+Stating the threshold before the measurement is what stops the
+phase rationalising whichever answer the numbers happen to
+suggest.
+
+Shared capture can only remove duplicate *capture* work. Encode
+stays per session, because the shadows diverge by join time and
+ack window -- the master plan says so
+(`PLAN-multi-client.md:131-134`) and the survey confirmed the code
+still works that way. So the ceiling on what the whole piece of
+work could ever save is
+
+    (N - 1) x (per-session capture time over the interval)
+
+and the `capture` `Timing`'s `total` already holds the right-hand
+factor. The rig computes the ceiling at three clients and reports
+it as a percentage of a core.
+
+**The threshold: build the shared capture path if that ceiling
+exceeds 5% of a core sustained at three clients, and defer it with
+the number if it does not.**
+
+Five percent is chosen as roughly the cost of one whole client at
+open question 4's figure. Below it, the entire optimisation buys
+less than admitting one fewer client would, and a change to the
+damage and capture seam is not worth buying for that. Above it,
+sharing is buying back a client's worth of machine on a
+three-client desktop, which is the point at which it pays for the
+risk.
+
+Note what the threshold is *not* measured against: total process
+CPU. A rig in which everything is cheap would pass any proportional
+test, and one on a busy desktop would fail it; an absolute fraction
+of a core is the thing an operator actually spends.
+
+### 5. The two-client e2e lane goes in, on its own justification
+
+Survey finding 2 retired the reason the master plan gave for this
+lane. It is kept, because nothing end to end has ever had two
+clients up at once: every two-client assertion this plan has made
+is an in-process test against a synthetic platform, and the whole
+point of the plan is two real clients on a real desktop. A lane
+that starts a second ryll against the running andris, drives both,
+and asserts two concurrent sessions in andris's log is the only
+test in the repository that would notice the registry, the
+liveness deadline and the resize refusal failing together against
+a real X server.
+
+It is cheap: the `e2e` job runs in the merge tier only
+(`.github/workflows/ci.yml:357-370`), so this costs one more
+client in one merge-tier run.
+
+### 6. No performance lane in CI, and the rig is a script rather than a bench
+
+Two parts, one reason each.
+
+No CI lane: CPU numbers from shared GitHub runners are noise, and
+a performance assertion in the merge gate is a flake generator
+that teaches people to re-run the queue. The rig is a thing an
+operator runs deliberately on a machine they know, and
+`docs/performance.md` records what it said and on what.
+
+A script rather than criterion: the cost being measured is a real
+X server, a real encoder, a real socket and a real ryll decoding
+at the other end. A criterion bench can hold none of those, and it
+would measure a function this phase has no question about. The
+repository has no `criterion` dependency and this would be its
+only use.
+
+### 7. Live sessions are counted from andris, not from ryll processes
+
+ryll#810 is open: each reconnect attempt opens two connections
+about a second apart, the first acking nothing before it is
+displaced. With `--max-clients 3`, a run that starts three ryll
+processes can easily be measuring three sessions of which one is a
+zombie, or two clients in three slots -- and it would look like a
+clean three-client measurement.
+
+So the rig asserts the live session count from andris's own log
+before it samples anything, and treats a mismatch as a failed run
+rather than a data point. The new `clients` field from decision 2
+is exactly this count, which is a second reason for it.
+
+### 8. The numbers land in `docs/`, not only in the plan
+
+A plan is retired; `docs/` is maintained. `docs/performance.md`
+carries the measured table, the method, the machine, the date, and
+the guidance an operator needs to pick `--max-clients` -- and it
+is the page the "High CPU use" section of `docs/running.md` links
+to. The plan records the verdict and the reasoning; the page
+records the numbers.
+
+This is a new page rather than a section of `docs/running.md`
+because running.md is already 1000-plus lines and because phase 5
+owes it a different new page; keeping the two separate stops this
+phase and the next one editing the same prose.
+
+## Step plan
+
+The steps run **in sequence**. 4b measures what 4a reports, 4d
+runs what 4b builds, and 4e decides on what 4d measured. 4c is
+independent of all of them and runs third only because it touches
+`scripts/e2e.sh`, which 4b also reads; doing 4b first means 4c
+follows a file it has already seen settled.
+
+| Step | Effort | Model | Isolation | Brief for sub-agent |
+|------|--------|-------|-----------|---------------------|
+| 4a | medium | sonnet | none | The gauge. Read decisions 1 and 2 first. Add three fields to the periodic and session-end metrics lines: process CPU over the interval, process RSS, and the number of live sessions. (i) In `andris/src/server/stats.rs`, beside the `Timing` and gauge machinery (`:117-151` for the shape, `stream_target_bps` at `:510` for a gauge that prints `-` when unset), add a process sampler: CPU as the sum of `ru_utime` and `ru_stime` from `libc::getrusage(libc::RUSAGE_SELF, ...)` -- `libc = "0.2"` is already a dependency at `andris/Cargo.toml:23`, so add none -- and RSS from the second field of `/proc/self/statm` multiplied by `libc::sysconf(libc::_SC_PAGESIZE)`, behind `#[cfg(target_os = "linux")]` with a `None` fallback. Follow `andris/src/config.rs:574-580` for the house style of reading `/proc`, including the `.context(...)` message shape. CPU is a monotonic counter, so the snapshot records the cumulative value and `summary` reports the delta over `elapsed` as a percentage of a core, exactly as `display_bytes` is turned into kbit/s at `stats.rs:541`; RSS is an instantaneous gauge and is reported as read. (ii) `StatsSnapshot::summary` (`stats.rs:515-562`) gains `process cpu {:.1}% of a core, rss {} MB, clients {}` at the end of the format string, with `-` for each unavailable value. (iii) The live session count comes from the registry, which `ChannelContext` already carries as `Arc<SessionRegistry>` -- phase 3 put it there for exactly this kind of read, doc-commented as being read through `len()`; call `len()`. The periodic line is logged at `andris/src/server/main_channel.rs:242` and the session-end line at `:136-148`; both need the count passed in. Do **not** add a new tokio task, a new owner or a process-level line of its own (decision 2). Unit tests in `stats.rs`'s own test module: a snapshot difference over a known `elapsed` reports the expected percentage of a core; an unavailable RSS prints `-`; the summary names the client count it was given. Then update `docs/running.md`'s `## Metrics` section: the example line at `:1029` and the field list after it gain the three fields, with one sentence each saying that CPU and RSS are process-wide and therefore repeated on every session's line, and that `clients` is how many sessions were live when the line was written. Commit: "Report process CPU, RSS and the client count." |
+| 4b | high | opus | none | The rig. Read decisions 1, 3, 4 and 7 first. Write `scripts/client-cost.sh`, which measures the marginal cost of a client and prints a table. Model it closely on `scripts/e2e.sh`: reuse its `start`, `stop`, `wait_until`, `say` and `last_session_end` helpers (`:425-428`) and its Xvfb, PulseAudio, ticket and `.vv` setup (andris starts at `:368`, the first ryll at `:375` onward, `GEOMETRY=1024x768` at `:90`), factoring the shared parts into `scripts/e2e-lib.sh` if that is cleaner than copying -- say which you chose and why in the Execution notes. The rig runs three passes over the *same* scripted workload with one, two and three concurrent headless ryll clients, andris started with `--max-clients 3` explicitly rather than relying on the default. Geometry is a variable with a default, because decision 3's anchor run needs 2128x1264. Each pass: start andris, start N clients, **assert from andris's log that exactly N sessions are live** before sampling anything and abort the pass if not (decision 7 -- ryll opens two connections per reconnect attempt, ryll#810, so a count of processes is not a count of sessions); run the workload for a fixed, configurable duration long enough for several 10 s metrics intervals (`STATS_INTERVAL` is `stats.rs:37`); then stop the clients and collect. Report per pass: process CPU as a percentage of a core, RSS, total display bytes across sessions, and per session the `capture` and `encode` totals. The capture total is not currently printed -- it is `TimingSnapshot.total` (`stats.rs:144-151`) and `summary` prints only `mean_ms()` (`:538`); get it by multiplying the mean by the count if both are on the line, and if they are not, add the count to the line in this step and say so. Then compute and print decision 4's ceiling, `(N-1) x per-session capture time`, as a percentage of a core at N=3. Finally print a marginal-cost table: the delta from one to two clients and from two to three, for CPU, RSS and bandwidth. The workload must be identical across passes and must actually make the screen change -- `scripts/e2e-drive.py` is the existing driver and reads ryll's control socket (`--socket`, the `stats` verb, header at `:140`); it drives one client per invocation, so either run one driver per client or drive the *desktop* independently of the clients, which is the better shape here because the workload should not depend on how many clients are watching. Say in the Execution notes which you did. The script is run by hand, not by CI (decision 6): give it `--help`, make its output copy-pasteable into a markdown table, and make it exit non-zero on a failed pass. Commit: "Add a rig that measures the cost of a client." |
+| 4c | medium | sonnet | none | The two-client e2e lane. Read decision 5. Add a lane to `scripts/e2e.sh` in which **two** headless ryll clients hold the desktop at once -- the first script in this repository to do that; every existing client is stopped before the next starts (`:434`, `:476-489`, `:502-513`). Place it after the existing `--no-h264` lane and before the `--no-audio` andris at `:502`, so it runs against the first andris rather than needing a third. Start andris with `--max-clients 2` for this lane if a separate instance is needed, or assert on the shipped default of 3 if reusing the first -- the first instance is started at `:368` without `--max-clients`, so reusing it means the default, which is 3 and admits two clients; say which you chose in the Execution notes. Assert: two sessions are live at once in andris's log (the `clients` field step 4a adds is the cheapest way to see this -- use it); both clients receive frames, checked through each one's own control socket with `scripts/e2e-drive.py` and its `--socket`, one invocation per client, run concurrently; a resize from one client is refused while both are connected and the refusal reaches that client, which is phase 3's rule and the first end-to-end check of it (`andris/tests/multi_client.rs:332` is the in-process equivalent to read for what to expect, and `docs/running.md`'s resize prose states the rule); and when the first client stops, the second keeps its session and goes on receiving frames. Each client needs its own control socket path and its own `PULSE_SERVER` handling, following the existing clients' pattern (`:476-489`). Assert on what arrives, never on a timeout alone, and use `wait_until` with the script's existing bounds. Do not add a CI job: `e2e` already runs in the merge tier (`.github/workflows/ci.yml:357-370`) and this rides in it. Update `docs/development.md` where it describes what `make e2e` covers. Commit: "Run two clients at once in the e2e lane." |
+| 4d | medium | sonnet | none | Run the rig and record what it says. No `andris/src/` changes at all; say so if you make any. Run `scripts/client-cost.sh` from step 4b at its default geometry on this machine, with one, two and three clients, and run it at least three times at each client count so that the spread is visible and the marginal numbers are not one sample each. Record: the machine (CPU model from `/proc/cpuinfo`, core count, kernel), the date, the geometry, the workload, the duration, and for each pass the CPU, RSS, bandwidth and per-session capture and encode totals, plus decision 4's ceiling at three clients. Write `docs/performance.md` with that table, the method in enough detail that a reader could re-run it, an explicit statement that the numbers are from a fixed-geometry Xvfb and a scripted workload rather than a real desktop, and guidance for an operator choosing `--max-clients`. Link it from the Documentation Index in `docs/index.md` (follow the entry style at `:23-45`) and from the "High CPU use" section of `docs/running.md` (around `:1001-1030`), which currently tells the operator what to change without giving them anything to compare against. Do **not** write the verdict on open question 4 or touch `docs/plans/` -- that is step 4e, after the operator's anchor run. Do **not** run anything against the operator's own desktop or any display other than the Xvfb the rig starts; decision 3 reserves that run for the management session. Wrap every run under `timeout`. Commit: "Measure and record the cost of a client." |
+| 4e | high | opus | none | The verdict. Read decisions 3, 4 and 8, and step 4d's `docs/performance.md`, and the management session will have added the dogfood anchor run's figures to this plan's Execution notes before you start -- read those too and reconcile them with the rig's, saying plainly if they disagree. Answer open question 4 in `docs/plans/PLAN-multi-client.md` in the same shape as questions 1, 2, 3 and 5 are answered (`:182-258`): an **Answered \<date\>:** paragraph under the question, saying what the ceiling measured, whether decision 4's 5%-of-a-core threshold was crossed, and therefore whether the shared capture path is built or deferred. If it is deferred, sharpen the existing Future work entry (`:510-511`) from "if phase 4's measurements say the duplication is worth removing" into the measured number and the threshold it did not reach, so that a later reader can see what would have to change for the answer to flip. If it is crossed, say so, say that it is its own phase and not a step of this one (see this plan's Scope), and add a row to the master plan's Execution table for it, renumbering the push audit -- do not start building it. Either way, add a sentence to `docs/performance.md` recording the verdict, since that is the page that outlives the plan. Also tick the master plan's success criterion "the cost of each additional client is written down as a measured number, not an estimate" by naming where it is written down. `ARCHITECTURE.md` changes only if the verdict is to build (the shape of the system would then be about to change, and the row to touch is the one describing per-session capture); `AGENTS.md` does not change unless the rig becomes a convention an agent must follow, in which case one line pointing at `docs/performance.md` is the whole edit. Commit: "Answer whether a shared capture is worth building." |
+
+## Execution notes
+
+Written as the phase runs: departures from the briefs above,
+premises that were checked, and anything a later step should not
+re-derive. The dogfood anchor run of decision 3 is recorded here
+by the management session, before step 4e.
+
+## Risks and mitigations
+
+| Risk | Mitigation |
+|------|------------|
+| The rig's numbers are dominated by Xvfb and ryll rather than by andris, and the marginal cost looks like noise | The rig reports per-session `capture` and `encode` totals from andris's own `Stats` beside the process figure, so the share of the process that is andris's display path is visible. If the marginal CPU is within the run-to-run spread that step 4d measures across three runs per client count, the verdict in 4e says so rather than reporting a difference that is not there. Checked by the management session when it reviews 4d's diff, against the spread in the table. |
+| A synthetic 1024x768 workload says nothing about a 2128x1264 desktop, and the published number misleads an operator | Decision 3's anchor run, and `docs/performance.md` stating in its own words that the numbers come from a fixed-geometry Xvfb. The management session runs the anchor and records it in Execution notes before 4e; if the scaled rig figure is nowhere near open question 4's 3%, 4e says the rig does not predict a real desktop instead of publishing a prediction. |
+| Decision 4's threshold turns out to be the wrong question -- capture is cheap but something else duplicates expensively | The rig reports encode totals as well as capture, so a duplicated cost that is not capture shows up in the same table. 4e is briefed to reconcile and report, not to force the answer into the shared-capture frame; a finding that the duplication is somewhere else goes to Future work with its number. |
+| Step 4a's `getrusage` or `/proc/self/statm` read is wrong, and every number after it is wrong | Unit tests in 4a assert the delta arithmetic against a known `elapsed`, and 4b's rig cross-checks the process CPU it reads from andris's own line against what it can read externally for the same pid -- a disagreement of more than a few percent is a failed pass. Management session checks that cross-check exists when reviewing 4b. |
+| The two-client e2e lane flakes in the merge queue, as the liveness tests did (#131) | 4c asserts on what arrives through each client's control socket with the script's existing `wait_until` bounds, never on a timeout, and the lane runs in the merge tier only. #131 is the standing example and is open; if the new lane flakes the same way it is reported against #131 rather than retried. |
+| The anchor run disturbs the operator's working desktop | It is not a sub-agent's to run. The back brief gates it, the management session runs it at a time the operator picks, and the operator is told in advance that phase 3's rule will refuse resizes from all three clients while it is up. |
+
+## Definition of done
+
+- [ ] `pre-commit run --all-files` passes.
+- [ ] `make lint` and `make test` pass, with cargo in Docker and
+      never on the host.
+- [ ] The periodic metrics line and the session-end line each carry
+      a process CPU percentage, an RSS figure and a live client
+      count, and `docs/running.md`'s `## Metrics` example line and
+      field list name all three.
+- [ ] `grep -c 'process cpu' andris/src/server/stats.rs` is
+      non-zero and `grep -rn 'criterion' andris/Cargo.toml
+      Cargo.toml` finds nothing: the measurement went in as a gauge
+      and a script, not as a bench (decision 6).
+- [ ] `scripts/client-cost.sh --help` runs and exits zero, and the
+      script exits non-zero when a pass fails its live-session
+      assertion.
+- [ ] `scripts/e2e.sh` has a lane in which two sessions are live in
+      andris at the same moment, asserted from andris's log rather
+      than inferred from two processes existing.
+- [ ] `make e2e` passes with the new lane.
+- [ ] `docs/performance.md` exists and states, for a named machine
+      and date: the CPU, RSS and bandwidth at one, two and three
+      clients; the spread across at least three runs at each count;
+      the per-session capture and encode totals; and decision 4's
+      ceiling at three clients as a percentage of a core.
+- [ ] `docs/performance.md` is linked from `docs/index.md`'s
+      Documentation Index and from `docs/running.md`'s "High CPU
+      use" section.
+- [ ] Open question 4 in `PLAN-multi-client.md` carries an
+      **Answered \<date\>:** paragraph naming the measured ceiling
+      and whether the 5%-of-a-core threshold was crossed.
+- [ ] Either the shared capture path is deferred and Future work
+      states the number it failed to reach, or it is accepted and
+      has a row of its own in the Execution table -- and in neither
+      case has any of it been built in this phase.
+- [ ] The dogfood anchor run is recorded in this plan's Execution
+      notes, with its geometry, duration and figures, or a sentence
+      saying the operator declined it and what that leaves unproven.
+- [ ] No fact about the cost of a client is stated differently in
+      `docs/performance.md`, `docs/running.md` and
+      `PLAN-multi-client.md`.
+- [ ] No code was translated from x11spice or spice-server.
+
+## Back brief
+
+Before executing any step of this plan, please back brief the
+operator as to your understanding of the plan and how the work you
+intend to do aligns with that plan.
+
+Two gates, both cheap to agree and expensive to redo:
+
+* **Before step 4b**, agree the rig's shape: one script or a
+  shared `e2e-lib.sh`, whether the workload drives the desktop
+  independently of the clients, and the default geometry and
+  duration. The rig is the phase's instrument and every number
+  after it inherits its shape; rebuilding it after 4d has run
+  means re-running every measurement.
+* **Before step 4e**, the dogfood anchor run of decision 3. It
+  needs the operator's go-ahead and their choice of when, it
+  attaches three clients to the desktop they are using, and it
+  will refuse resizes from all three while it is up. If the
+  operator declines it, 4e proceeds and the Definition of done
+  records what that leaves unproven.

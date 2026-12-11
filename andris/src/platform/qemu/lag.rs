@@ -30,8 +30,22 @@
 //! their own, and the queue is on qemu's side of the socket -- and it is
 //! why [`BEHIND_PERCENT`] is set near saturation rather than at a level
 //! that merely means busy.
+//!
+//! Because it is a share of a window rather than proof, a saturated
+//! window is not acted on where a stalled copy is. [`Corroboration`]
+//! holds the first such verdict, says so in the log, and calls for a
+//! re-registration only once a second window, sharing no copy with the
+//! first, is saturated too. A guest that wobbles about
+//! [`BEHIND_PERCENT`] is spared a stall every interval for nothing; one
+//! that stays above it pays its stall a window later than it used to.
+//! A guest holding qemu's queue steady at exactly andris's drain rate
+//! still re-registers in the end: nothing measurable from inside andris
+//! separates it from one whose queue is growing, and the trade this
+//! module makes is a bounded, logged stall rather than unbounded growth
+//! in another process.
 
 use std::collections::VecDeque;
+use std::fmt;
 use std::time::{Duration, Instant};
 
 use super::listener::Registration;
@@ -52,6 +66,95 @@ pub const BEHIND_WINDOW: Duration = Duration::from_secs(2);
 /// for at most 40 ms of the two seconds, barely more than the 30 ms
 /// between std-vga's polls: it did not catch up even once.
 pub const BEHIND_PERCENT: u128 = 98;
+
+/// Why the listener looks behind. The two verdicts differ in what may be
+/// concluded from them, which is why the watchdog is told which it has
+/// rather than handed a sentence; `Display` writes the sentence the log
+/// carries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Lagging {
+    /// One copy has been running for at least [`STALLED`], for this
+    /// long: the listener is plainly not draining, whatever the rate
+    /// behind it.
+    Stalled(Duration),
+    /// Copies filled this share, in percent, of [`BEHIND_WINDOW`], and
+    /// so at least [`BEHIND_PERCENT`] of it: andris is the bottleneck,
+    /// which is not by itself proof that qemu's queue grew.
+    Saturated(u128),
+}
+
+impl fmt::Display for Lagging {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            Self::Stalled(took) => {
+                write!(f, "a copy has been running for {}ms", took.as_millis())
+            }
+            Self::Saturated(percent) => write!(
+                f,
+                "copies filled {percent}% of the last {}ms",
+                BEHIND_WINDOW.as_millis()
+            ),
+        }
+    }
+}
+
+/// What the watchdog does about a verdict, as [`Corroboration::judge`]
+/// decides.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Act {
+    /// Nothing, and nothing to say: either the listener is keeping up,
+    /// or a saturated window is waiting for its second and has been
+    /// reported already.
+    Nothing,
+    /// Nothing yet: this is the first saturated window, and it is worth
+    /// a line in the log before a second window decides.
+    FirstWindow(Lagging),
+    /// Re-register the listener now.
+    Reregister(Lagging),
+}
+
+/// What the watchdog remembers between checks: the saturated window it
+/// has seen and not acted on, if there is one.
+#[derive(Debug, Default)]
+pub(super) struct Corroboration {
+    /// When the saturated verdict waiting for a second window was read.
+    first: Option<Instant>,
+}
+
+impl Corroboration {
+    /// What to do about `verdict`, read at `now`.
+    ///
+    /// A window that clears forgets a verdict waiting for its second,
+    /// which is what spares a guest wobbling about [`BEHIND_PERCENT`].
+    /// The second window must come a whole [`BEHIND_WINDOW`] after the
+    /// first, so that the two share no copy: the watchdog checks four
+    /// times a window, and three of those four would otherwise
+    /// corroborate a verdict with most of the evidence that produced
+    /// it.
+    pub(super) fn judge(&mut self, verdict: Option<Lagging>, now: Instant) -> Act {
+        match verdict {
+            None => {
+                self.first = None;
+                Act::Nothing
+            }
+            Some(stalled @ Lagging::Stalled(_)) => {
+                self.first = None;
+                Act::Reregister(stalled)
+            }
+            Some(saturated @ Lagging::Saturated(_)) => match self.first {
+                None => {
+                    self.first = Some(now);
+                    Act::FirstWindow(saturated)
+                }
+                Some(first) if now.saturating_duration_since(first) >= BEHIND_WINDOW => {
+                    self.first = None;
+                    Act::Reregister(saturated)
+                }
+                Some(_) => Act::Nothing,
+            },
+        }
+    }
+}
 
 /// What the listener's screen handlers have been doing lately: the copies
 /// running now, and the ones that finished within [`BEHIND_WINDOW`].
@@ -151,7 +254,7 @@ impl Lag {
 
     /// Why the listener is behind at `now`, or `None` if it is keeping
     /// up. The module documents what each test means.
-    pub(super) fn behind(&self, now: Instant) -> Option<String> {
+    pub(super) fn behind(&self, now: Instant) -> Option<Lagging> {
         let running = || {
             self.running
                 .iter()
@@ -161,10 +264,7 @@ impl Lag {
         if let Some(oldest) = running().min() {
             let took = now.saturating_duration_since(oldest);
             if took >= STALLED {
-                return Some(format!(
-                    "a copy has been running for {}ms",
-                    took.as_millis()
-                ));
+                return Some(Lagging::Stalled(took));
             }
         }
         // The window is always [now - BEHIND_WINDOW, now], and each copy
@@ -190,13 +290,8 @@ impl Lag {
             .sum::<Duration>()
             + running().map(|s| within(s, now)).sum::<Duration>())
         .min(BEHIND_WINDOW);
-        (busy.as_micros() * 100 >= BEHIND_WINDOW.as_micros() * BEHIND_PERCENT).then(|| {
-            format!(
-                "copies filled {}% of the last {}ms",
-                busy.as_micros() * 100 / BEHIND_WINDOW.as_micros(),
-                BEHIND_WINDOW.as_millis()
-            )
-        })
+        (busy.as_micros() * 100 >= BEHIND_WINDOW.as_micros() * BEHIND_PERCENT)
+            .then(|| Lagging::Saturated(busy.as_micros() * 100 / BEHIND_WINDOW.as_micros()))
     }
 
     /// How long the oldest copy that is not this record's own has been
@@ -248,7 +343,7 @@ mod tests {
         assert!(lag.behind(base).is_none());
         assert!(lag.behind(base + STALLED / 2).is_none());
         let why = lag.behind(base + STALLED).expect("stalled");
-        assert!(why.contains("has been running"), "{why}");
+        assert!(why.to_string().contains("has been running"), "{why}");
     }
 
     #[test]
@@ -261,7 +356,7 @@ mod tests {
             Duration::from_millis(100),
         );
         let why = lag.behind(now).expect("saturated");
-        assert!(why.contains("copies filled 100%"), "{why}");
+        assert!(why.to_string().contains("copies filled 100%"), "{why}");
     }
 
     #[test]
@@ -313,7 +408,7 @@ mod tests {
         let why = lag
             .behind(finished + running)
             .expect("the running copy counts");
-        assert!(why.contains("copies filled 100%"), "{why}");
+        assert!(why.to_string().contains("copies filled 100%"), "{why}");
     }
 
     #[test]
@@ -368,7 +463,7 @@ mod tests {
         lag.started(SECOND, fresh);
         lag.finished(FIRST, base, fresh + STALLED / 4);
         let why = lag.behind(fresh + STALLED).expect("still stalled");
-        assert!(why.contains("has been running"), "{why}");
+        assert!(why.to_string().contains("has been running"), "{why}");
     }
 
     #[test]
@@ -400,7 +495,7 @@ mod tests {
         let why = lag
             .behind(at)
             .expect("the fresh registration's own copies count");
-        assert!(why.contains("filled 100%"), "{why}");
+        assert!(why.to_string().contains("filled 100%"), "{why}");
     }
 
     #[test]
@@ -413,11 +508,17 @@ mod tests {
         lag.started(FIRST, base);
         lag.started(FIRST, base + STALLED / 4);
         let why = lag.behind(base + STALLED).expect("stalled");
-        assert!(why.contains("has been running for 1000ms"), "{why}");
+        assert!(
+            why.to_string().contains("has been running for 1000ms"),
+            "{why}"
+        );
         // And the later one ending first leaves it marked.
         lag.finished(FIRST, base + STALLED / 4, base + STALLED / 2);
         let why = lag.behind(base + STALLED).expect("still stalled");
-        assert!(why.contains("has been running for 1000ms"), "{why}");
+        assert!(
+            why.to_string().contains("has been running for 1000ms"),
+            "{why}"
+        );
     }
 
     #[test]
@@ -502,7 +603,7 @@ mod tests {
         assert_eq!(lag.behind(now), None);
         let (lag, now) = copies(base, 40, Duration::from_millis(98), every);
         let why = lag.behind(now).expect("at the threshold");
-        assert!(why.contains("copies filled 98%"), "{why}");
+        assert!(why.to_string().contains("copies filled 98%"), "{why}");
     }
 
     #[test]
@@ -521,6 +622,100 @@ mod tests {
             at += took;
         }
         let why = lag.behind(at).expect("saturated");
-        assert!(why.contains("copies filled 100%"), "{why}");
+        assert!(why.to_string().contains("copies filled 100%"), "{why}");
+    }
+
+    /// A quarter of a window: the watchdog's own check interval, to
+    /// within a rounding, so these are the checks it really makes.
+    const CHECK: Duration = Duration::from_millis(BEHIND_WINDOW.as_millis() as u64 / 4);
+
+    const SATURATED: Option<Lagging> = Some(Lagging::Saturated(100));
+
+    #[test]
+    fn one_saturated_window_waits_for_a_second_one() {
+        let base = Instant::now();
+        let mut corroboration = Corroboration::default();
+        assert_eq!(
+            corroboration.judge(SATURATED, base),
+            Act::FirstWindow(Lagging::Saturated(100)),
+            "the first window is reported, not acted on"
+        );
+        // The checks inside that first window read mostly the copies
+        // that produced it, so they corroborate nothing.
+        for check in 1..4 {
+            assert_eq!(
+                corroboration.judge(SATURATED, base + CHECK * check),
+                Act::Nothing,
+                "the check {check} quarters in shares the first window"
+            );
+        }
+        assert_eq!(
+            corroboration.judge(SATURATED, base + BEHIND_WINDOW),
+            Act::Reregister(Lagging::Saturated(100)),
+            "a whole window later is evidence of its own"
+        );
+        assert_eq!(
+            corroboration.judge(SATURATED, base + BEHIND_WINDOW + CHECK),
+            Act::FirstWindow(Lagging::Saturated(100)),
+            "acting on a verdict leaves none behind"
+        );
+    }
+
+    #[test]
+    fn a_window_that_clears_forgets_the_first() {
+        let base = Instant::now();
+        let mut corroboration = Corroboration::default();
+        assert_eq!(
+            corroboration.judge(SATURATED, base),
+            Act::FirstWindow(Lagging::Saturated(100))
+        );
+        // The guest this is for: one that wobbles about the threshold,
+        // whose queue is not growing and which used to pay a stall
+        // every interval for it.
+        assert_eq!(corroboration.judge(None, base + CHECK), Act::Nothing);
+        assert_eq!(
+            corroboration.judge(SATURATED, base + BEHIND_WINDOW),
+            Act::FirstWindow(Lagging::Saturated(100)),
+            "a window that cleared in between is not a second window"
+        );
+    }
+
+    #[test]
+    fn a_stalled_copy_is_acted_on_at_once() {
+        let base = Instant::now();
+        let mut corroboration = Corroboration::default();
+        let stalled = Some(Lagging::Stalled(STALLED));
+        assert_eq!(
+            corroboration.judge(stalled, base),
+            Act::Reregister(Lagging::Stalled(STALLED)),
+            "a stall is proof, not a share of a window"
+        );
+        // Including from inside a wait for a second window, which it
+        // then clears: the fresh listener's windows are its own.
+        assert_eq!(
+            corroboration.judge(SATURATED, base + BEHIND_WINDOW),
+            Act::FirstWindow(Lagging::Saturated(100))
+        );
+        assert_eq!(
+            corroboration.judge(stalled, base + BEHIND_WINDOW + CHECK),
+            Act::Reregister(Lagging::Stalled(STALLED))
+        );
+        assert_eq!(
+            corroboration.judge(SATURATED, base + BEHIND_WINDOW * 2),
+            Act::FirstWindow(Lagging::Saturated(100)),
+            "the stall left no window waiting"
+        );
+    }
+
+    #[test]
+    fn the_verdicts_write_the_sentences_the_log_carries() {
+        assert_eq!(
+            Lagging::Stalled(Duration::from_millis(1234)).to_string(),
+            "a copy has been running for 1234ms"
+        );
+        assert_eq!(
+            Lagging::Saturated(98).to_string(),
+            "copies filled 98% of the last 2000ms"
+        );
     }
 }

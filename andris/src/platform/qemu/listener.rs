@@ -75,7 +75,7 @@ use zbus::Fd;
 use zbus::fdo;
 
 use super::framebuffer::{Framebuffer, PixelFormat, Source};
-use super::lag::Lag;
+use super::lag::{Lag, Lagging};
 use super::shm::Mapping;
 use crate::platform::{CursorReceiver, CursorShape, DamageHub, Rectangle, Size};
 
@@ -251,7 +251,7 @@ impl Shared {
     /// Why the listener is behind, or `None` if it is keeping up. See
     /// [`Lag::behind`]; a poisoned lock reads as keeping up, since a
     /// re-registration would not mend it.
-    pub fn behind(&self) -> Option<String> {
+    pub fn behind(&self) -> Option<Lagging> {
         self.lag.lock().ok()?.behind(Instant::now())
     }
 

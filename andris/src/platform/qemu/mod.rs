@@ -64,7 +64,7 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use qemu_display::{ConsoleProxy, KeyboardProxy, MouseProxy};
@@ -79,6 +79,7 @@ use super::{
 };
 pub use framebuffer::{A8R8G8B8, Framebuffer, PixelFormat, Source, X8R8G8B8};
 use input::{Devices, InputQueue};
+use lag::{Act, Corroboration};
 use listener::{LISTENER_PATH, Listener, MapListener, Shared};
 use qmp::Qmp;
 
@@ -353,8 +354,15 @@ async fn register(display: &zbus::Connection, shared: &Arc<Shared>) -> Result<zb
 /// brief, bounded and visible cost to andris's own client, against
 /// unbounded growth in another process that no limit of andris's reaches.
 ///
-/// Only the saturation test is acted on promptly. A listener stuck inside
-/// one copy holds up the fresh registration too, so it is replaced only
+/// A saturated window is not acted on the first time it is seen. It says
+/// andris is the bottleneck, not that qemu's queue grew, so
+/// [`Corroboration`] waits for a second window before re-registering:
+/// that costs one more window of queueing, up to about 500 MiB on the
+/// worst trace the spike measured, and spares a guest wobbling about
+/// [`lag::BEHIND_PERCENT`] a stall every interval for nothing. A stalled
+/// copy is acted on at once, being proof rather than a share.
+///
+/// A listener stuck inside one copy holds up the fresh registration too, so it is replaced only
 /// once that copy ends, or not at all if it outlasts [`ATTACH_TIMEOUT`],
 /// and qemu's queue grows meanwhile. Worse, if the stall is inside
 /// `ScanoutMap` or `UpdateMap` it holds the mapping the fresh listener's
@@ -379,19 +387,40 @@ fn watch_lag(
     // next check. A registration in flight is not interrupted by it, so
     // a platform dropped during one holds the connections, and qemu the
     // client, until it finishes or ATTACH_TIMEOUT ends it.
+    let mut corroboration = Corroboration::default();
     while stop.recv_timeout(LAG_CHECK_INTERVAL) == Err(RecvTimeoutError::Timeout) {
-        let Some(why) = shared.behind() else {
-            if let Some(stuck) = shared.stuck() {
-                warn!(
-                    "andris's display listener is still stuck in one copy, after {}ms; \
-                     re-registering again cannot help until it ends",
-                    stuck.as_millis()
-                );
-                if stop.recv_timeout(REREGISTER_INTERVAL) != Err(RecvTimeoutError::Timeout) {
-                    return;
+        let verdict = shared.behind();
+        let why = match corroboration.judge(verdict, Instant::now()) {
+            Act::Nothing => {
+                // Only a listener that is keeping up is asked whether a
+                // copy of a registration since replaced is stuck in it.
+                // A saturated window waiting for its second is not that,
+                // and would report the stall every check rather than
+                // once an interval.
+                if verdict.is_none()
+                    && let Some(stuck) = shared.stuck()
+                {
+                    warn!(
+                        "andris's display listener is still stuck in one copy, after {}ms; \
+                         re-registering again cannot help until it ends",
+                        stuck.as_millis()
+                    );
+                    if stop.recv_timeout(REREGISTER_INTERVAL) != Err(RecvTimeoutError::Timeout) {
+                        return;
+                    }
                 }
+                continue;
             }
-            continue;
+            Act::FirstWindow(why) => {
+                info!(
+                    "andris filled a whole window of qemu's display updates ({why}); \
+                     waiting for a second window before re-registering the listener, since a \
+                     guest producing at exactly the rate andris drains fills one without \
+                     qemu's queue growing"
+                );
+                continue;
+            }
+            Act::Reregister(why) => why,
         };
         warn!(
             "andris is not keeping up with qemu's display updates ({why}); re-registering the \

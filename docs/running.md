@@ -268,7 +268,30 @@ WARN  andris is not keeping up with qemu's display updates
 INFO  re-registered andris's display listener with qemu
 ```
 
-Three things worth knowing if you see this:
+A full window of copying is not acted on the first time andris sees
+it. It says andris is the bottleneck, which is not the same as saying
+qemu's queue is growing: a guest producing at exactly the rate andris
+drains fills the window with the queue held steady. So the first such
+window is reported and nothing else happens, and a second window --
+a whole two seconds later, sharing none of the first's copies -- is
+what calls for the re-registration:
+
+```
+INFO  andris filled a whole window of qemu's display updates (copies
+      filled 99% of the last 2000ms); waiting for a second window
+      before re-registering the listener, since a guest producing at
+      exactly the rate andris drains fills one without qemu's queue
+      growing
+```
+
+That costs up to one more window of queueing -- about 500 MiB at the
+worst rate measured -- and buys a guest that wobbles about the
+threshold its frames back, where it used to pay a stall every ten
+seconds for nothing. An INFO line with no WARN after it is that
+wobble. A copy stuck for a second is not held back this way: a
+handler that has not returned is proof rather than a proportion.
+
+Three things worth knowing if you see the warning:
 
 - **Re-registering stalls the guest briefly.** qemu holds its main loop
   while it hands the new listener the screen, so this is not free. At
@@ -281,8 +304,9 @@ Three things worth knowing if you see this:
   job. A log full of them says the host cannot copy this guest's screen
   as fast as the guest produces it, which is a question about the
   guest's display device or the host's load, not about this setting.
-- **"A copy has been running" is a different warning.** Only the "copies
-  filled" case is mended promptly. A listener stuck inside one copy
+- **"A copy has been running" is a different warning.** It is the one
+  acted on at once, and also the one a re-registration may not mend.
+  A listener stuck inside one copy
   holds up its replacement too, so the fresh listener lands only once
   that copy ends, or not at all if it takes more than ten seconds, and
   qemu's queue grows meanwhile. On the shared-memory path it is worse

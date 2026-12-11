@@ -272,9 +272,14 @@ impl Stats {
         self.ack_lag.record(lag);
     }
 
-    /// Record one wait for the ack window to open, from the moment a frame
-    /// or a refresh was due and the window was full to the `ACK` that let
-    /// it go. A refresh waiting on the window counts as well as a frame.
+    /// Record one wait for an ack window to open, from the moment a
+    /// channel found the window full to the `ACK` that let it go.
+    /// [`ChannelConn::wait_for_room`] records every wait it takes, so
+    /// this counts a frame or a refresh held up before it starts, a draw
+    /// held up part way through a frame, and the cursor channel's own
+    /// window as well.
+    ///
+    /// [`ChannelConn::wait_for_room`]: super::channel::ChannelConn::wait_for_room
     pub fn window_wait(&self, wait: Duration) {
         self.window_wait.record(wait);
     }
@@ -438,9 +443,10 @@ pub struct StatsSnapshot {
     /// From sending the message that completes an ack window to its
     /// `ACK`.
     pub ack_lag: TimingSnapshot,
-    /// Times a due frame or refresh waited for the ack window to open,
-    /// and how long: the count is the episodes, the total the time spent
-    /// waiting.
+    /// Times a channel waited for an ack window to open, and how long:
+    /// the count is the episodes, the total the time spent waiting.
+    /// Counts the waits taken part way through a frame, not only those a
+    /// frame or a refresh begins with; see [`Stats::window_wait`].
     pub window_wait: TimingSnapshot,
     /// `PING` round trips.
     pub ping: TimingSnapshot,

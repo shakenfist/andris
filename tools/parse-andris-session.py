@@ -32,8 +32,12 @@ METRICS = re.compile(r'metrics: \d')
 FIGURES = (
     ('display_kbit_s', r'\bdisplay (\d+(?:\.\d+)?) kbit/s'),
     ('ack_lag_ms', r'\back lag (\d+(?:\.\d+)?|-) ms'),
+    # The shaped RTT, for checking the link was shaped as asked for.
+    ('ping_ms', r'\bping (\d+(?:\.\d+)?|-) ms'),
     ('jpeg_draws', r'\bjpeg=(\d+)'),
     ('lz4_draws', r'\blz4=(\d+)'),
+    # Draws sent uncompressed, which matters on a byte-starved link.
+    ('bitmap_draws', r'\bbitmap=(\d+)'),
     ('streams_created', r'\bstreams created=(\d+)'),
     ('server_drops', r'\bserver drops (\d+)'),
     ('window_waits', r'\bwindow waits (\d+) for \d+ ms'),
@@ -52,11 +56,16 @@ def number(text):
     return float(text) if '.' in text else int(text)
 
 
-def sessions(log):
-    """Return an andris log's session-end matches, and how many periodic lines it holds."""
+def sessions(lines):
+    """Return an andris log's session-end matches, and how many periodic lines it holds.
+
+    `lines` is any iterable of lines, so a log is read a line at a time rather
+    than held whole: the slow cells run for minutes and later phases point this
+    at larger runs.
+    """
     found = []
     periodic = 0
-    for line in log.splitlines():
+    for line in lines:
         plain = ANSI.sub('', line)
         match = SESSION_END.search(plain)
         if match:
@@ -76,8 +85,10 @@ def record(case_dir):
     if not os.path.isfile(path):
         out['status'] = 'no-log'
         return out
-    with open(path, errors='replace') as f:
-        found, out['metrics_lines'] = sessions(f.read())
+    # UTF-8 explicitly, not the locale's encoding: the same log must parse the
+    # same way under any LC_ALL.
+    with open(path, encoding='utf-8', errors='replace') as f:
+        found, out['metrics_lines'] = sessions(f)
     out['sessions'] = len(found)
     if not found:
         out['status'] = 'no-session'

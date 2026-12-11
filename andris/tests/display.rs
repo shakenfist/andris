@@ -18,7 +18,7 @@ mod support;
 use std::time::{Duration, Instant};
 
 use andris::platform::synthetic::{SQUARE_SIZE, SQUARE_TOP};
-use andris::platform::{Frame, Rectangle, Region, Size};
+use andris::platform::{Frame, Rectangle, Region, Size, TILE};
 use andris::server::display::{CAPTURE_RETRY, DisplayOptions, MAX_CAPTURE_FAILURES};
 use andris::server::updates::{JpegQuality, MAX_RECTS_PER_FRAME};
 use shakenfist_spice_protocol::constants::image_compression;
@@ -251,6 +251,73 @@ async fn while_acks_are_withheld_damage_merges_into_one_frame() {
     assert_eq!(boxes, expected);
     screen.assert_shows(&server.platform.desktop().unwrap());
     expect_quiet(&mut client).await;
+
+    // The whole hold-back was one wait for the window, charged to the
+    // `ACK` that ended it: the ten steps took INTERVAL * 2 each, so the
+    // total is at least that, and the scrub tick cancelling the wait in
+    // between does not split it in two.
+    let waits = server.handle.session().unwrap().stats().window_wait;
+    assert_eq!(waits.count, 1, "one wait, from the window filling");
+    assert!(waits.total >= INTERVAL * 20, "{:?}", waits.total);
+}
+
+/// A wait taken part way through a frame counts as much as one a frame
+/// is held up by before it starts: `Display::send` waits for room before
+/// each of a frame's messages, and the loop that decides to send the
+/// frame cannot see those waits. Recording the wait in `ChannelConn` is
+/// what makes both visible.
+#[tokio::test]
+async fn a_wait_part_way_through_a_frame_is_recorded() {
+    let (server, _main, mut client) = open_display(capabilities::DEFAULT_DISPLAY).await;
+    // SET_ACK, SURFACE_CREATE, one draw, MONITORS_CONFIG and MARK.
+    let mut screen = start(&server, &mut client, image_compression::AUTO_GLZ).await;
+    let session = server.handle.session().unwrap();
+    let mut unacked = 5;
+
+    // Two tiles of the top row with a tile between them, so they never
+    // merge into one draw, and neither touches the square lower down.
+    let left = Rectangle::new(0, 0, TILE, TILE);
+    let right = Rectangle::new(2 * TILE, 0, TILE, TILE);
+
+    // One tile a frame, a draw and a MARK each, until one message short
+    // of what the window allows. A frame of two draws then fits its
+    // draws and not its MARK.
+    let mut shade = 0;
+    while unacked < 2 * WINDOW - 1 {
+        shade += 1;
+        server.platform.paint(left, (shade, 0, 0)).unwrap();
+        let boxes = expect_frame(&mut client, &mut screen).await;
+        assert_eq!(boxes, vec![wire_rect(left)]);
+        unacked += boxes.len() as u32 + 1;
+    }
+    assert_eq!(unacked, 2 * WINDOW - 1);
+    assert_eq!(session.stats().window_wait.count, 0, "nothing has waited");
+
+    // Both tiles change before the rate cap opens, FRAME_INTERVAL after
+    // the frame just read, so this is one frame of two draws. The second
+    // draw is the last message the window allows; the MARK after it
+    // waits, with the frame half sent.
+    shade += 1;
+    server.platform.paint(left, (shade, 0, 0)).unwrap();
+    server.platform.paint(right, (0, shade, 0)).unwrap();
+    expect_draws(&mut client, &mut screen, &[left, right]).await;
+    expect_quiet(&mut client).await;
+    assert_eq!(
+        session.stats().window_wait.count,
+        0,
+        "the wait is charged to the ACK that ends it, not to its start"
+    );
+
+    // One window acknowledged, and the MARK that was waiting follows.
+    client
+        .send(display_client::ACK_SYNC, &body(&AckSync { generation: 1 }))
+        .await;
+    client.send(display_client::ACK, &[]).await;
+    expect_mark(&mut client).await;
+    screen.assert_shows(&server.platform.desktop().unwrap());
+    let waits = session.stats().window_wait;
+    assert_eq!(waits.count, 1, "the wait inside the frame was recorded");
+    assert!(waits.total >= QUIET, "{:?}", waits.total);
 }
 
 #[tokio::test]

@@ -42,7 +42,7 @@ Everything here can move the figures.
 | qemu | 10.0.13 (Debian 1:10.0.13+ds-0+deb13u1), accel kvm |
 | Docker | 29.9.3 |
 | kerbside | `83cb949` (`develop`) |
-| andris | `3cd90ad` (the flow-control branch: `develop` at `1e473f9` plus the ack-window wait counter and the session parser); reports `andris 0.2.0`. This is the binary the matrix measures |
+| andris | `3cd90ad` (the flow-control branch: `develop` at `1e473f9` plus the ack-window wait counter and the session parser); reports `andris 0.2.0`. This is the binary the matrix measures. Its wait counter was the first, incomplete version: see the note under *Read the results* |
 | andris, control only | `440b782`, the commit the October measurements used, an ancestor of `develop`; reports `andris 0.1.0`. Built into its own directory and used for one control cell, never for the matrix |
 | ryll | `0d140b3` with `ryll-surface-drawn-rect.patch` applied, as `build-ryll.sh` pins it. This is not the ryll that andris's `Cargo.lock` pins |
 | kerbside-proxy | built from the kerbside checkout above (`kerbside-proxy 0.9.1.dev86`) |
@@ -163,17 +163,32 @@ proxy, queue depths, and CPU and memory. It excludes repeats marked
 
 `parse-andris-session.py` reads each case's `andris.log` and prints one
 JSON record per case: the session-end line's `display kbit/s`, `ack lag`,
-`jpeg=`, `lz4=`, `streams created`, `server drops`, the ack-window wait
-count and total (`window waits N for M ms`), `kB written in all`, and a
-count of periodic metrics lines. A case in which andris logged no session
-end gets `status: no-session` rather than an error. Two things to keep in
-mind when reading it:
+`ping`, `jpeg=`, `lz4=`, `bitmap=`, `streams created`, `server drops`,
+the ack-window wait count and total (`window waits N for M ms`),
+`kB written in all`, and a count of periodic metrics lines. A case in
+which andris logged no session end gets `status: no-session` rather than
+an error. `ping` is there so a later run can repeat this one's check
+that the shaped RTT is what was asked for, and `bitmap=` so that draws
+sent uncompressed can be told from LZ4 and JPEG ones, which matters on a
+byte-starved link. Three things to keep in mind when reading it:
 
 - `server drops` counts stream-rate backoff and is zero by construction
   in any cell where no stream ever starts, which is every failing cell.
   `window waits` is the figure for time spent waiting on the client's
-  ack window: how many times a due frame had to wait, and for how long
-  in all.
+  ack window: how many times andris had to wait, and for how long in
+  all.
+- **The `window waits` totals on this page are a lower bound.** The
+  build this matrix ran recorded only the waits a frame or a refresh was
+  held up by *before it started*, in the display loop's `select!`. A
+  frame that began with room and then ran out of it part way through
+  waited unrecorded -- `Display::send` waits for room before each of a
+  frame's draws and before its `MARK` -- and on a link carrying 150 KiB
+  messages that is plausibly where most of the blocking is. The counter
+  moved into `ChannelConn::wait_for_room`, where every wait is counted
+  whoever takes it, *after* this matrix ran. Any conclusion below that
+  rests on the size of a `window waits` total is provisional until it is
+  re-measured; the counts are sound as a floor, since a cell that
+  recorded 52 waits did wait at least 52 times.
 - Andris does not report bytes sent in its summary. Any byte figure
   derived from `display kbit/s` is a rate multiplied by elapsed time and
   should be labelled so; `kB written in all` is the session-end total.
@@ -396,14 +411,26 @@ It is not a gradient, it is a switch, and the stream is on one side of
 it. The window waits follow the same split: 0 to 3 waits where a stream
 exists, 14 to 52 where none does.
 
-**The window waits are small against the cell's duration, and that is
-itself the finding.** At 150 ms / 2 Mbit busy, 40 waits totalling 4.8 s
-over a 381 s session is 1.3% of the time -- and yet p50 is 6.1 s. The
-ack window is not holding andris still for most of the latency. What it
-does is space the frames far enough apart that no region qualifies as a
-stream, and the cost then lands as jpeg draws: 758 of them in 381 s,
-against 20 in 40 s on the fast link. The window wait counts the block;
-the jpeg count is what the block decided.
+**The waits that begin before a frame are small against the cell's
+duration, and that is as much as this run can say.** At 150 ms / 2 Mbit
+busy, 40 such waits totalling 4.8 s over a 381 s session is 1.3% of the
+time -- and yet p50 is 6.1 s. On this measurement the ack window is not
+holding andris still for most of the latency; what it does instead is
+space the frames far enough apart that no region qualifies as a stream,
+and the cost then lands as jpeg draws: 758 of them in 381 s, against 20
+in 40 s on the fast link. The window wait counts the block; the jpeg
+count is what the block decided.
+
+That reading has a hole in it, and it is the one named under *Read the
+results*: this build could not see a wait taken between the draws of one
+frame, and the cells where a message is 150 KiB are exactly the cells
+where a frame has more draws than the window has room for. So "the ack
+window is not holding andris still" is not established. What is
+established is the jpeg count and the ack lag, neither of which depends
+on the wait counter, and the byte arithmetic below, which explains the
+ack lag without needing the wait figure at all. Re-measuring one fast
+cell and one slow one with the complete counter is the cheapest way to
+close it, and belongs at the front of phase 2.
 
 **Three figures for the good cells that nobody had written down.**
 20 ms / 50 Mbit busy at 42 ms p50, 20 ms / 50 Mbit heavy at 41 ms, and
@@ -489,12 +516,35 @@ so load does not explain that either.
 
 ### What a window of twenty messages weighs
 
-`summarise.py` also reports the proxy's own view of the ack window, and
-it says something andris's wait counter cannot. In every cell the window
-spent 0% of its time at the threshold, with no stalls recorded: andris
-sent 4 display messages a second where the window allowed 8, 7 where it
-allowed 15, and 11 where it allowed 20. Andris is not queueing up
-against the window.
+`summarise.py` also reports the proxy's view of the ack window. In every
+cell the window spent 0% of its time at the threshold, with no stalls
+recorded, and andris sent 4 display messages a second where the window
+allowed 8, 7 where it allowed 15, and 11 where it allowed 20 -- which
+reads as andris not queueing up against the window at all. It is worth
+being careful about what that figure is before resting on it.
+
+The two stall figures are `kerbside_proxy_ack_window_stalls_total` and
+`kerbside_proxy_ack_window_stalled_seconds_total`, both labelled
+`channel="display"`. They are the proxy's *reconstruction of andris's
+own* window -- the one window there is on that channel -- counting a
+message when the proxy has read it off the backend leg and an `ACK` when
+it has relayed it from the client leg. They are not a separate window of
+the proxy's own.
+
+So the proxy's 0% and andris's 46 and 52 waits are the same window seen
+from two places, and they do not contradict: the proxy's share is a
+lower bound by construction, as kerbside's own `summarise.py` docstring
+says, because the proxy drains the backend leg eagerly while the client
+leg is the slow one. Everything andris has written but the proxy has not
+yet read is counted by andris against the window and not by the proxy --
+which is exactly what that table's "In flight p50: proxy / with backlog"
+column measures. **Where the two disagree about andris, andris's counter
+is the one to believe**, and the proxy's 0% says only that the proxy
+never saw the threshold from where it stands. It is not evidence that
+andris did not reach it. So "andris is not queueing up against the
+window" is open, not settled -- and the one measurement that could
+settle it, andris's own, was itself incomplete in this run. Both halves
+of the question go to phase 2 together.
 
 What changes between the fast cells and the slow ones is what a message
 weighs. The mean display message is 2.6 KiB at 80 ms / 10 Mbit busy,

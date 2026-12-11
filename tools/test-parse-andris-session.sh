@@ -87,6 +87,37 @@ check 4 metrics_lines 0
 # An unmeasured mean is a dash in the log and null in the record.
 check 4 ack_lag_ms None
 check 4 window_wait_ms 0
+# Figures taken from labels the fixture's summary() does not vary.
+check 1 ping_ms 0.5
+check 1 bitmap_draws 0
+
+# The sample metrics line in docs/running.md, wrapped in a session end.
+# That page is the one copy of the summary format a human maintains, and
+# it is updated whenever StatsSnapshot::summary's format string changes,
+# so parsing it is what ties these regexes to the Rust rather than to
+# the summary() above, which mirrors the format and could drift with it.
+# Every figure must come out non-null: a label renamed in the Rust and
+# in the page, and not in FIGURES, fails here.
+DOC_LINE="$(grep -o 'metrics: [0-9].*stops=[0-9]*' "${REPO_ROOT}/docs/running.md" | head -1)"
+if [ -z "${DOC_LINE}" ]; then
+    echo 'FAIL: no sample metrics line in docs/running.md to parse' >&2
+    FAILURES=$((FAILURES + 1))
+else
+    mkdir -p "${WORK}/documented"
+    end 7.5 "${DOC_LINE#metrics: }" 321 > "${WORK}/documented/andris.log"
+    if DOC_REC="$(python3 -I "${SCRIPT}" "${WORK}/documented")" && python3 -I -c '
+import json, sys
+record = json.loads(sys.argv[1])
+null = [key for key, value in record.items() if value is None]
+if null:
+    sys.exit("null in the documented sample: %s" % ", ".join(null))
+' "${DOC_REC}"; then
+        echo 'ok: every figure parses out of the sample line in docs/running.md'
+    else
+        echo "FAIL: ${DOC_REC}" >&2
+        FAILURES=$((FAILURES + 1))
+    fi
+fi
 
 # The TSV has a header and one row per directory, in argument order.
 TSV="$(python3 -I "${SCRIPT}" --tsv "${WORK}/one" "${WORK}/silent")"

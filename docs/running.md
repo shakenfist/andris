@@ -997,12 +997,14 @@ metrics: 12.4 fps (1 refreshes), draws lz4=118 bitmap=0 jpeg=6, display 842 kbit
   stream frame.
 - `server drops` is how many stream frames were skipped because the
   client had too much unacknowledged.
-- `window waits` is how many times a frame or a refresh was due and had
-  to wait for the client's `ACK` to open the acknowledgement window,
-  and `for` how many milliseconds in all. Unlike `server drops`, it
-  counts without a video stream, so it shows a client or link that
-  cannot keep up with the desktop; compare the total with the 10 second
-  interval.
+- `window waits` is how many times andris had to wait for the client's
+  `ACK` to open an acknowledgement window, and `for` how many
+  milliseconds in all. Every wait counts: one that held up a frame or a
+  refresh before it started, one taken part way through a frame between
+  its draws, and the cursor channel's window as well as the display
+  channel's. Unlike `server drops`, it counts without a video stream, so
+  it shows a client or link that cannot keep up with the desktop;
+  compare the total with the 10 second interval.
 - `stream target` is the live stream's target bitrate, or `-` with
   none. Many creations and destructions in one interval mean streams
   are flapping.

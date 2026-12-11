@@ -53,6 +53,12 @@ in that file, along with four of the claims below -- so a reader
 of the master plan now sees the corrected version and does not
 need to reconcile it with this section.
 
+The survey missed two more, both in `display.rs`: the citations
+for `server_drop`'s early return and for `frame()`'s lossy-draw
+region named the wrong lines. Review round 2 found them. They are
+now cited by function name in the master plan, and that section
+says why.
+
 ### 1. The rig runs andris, but only as a cross-product
 
 `DISPLAYS`' third field is `streaming_video`, and `helper` is what
@@ -122,7 +128,7 @@ per-channel byte counters are deliberately left out of the line
 
 This is the finding that changed the phase most. `server_drop`
 sets `next_drop` and then returns early unless a stream is live
-(`display.rs:900-905`); only after that does it reach
+(`server_drop` in `display.rs`); only after that does it reach
 `stream_server_drop()`. So the counter measures stream-rate
 backoff, and in a cell where no stream ever starts -- which is
 every failing cell in the spike's table -- it is zero by
@@ -323,6 +329,29 @@ produced the figures.
   1b's figure list, one risk row and the done criteria were
   rewritten to measure the wait itself. The second half of
   finding 4 records the mechanism.
+- **Second departure from step 1a, 2026-12-11, after the matrix
+  ran, and this one makes the baseline's figures a lower bound.**
+  Step 1a named one recording point -- the display loop's
+  `Incoming::Room` arm -- and told the step not to touch
+  `channel.rs`. That brief was wrong, and the matrix ran on it:
+  `Display::send` and `send_msg` call `wait_for_room` before
+  *every* message, so a frame that began with room and ran out of
+  it between its own draws waited unrecorded, and the slow cells
+  are exactly the cells where a frame's messages outnumber the
+  window's room. The counter now lives in
+  `ChannelConn::wait_for_room`, which marks the wait, and in the
+  `ACK` handler, which records it: every call site is covered,
+  including the cursor channel, and a new one cannot forget.
+  Timing it at the `ACK` rather than before the `select!` also
+  disposes of the question step 1a's brief raised about which
+  `Instant` to start from -- there is no longer a separate one --
+  and keeps a wait a `select!` arm cancels and the next pass
+  resumes as one episode. Two tests came with it: an integration
+  test that a wait taken between a frame's draws is recorded, and
+  a unit test that one wait is one episode however often it is
+  cancelled and whichever `ACK` ends it. The baseline page and the
+  master plan's phase 2 section both now say the matrix's totals
+  are a floor, and phase 2 re-measures before resting on them.
 - **Step 1b ran before 1c, not beside it.** This plan's order note
   allows either. Both steps run `pre-commit` in the one worktree,
   and the execution model's warning about two steps tripping over

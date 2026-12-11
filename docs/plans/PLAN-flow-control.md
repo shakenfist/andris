@@ -47,6 +47,13 @@ cargo is never run on the host.
 
 ## Situation
 
+Citations here name a function where the phases below are going to
+move it, and a line only where the code is quoted beside the number
+so a reader can see at once whether it has drifted. Two of this
+section's `display.rs` line numbers had already drifted onto the
+wrong function before phase 1 started, which is what prompted the
+convention.
+
 ### What andris paces on today
 
 Andris paces on a count of messages, with no byte accounting
@@ -156,12 +163,12 @@ signals:
   merges damage.
 - `updates/stream.rs:219-222` cuts a stream's bitrate by a quarter
   when two server drops fall close together, and `server_drop`
-  (`display.rs:900`) is reached when the ack window suppressed a
+  (in `display.rs`) is reached when the ack window suppressed a
   frame that would have fed the stream. Change what suppresses a
   frame and the stream's rate control moves with it.
 
   Note what that counter is not. `server_drop` returns early
-  unless a stream is live (`display.rs:903-905`), so it counts
+  unless a stream is live (its `live_mut` guard), so it counts
   stream-rate backoff and not window-suppressed frames, and it is
   zero by construction in exactly the no-stream cells the spike
   found failing. Nothing in andris counts a frame the `room` test
@@ -346,13 +353,24 @@ a timeout. See
 ### Phase 2: Pace on bytes, not messages
 
 What phase 1 measured changes where this phase should look.
-Andris does not queue up against the ack window: the proxy's own
-metrics put it at the threshold 0% of the time in all eight cells,
-with no stalls, and andris sends at about half the message rate
-the window allows. The waits phase 1 added come to 1.3% of a
-session at 150 ms / 2 Mbit busy against a p50 of 6.1 s. So a
-byte-denominated window will not pay off by removing stalls,
-because there are none to remove.
+Andris may well not queue up against the ack window: the proxy's
+`kerbside_proxy_ack_window_stalled_seconds_total` puts the display
+channel at the threshold 0% of the time in all eight cells, with
+no stalls, and andris sends at about half the message rate the
+window allows. The waits phase 1 added come to 1.3% of a session
+at 150 ms / 2 Mbit busy against a p50 of 6.1 s.
+
+**Neither of those two figures is conclusive yet, and this phase
+starts by making them so.** The proxy counts a message once it has
+read it off the backend leg, so its share is a lower bound on what
+andris saw whenever the backend holds a backlog; and the counter
+phase 1 added recorded only waits that began before a frame, not
+the ones taken between a frame's own draws, which on a link
+carrying 150 KiB messages is where the blocking plausibly is. The
+complete counter landed after the matrix ran. So: re-measure one
+fast cell and one slow one, and only then decide whether a
+byte-denominated window would remove stalls or whether there are
+none to remove. Do not take "there are none" as settled.
 
 What the measurement does show is that the window charges sixty
 times as much for the same permission depending on what a message
@@ -404,8 +422,8 @@ The one part that cannot simply be moved is `photographic`.
 photographic one is an encoder decision: `choose_encoding`
 (`updates/encode.rs:206-223`) picks JPEG when
 `looks_photographic` says so, and `frame()` then builds the
-region from the draws that came out lossy
-(`display.rs:647-648`). The platform cannot make that call,
+region from the draws that came out lossy (its `is_lossy`
+filter over `update.draws`). The platform cannot make that call,
 having encoded nothing. `MIN_PHOTOGRAPHIC_PERCENT` (`heat.rs:67`)
 is what stops a scrolling terminal or a build log from streaming,
 so it cannot be dropped. The fix splits the two inputs: change

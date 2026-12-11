@@ -263,11 +263,6 @@ pub async fn run(ctx: ChannelContext, mut conn: ChannelConn<DisplayOpcode>) -> R
         let next_frame = display.next_frame;
         let next_drop = display.next_drop;
         let quiet_at = display.streams.live().map(Stream::quiet_at);
-        // A wait for the ack window is timed from here rather than from
-        // the top of the loop: a server drop writes to the client in
-        // between, and the time that write takes is not the window's
-        // doing.
-        let waiting_since = Instant::now();
         // Every branch is cancel-safe: next_incoming wraps recv() or
         // wait_for_room(), each of which keeps whatever it read; changed()
         // loses nothing when dropped; each sleep is made afresh each time
@@ -276,14 +271,15 @@ pub async fn run(ctx: ChannelContext, mut conn: ChannelConn<DisplayOpcode>) -> R
             incoming = next_incoming(&mut display.conn, await_room) => match incoming? {
                 Incoming::Message(message) => Box::pin(display.handle(&message)).await?,
                 Incoming::Closed => return Ok(()),
-                // Reached only once wait_for_room has blocked until an ACK
-                // opened the window, so this is the one place the whole
-                // wait is visible: await_room implies may_send() was
-                // false above, and nothing between reads an ACK, so the
-                // wait is never empty. It is also the only place a
-                // refresh held up by the window is seen, which is why
-                // wanted, and not just damage_pending, is what waits.
-                Incoming::Room => display.counters().window_wait(waiting_since.elapsed()),
+                // Reached only once wait_for_room has blocked until an
+                // ACK opened the window. Nothing to do: the wait is
+                // recorded as a window_wait by the ACK that ends it, in
+                // ChannelConn, which sees the waits taken inside
+                // Display::send between the draws of one frame as well
+                // as the one that begins here. Waiting on wanted, and
+                // not just damage_pending, is what makes a refresh held
+                // up by the window wait here at all.
+                Incoming::Room => {}
             },
             () = display.damage.changed(), if !pending => display.damage_pending = true,
             () = tokio::time::sleep_until(next_frame), if wanted && !cap_open => {}

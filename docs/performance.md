@@ -64,8 +64,14 @@ Then three headless clients watched the same desktop for 45 seconds
 * the three sessions' capture wall time was 6.9% of a core, above the
   process's own 5.4% of CPU (see above)
 
-Against roughly 3% of a core for one client on that desktop, three
-clients cost about 1.2 points of a core more per client.
+Against roughly 3% of a core recorded earlier for one client on that
+desktop, three clients work out at about 1.2 points of a core more
+per client. Treat that loosely: the 3% was measured from a different
+release at a different screen size over eleven hours of mixed
+activity, so it is not like for like. The rig's headline below, where
+one, two and three clients were measured the same way in the same
+minutes, is the controlled figure at about 1.6 points a client, and
+the agreement between the two is the useful part.
 
 This is the only measurement on a real desktop. It is a single
 operator's desktop over one afternoon and is not a benchmark: the

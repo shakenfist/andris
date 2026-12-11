@@ -274,9 +274,13 @@ is planned. Each carries a recommendation.
    a core of CPU, so much of capture is waiting on the X server and
    not burning anything. It was weighed instead against that process
    CPU figure, which is what an operator actually spends. Three
-   clients on the real desktop cost 5.4% of a core in all, about 1.2
-   points of a core a client, and the rig's headline agrees at 5.9%
-   and about 1.6 points a client. Sharing capture would have to
+   clients on the real desktop cost 5.4% of a core in all, and the
+   rig's headline agrees closely at 5.9%. The marginal figure is
+   about 1.6 points of a core a client, from the rig, where one, two
+   and three clients were measured the same way in the same minutes;
+   the real desktop implies a similar one or two points, but only by
+   subtracting a systemd figure for an older release at a different
+   geometry, so it corroborates rather than measures. Sharing capture would have to
    remove nearly everything andris does to save 5% of a core at that
    load, which no change to one seam can. Note too how 5% was
    calibrated: as "roughly the cost of one whole client" at the 3% a
@@ -580,9 +584,9 @@ because the following statements will be true:
   and the test suite that proved that still passes.
 * The cost of each additional client is written down as a measured
   number, not an estimate. **Met.** `docs/performance.md` carries
-  it, for a named machine and date: about 1.2 points of a core a
-  client on a real desktop and about 1.6 on the rig's headline
-  picture, with roughly 10 MB of RSS a client, the spread across
+  it, for a named machine and date: about 1.6 points of a core a
+  client on the rig's headline picture, one or two on a real
+  desktop, with roughly 10 MB of RSS a client, the spread across
   three runs at each client count, and a curve showing how the
   figure rises with how much of the desktop changes. It is
   repeatable rather than a one-off: `scripts/client-cost.sh`

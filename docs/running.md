@@ -1003,8 +1003,11 @@ metrics: 12.4 fps (1 refreshes), draws lz4=118 bitmap=0 jpeg=6, display 842 kbit
   refresh before it started, one taken part way through a frame between
   its draws, and the cursor channel's window as well as the display
   channel's. Unlike `server drops`, it counts without a video stream, so
-  it shows a client or link that cannot keep up with the desktop;
-  compare the total with the 10 second interval.
+  it shows a client or link that cannot keep up with the desktop. The
+  total is summed over the session's channels, which can wait at the
+  same time, so it is not bounded by the 10 second interval: compare it
+  with the interval for a rough share of the time, and read a total over
+  the interval as two channels waiting at once rather than as an error.
 - `stream target` is the live stream's target bitrate, or `-` with
   none. Many creations and destructions in one interval mean streams
   are flapping.

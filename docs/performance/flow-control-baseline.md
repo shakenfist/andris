@@ -170,7 +170,7 @@ which andris logged no session end gets `status: no-session` rather than
 an error. `ping` is there so a later run can repeat this one's check
 that the shaped RTT is what was asked for, and `bitmap=` so that draws
 sent uncompressed can be told from LZ4 and JPEG ones, which matters on a
-byte-starved link. Three things to keep in mind when reading it:
+byte-starved link. Four things to keep in mind when reading it:
 
 - `server drops` counts stream-rate backoff and is zero by construction
   in any cell where no stream ever starts, which is every failing cell.
@@ -189,6 +189,18 @@ byte-starved link. Three things to keep in mind when reading it:
   rests on the size of a `window waits` total is provisional until it is
   re-measured; the counts are sound as a floor, since a cell that
   recorded 52 waits did wait at least 52 times.
+- **Three smaller properties of the figure**, which hold for the
+  current counter as well. The total sums the session's channels, and
+  the display and cursor channels can wait at once, so it is not bounded
+  by the session's elapsed time -- in these cells the cursor channel
+  never filled its window, so the totals here are effectively the
+  display channel's. An episode ends when the `ACK` is read rather than
+  when it arrived, so a little time the channel spent elsewhere with an
+  `ACK` already in the socket is counted as waiting; that runs the
+  opposite way to the lower bound above and is far smaller. And the
+  count is times the window was found full, which includes an episode of
+  about zero when an `ACK` was already buffered, so count and total are
+  not the same kind of quantity.
 - Andris does not report bytes sent in its summary. Any byte figure
   derived from `display kbit/s` is a rate multiplied by elapsed time and
   should be labelled so; `kB written in all` is the session-end total.
@@ -428,9 +440,9 @@ where a frame has more draws than the window has room for. So "the ack
 window is not holding andris still" is not established. What is
 established is the jpeg count and the ack lag, neither of which depends
 on the wait counter, and the byte arithmetic below, which explains the
-ack lag without needing the wait figure at all. Re-measuring one fast
-cell and one slow one with the complete counter is the cheapest way to
-close it, and belongs at the front of phase 2.
+ack lag without needing the wait figure at all. The question is not
+settled, and re-measuring one fast cell and one slow one with the
+complete counter is the cheapest way to close it.
 
 **Three figures for the good cells that nobody had written down.**
 20 ms / 50 Mbit busy at 42 ms p50, 20 ms / 50 Mbit heavy at 41 ms, and
@@ -544,7 +556,8 @@ never saw the threshold from where it stands. It is not evidence that
 andris did not reach it. So "andris is not queueing up against the
 window" is open, not settled -- and the one measurement that could
 settle it, andris's own, was itself incomplete in this run. Both halves
-of the question go to phase 2 together.
+of the question are open together, and closing one without the other
+settles nothing.
 
 What changes between the fast cells and the slow ones is what a message
 weighs. The mean display message is 2.6 KiB at 80 ms / 10 Mbit busy,

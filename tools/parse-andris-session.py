@@ -60,8 +60,8 @@ def sessions(lines):
     """Return an andris log's session-end matches, and how many periodic lines it holds.
 
     `lines` is any iterable of lines, so a log is read a line at a time rather
-    than held whole: the slow cells run for minutes and later phases point this
-    at larger runs.
+    than held whole: the slow cells run for minutes, and a longer run's log is
+    correspondingly larger.
     """
     found = []
     periodic = 0

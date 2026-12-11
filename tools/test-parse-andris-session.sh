@@ -97,7 +97,12 @@ check 1 bitmap_draws 0
 # so parsing it is what ties these regexes to the Rust rather than to
 # the summary() above, which mirrors the format and could drift with it.
 # Every figure must come out non-null: a label renamed in the Rust and
-# in the page, and not in FIGURES, fails here.
+# in the page, and not in FIGURES, fails here. The parser cannot tell a
+# label it did not match from one whose value was the dash the summary
+# prints for an unmeasured mean -- both are null -- so this case needs
+# the sample line to show every figure measured. Keep it that way when
+# editing the page, and if a dash ever has to be shown there, move the
+# sample used here rather than relaxing the check into a no-op.
 DOC_LINE="$(grep -o 'metrics: [0-9].*stops=[0-9]*' "${REPO_ROOT}/docs/running.md" | head -1)"
 if [ -z "${DOC_LINE}" ]; then
     echo 'FAIL: no sample metrics line in docs/running.md to parse' >&2
@@ -110,7 +115,11 @@ import json, sys
 record = json.loads(sys.argv[1])
 null = [key for key, value in record.items() if value is None]
 if null:
-    sys.exit("null in the documented sample: %s" % ", ".join(null))
+    sys.exit(
+        "null in the documented sample: %s -- either FIGURES no longer matches the "
+        "label, or the sample line in docs/running.md shows that figure as a dash"
+        % ", ".join(null)
+    )
 ' "${DOC_REC}"; then
         echo 'ok: every figure parses out of the sample line in docs/running.md'
     else

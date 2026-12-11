@@ -534,15 +534,20 @@ impl<O: ServerOpcode> ChannelConn<O> {
                 if let Some(lag) = self.ack.as_mut().and_then(AckWindow::ack) {
                     self.session.counters().ack_lag(lag);
                 }
-                // An `ACK` that leaves room ends whatever wait was in
-                // progress, and this is the only place room appears, so
-                // every wait the window imposes is recorded here whoever
-                // took it: the display loop before a frame or a refresh,
-                // a send between the draws of one frame, or the cursor
-                // channel. Timing it at the `ACK` rather than where the
-                // wait returns also keeps a cancelled and resumed wait
-                // one episode, and charges nothing for the work the
+                // The only place room appears, so the `ACK` that leaves
+                // room records the wait it ended, wherever that wait was
+                // taken; see `wait_for_room`. Timing it here rather than
+                // where the wait returns keeps a cancelled and resumed
+                // wait one episode, and charges nothing for the work the
                 // waiter does before it notices.
+                //
+                // The episode ends when the `ACK` is read, not when it
+                // arrived, so time the channel spent elsewhere with an
+                // `ACK` already in the socket counts as waiting. The
+                // window is what sent it elsewhere, so that is the right
+                // reading, and it is small: an arm that cancels a wait
+                // either only sets a flag or returns at once while the
+                // window is full, as `Display::scrub` does.
                 if self.ack.as_ref().is_none_or(AckWindow::may_send)
                     && let Some(since) = self.waiting_since.take()
                 {
@@ -606,6 +611,12 @@ impl<O: AckedOpcode> ChannelConn<O> {
     /// not recorded at all: the session is over, and a partial wait
     /// charged at the moment the channel failed would say the window
     /// held andris up for time it was never going to get back.
+    ///
+    /// The count is therefore times the window was found full, not times
+    /// andris was held up for a measurable time: a call that finds the
+    /// window full with an `ACK` already buffered records an episode of
+    /// about zero, which is one for the count and nothing for the total.
+    /// The two are not the same kind of quantity.
     ///
     /// Cancel-safe: a message read is kept, with no await in between, so
     /// a dropped call loses nothing. A cancelled wait keeps its start,
@@ -1094,6 +1105,11 @@ mod tests {
             .await
             .unwrap();
         assert!(result.is_err());
+        assert_eq!(
+            conn.session().stats().window_wait.count,
+            0,
+            "a wait the client never ends is not recorded"
+        );
     }
 
     #[tokio::test]
@@ -1102,5 +1118,58 @@ mod tests {
         conn.start_acks(0).await.unwrap();
         drop(client);
         assert!(conn.wait_for_room().await.is_err());
+        assert_eq!(
+            conn.session().stats().window_wait.count,
+            0,
+            "a wait the client never ends is not recorded"
+        );
+    }
+
+    /// A new generation starts with nothing unacknowledged, so a wait in
+    /// progress is over without an `ACK` -- and must not be charged to
+    /// the new window by the first `ACK` that happens to arrive under it.
+    #[tokio::test]
+    async fn start_acks_discards_a_wait_in_progress() {
+        let (mut conn, mut client) = pair::<CursorOpcode>();
+        conn.start_acks(1).await.unwrap();
+        client_recv(&mut client).await;
+        // SET_ACK counts: four more makes five unacked, over twice one.
+        for _ in 0..4 {
+            conn.send(CursorOpcode::Set, &[]).await.unwrap();
+        }
+        assert!(!conn.may_send());
+
+        // A wait that blocks with nothing to read, then cancelled, so a
+        // start is marked and no ACK has ended it.
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), conn.wait_for_room())
+                .await
+                .is_err()
+        );
+
+        // The new generation clears it. Its SET_ACK is one message
+        // against a window of one, so there is room and nothing waits.
+        conn.start_acks(1).await.unwrap();
+        client_recv(&mut client).await;
+        assert!(conn.may_send());
+        client_send_msg(
+            &mut client,
+            main_client::ACK_SYNC,
+            &AckSync { generation: 2 },
+        )
+        .await;
+        client_send(&mut client, main_client::ACK, &[]).await;
+        client_send(&mut client, 101, &[7]).await;
+        let kept = tokio::time::timeout(WAIT, conn.recv())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(kept.payload(), &[7], "the ACK before it was read");
+        assert_eq!(
+            conn.session().stats().window_wait.count,
+            0,
+            "the discarded wait was not charged to the new window"
+        );
     }
 }

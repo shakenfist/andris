@@ -279,6 +279,11 @@ impl Stats {
     /// held up part way through a frame, and the cursor channel's own
     /// window as well.
     ///
+    /// [`Stats`] is the session's, so the channels that have an ack
+    /// window share one figure and the total is a sum over them. Two
+    /// channels can wait at once, so the total is not bounded by the
+    /// interval it is reported in.
+    ///
     /// [`ChannelConn::wait_for_room`]: super::channel::ChannelConn::wait_for_room
     pub fn window_wait(&self, wait: Duration) {
         self.window_wait.record(wait);
@@ -446,7 +451,9 @@ pub struct StatsSnapshot {
     /// Times a channel waited for an ack window to open, and how long:
     /// the count is the episodes, the total the time spent waiting.
     /// Counts the waits taken part way through a frame, not only those a
-    /// frame or a refresh begins with; see [`Stats::window_wait`].
+    /// frame or a refresh begins with, and sums over the session's
+    /// channels, so it can exceed the interval it covers; see
+    /// [`Stats::window_wait`].
     pub window_wait: TimingSnapshot,
     /// `PING` round trips.
     pub ping: TimingSnapshot,

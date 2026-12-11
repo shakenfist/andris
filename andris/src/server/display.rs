@@ -272,13 +272,11 @@ pub async fn run(ctx: ChannelContext, mut conn: ChannelConn<DisplayOpcode>) -> R
                 Incoming::Message(message) => Box::pin(display.handle(&message)).await?,
                 Incoming::Closed => return Ok(()),
                 // Reached only once wait_for_room has blocked until an
-                // ACK opened the window. Nothing to do: the wait is
-                // recorded as a window_wait by the ACK that ends it, in
-                // ChannelConn, which sees the waits taken inside
-                // Display::send between the draws of one frame as well
-                // as the one that begins here. Waiting on wanted, and
-                // not just damage_pending, is what makes a refresh held
-                // up by the window wait here at all.
+                // ACK opened the window. Nothing to do: ChannelConn
+                // records the wait the ACK ended, wherever it was taken.
+                // Waiting on wanted, and not just damage_pending, is
+                // what makes a refresh held up by the window wait here
+                // at all.
                 Incoming::Room => {}
             },
             () = display.damage.changed(), if !pending => display.damage_pending = true,

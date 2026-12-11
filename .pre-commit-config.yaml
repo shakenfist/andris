@@ -17,10 +17,12 @@ repos:
         files: ^tools/(test-)?release-version\.sh$
       # The rig log parser, against fixture logs. -I keeps tools/ off
       # sys.path, as for the source size ratchet below. One of its cases
-      # parses the sample metrics line in docs/running.md, so that page
-      # and stats.rs are in files: as well: a label renamed in the Rust
-      # summary format has to fail here, rather than leave the parser
-      # quietly returning nulls against real logs.
+      # parses the sample metrics line in docs/running.md, which ties the
+      # parser to the one copy of the summary format a human maintains.
+      # A label renamed in the Rust is caught by stats.rs's own
+      # summary_formats_the_interval, which asserts the whole format
+      # string; docs/running.md and stats.rs are in files: so that the
+      # two checks fail together rather than the parser drifting alone.
       - id: parse-andris-session
         name: parse-andris-session.py fixtures
         entry: ./tools/test-parse-andris-session.sh

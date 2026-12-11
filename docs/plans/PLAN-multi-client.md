@@ -264,7 +264,7 @@ as each phase comes up.
 |-------|------|--------|--------|
 | 1. A registry of N sessions | PLAN-multi-client-phase-01-registry.md | Complete | dc460de |
 | 2. Liveness and eviction | PLAN-multi-client-phase-02-liveness.md | Complete | f2b9f34 |
-| 3. Arbitrating the unshareable | PLAN-multi-client-phase-03-arbitration.md | Not started | |
+| 3. Arbitrating the unshareable | PLAN-multi-client-phase-03-arbitration.md | Complete | cd8fb72 |
 | 4. The cost of a second client | PLAN-multi-client-phase-04-cost.md | Not started | |
 | 5. The documentation reversal | PLAN-multi-client-phase-05-docs.md | Not started | |
 | 6. Push audit | This file, below | Not started | |

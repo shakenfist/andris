@@ -42,6 +42,7 @@
 
 mod framebuffer;
 mod input;
+mod lag;
 mod listener;
 mod qmp;
 mod qnums;

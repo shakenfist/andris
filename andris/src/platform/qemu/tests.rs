@@ -9,7 +9,7 @@ use std::sync::mpsc::{self, Receiver};
 
 use zbus::fdo;
 
-use super::listener::STALLED;
+use super::lag::STALLED;
 use super::*;
 use crate::platform::{Button, EvdevCode};
 

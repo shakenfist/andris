@@ -1025,7 +1025,7 @@ Nothing is logged for an interval in which no frame, refresh, stream
 frame or audio frame was sent, so an idle desktop is silent. A line reads:
 
 ```
-metrics: 12.4 fps (1 refreshes), draws lz4=118 bitmap=0 jpeg=6, display 842 kbit/s, capture 1.8 ms, encode 3.2 ms, ack lag 4.1 ms, ping 0.6 ms, scrub tiles 0, changed 31.5% of captured, streams created=0 destroyed=0, stream frames 0 at 0 kbit/s, stream encode - ms, server drops 0, stream target -, audio frames 0 at 0 kbit/s, opus encode - ms, audio drops 0, audio starts=0 stops=0
+metrics: 12.4 fps (1 refreshes), draws lz4=118 bitmap=0 jpeg=6, display 842 kbit/s, capture 1.8 ms, encode 3.2 ms, ack lag 4.1 ms, ping 0.6 ms, scrub tiles 0, changed 31.5% of captured, streams created=0 destroyed=0, stream frames 0 at 0 kbit/s, stream encode - ms, server drops 0, window waits 0 for 0 ms, stream target -, audio frames 0 at 0 kbit/s, opus encode - ms, audio drops 0, audio starts=0 stops=0
 ```
 
 - `fps` is frames per second over the interval, and `refreshes` how
@@ -1052,6 +1052,17 @@ metrics: 12.4 fps (1 refreshes), draws lz4=118 bitmap=0 jpeg=6, display 842 kbit
   stream frame.
 - `server drops` is how many stream frames were skipped because the
   client had too much unacknowledged.
+- `window waits` is how many times andris had to wait for the client's
+  `ACK` to open an acknowledgement window, and `for` how many
+  milliseconds in all. Every wait counts: one that held up a frame or a
+  refresh before it started, one taken part way through a frame between
+  its draws, and the cursor channel's window as well as the display
+  channel's. Unlike `server drops`, it counts without a video stream, so
+  it shows a client or link that cannot keep up with the desktop. The
+  total is summed over the session's channels, which can wait at the
+  same time, so it is not bounded by the 10 second interval: compare it
+  with the interval for a rough share of the time, and read a total over
+  the interval as two channels waiting at once rather than as an error.
 - `stream target` is the live stream's target bitrate, or `-` with
   none. Many creations and destructions in one interval mean streams
   are flapping.

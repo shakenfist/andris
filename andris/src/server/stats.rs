@@ -170,6 +170,18 @@ impl TimingSnapshot {
         ms(self.mean())
     }
 
+    /// Everything recorded, in whole milliseconds, or `-` if nothing
+    /// has been. The mean says what one event cost; this says what the
+    /// whole interval cost, which is what a reader comparing the time
+    /// spent against the interval's own length needs, and which a mean
+    /// without a count cannot give.
+    fn total_ms(&self) -> String {
+        if self.count == 0 {
+            return '-'.to_string();
+        }
+        format!("{:.0}", self.total.as_secs_f64() * 1e3)
+    }
+
     /// The latest duration, if any has been recorded.
     pub fn latest(&self) -> Option<Duration> {
         (self.count > 0).then_some(self.last)
@@ -587,9 +599,10 @@ impl StatsSnapshot {
             .map_or_else(|| '-'.to_string(), |bytes| (bytes / 1_000_000).to_string());
         format!(
             "{:.1} fps ({} refreshes), draws lz4={} bitmap={} jpeg={}, display {:.0} kbit/s, \
-             capture {} ms, encode {} ms, ack lag {} ms, ping {} ms, scrub tiles {}, \
+             capture {} ms ({} ms in all), encode {} ms ({} ms in all), ack lag {} ms, \
+             ping {} ms, scrub tiles {}, \
              changed {} of captured, streams created={} destroyed={}, stream frames {} at \
-             {:.0} kbit/s, stream encode {} ms, server drops {}, \
+             {:.0} kbit/s, stream encode {} ms ({} ms in all), server drops {}, \
              window waits {} for {} ms, stream target {}, audio frames {} at {:.0} kbit/s, \
              opus encode {} ms, audio drops {}, audio starts={} stops={}, \
              process cpu {}% of a core, rss {} MB, clients {}",
@@ -600,7 +613,9 @@ impl StatsSnapshot {
             self.jpeg_draws,
             self.display_bytes as f64 * 8.0 / 1000.0 / secs,
             self.capture.mean_ms(),
+            self.capture.total_ms(),
             self.encode.mean_ms(),
+            self.encode.total_ms(),
             self.ack_lag.mean_ms(),
             ms(self.ping.latest()),
             self.scrub_tiles,
@@ -610,6 +625,7 @@ impl StatsSnapshot {
             self.stream_frames,
             self.stream_bytes as f64 * 8.0 / 1000.0 / secs,
             self.stream_encode.mean_ms(),
+            self.stream_encode.total_ms(),
             self.stream_server_drops,
             self.window_wait.count,
             self.window_wait.total.as_millis(),
@@ -1038,9 +1054,10 @@ mod tests {
         assert_eq!(
             line,
             "1.0 fps (0 refreshes), draws lz4=1 bitmap=0 jpeg=0, display 100 kbit/s, \
-             capture 2.0 ms, encode 4.0 ms, ack lag 6.0 ms, ping 0.5 ms, scrub tiles 0, \
+             capture 2.0 ms (2 ms in all), encode 4.0 ms (4 ms in all), ack lag 6.0 ms, \
+             ping 0.5 ms, scrub tiles 0, \
              changed 25.0% of captured, streams created=0 destroyed=0, stream frames 0 at \
-             0 kbit/s, stream encode - ms, server drops 0, \
+             0 kbit/s, stream encode - ms (- ms in all), server drops 0, \
              window waits 0 for 0 ms, stream target -, audio frames 0 at 0 kbit/s, \
              opus encode - ms, audio drops 0, audio starts=0 stops=0, \
              process cpu -% of a core, rss - MB, clients 1"
@@ -1049,7 +1066,7 @@ mod tests {
         assert!(
             line.ends_with(
                 "streams created=1 destroyed=0, stream frames 2 at 100 kbit/s, \
-                 stream encode 3.0 ms, server drops 1, window waits 0 for 0 ms, \
+                 stream encode 3.0 ms (6 ms in all), server drops 1, window waits 0 for 0 ms, \
                  stream target 1500 kbit/s, audio frames 0 at 0 kbit/s, opus encode - ms, \
                  audio drops 0, audio starts=0 stops=0, \
                  process cpu -% of a core, rss - MB, clients 1"
@@ -1058,8 +1075,23 @@ mod tests {
         );
         // With nothing measured the means are dashes.
         let line = StatsSnapshot::default().summary(Duration::from_secs(10), 1);
-        assert!(line.contains("capture - ms"), "{line}");
+        assert!(line.contains("capture - ms (- ms in all)"), "{line}");
         assert!(line.contains("changed - of captured"), "{line}");
+    }
+
+    #[test]
+    fn the_summary_totals_capture_and_encode() {
+        let stats = Stats::default();
+        stats.frame_sent(false);
+        for each in [2, 4] {
+            stats.capture_done(Duration::from_millis(each));
+            stats.encode_done(Duration::from_millis(each * 10));
+        }
+        let line = unmeasured(stats.snapshot()).summary(Duration::from_secs(1), 1);
+        // The mean of two captures, and the time both took together,
+        // which is what a reader weighs against the interval.
+        assert!(line.contains("capture 3.0 ms (6 ms in all)"), "{line}");
+        assert!(line.contains("encode 30.0 ms (60 ms in all)"), "{line}");
     }
 
     #[test]

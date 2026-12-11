@@ -122,181 +122,21 @@ here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d /tmp/e2e.XXXXXX)
 sock=$work/ryll.sock
 
-declare -A pids=()
-names=()
-passed=false
-
-say() {
-    echo "[e2e] $*"
-}
-
-# True while the process is running. A zombie (exited but not yet reaped)
-# counts as gone, which kill -0 alone would not.
-alive() {
-    local state
-    state=$(sed 's/.*) //' "/proc/$1/stat" 2>/dev/null | cut -d' ' -f1) || return 1
-    [ -n "$state" ] && [ "$state" != Z ]
-}
-
-# start NAME COMMAND...: run COMMAND in the background, its output to
-# $work/NAME.log.
-start() {
-    local name=$1
-    shift
-    "$@" >"$work/$name.log" 2>&1 &
-    pids[$name]=$!
-    names+=("$name")
-    say "started $name (pid ${pids[$name]})"
-}
-
-# wait_until BOUND NAME DESCRIPTION COMMAND...: poll COMMAND until it
-# succeeds. Fails after BOUND seconds, or at once if process NAME exits.
-wait_until() {
-    local bound=$1 name=$2 what=$3
-    shift 3
-    local deadline=$((SECONDS + bound))
-    until "$@" >/dev/null 2>&1; do
-        if ! alive "${pids[$name]}"; then
-            say "FAIL: $name exited while waiting for $what"
-            return 1
-        fi
-        if [ "$SECONDS" -ge "$deadline" ]; then
-            say "FAIL: timed out after ${bound}s waiting for $what"
-            return 1
-        fi
-        sleep 0.1
-    done
-    # Again after the loop: a probe that succeeds on its first attempt
-    # never reaches the check above, so a process that died before
-    # something else answered for it would go unnoticed.
-    if ! alive "${pids[$name]}"; then
-        say "FAIL: $name exited by the time $what"
-        return 1
-    fi
-    say "$what"
-}
-
-# stop NAME SIGNAL [any]: signal the process and wait for it, up to
-# STOP_BOUND. Fails unless it exits 0, or with any status given `any`.
-stop() {
-    local name=$1 signal=$2 status=${3:-0} pid=${pids[$1]} rc=0
-    kill "-$signal" "$pid"
-    local deadline=$((SECONDS + STOP_BOUND))
-    while alive "$pid"; do
-        if [ "$SECONDS" -ge "$deadline" ]; then
-            say "FAIL: $name did not exit within ${STOP_BOUND}s of SIG$signal"
-            return 1
-        fi
-        sleep 0.1
-    done
-    wait "$pid" || rc=$?
-    if [ "$status" != any ] && [ "$rc" -ne 0 ]; then
-        say "FAIL: $name exited $rc after SIG$signal"
-        return 1
-    fi
-    say "$name exited $rc after SIG$signal"
-}
-
-# fails_within NAME BOUND: wait up to BOUND seconds for process NAME to
-# exit by itself, which it must do with status 1, as andris returning an
-# error does. A crash or a signal gives another status.
-fails_within() {
-    local name=$1 bound=$2 pid=${pids[$1]} rc=0
-    local deadline=$((SECONDS + bound))
-    while alive "$pid"; do
-        if [ "$SECONDS" -ge "$deadline" ]; then
-            say "FAIL: $name did not exit within ${bound}s"
-            return 1
-        fi
-        sleep 0.1
-    done
-    wait "$pid" || rc=$?
-    if [ "$rc" -ne 1 ]; then
-        say "FAIL: $name exited $rc, not 1"
-        return 1
-    fi
-    say "$name exited $rc"
-}
-
-cleanup() {
-    local name
-    for name in "${names[@]}"; do
-        if alive "${pids[$name]}"; then
-            kill -KILL "${pids[$name]}" 2>/dev/null || true
-        fi
-        # Reaping here, with stderr closed, keeps the shell's "Killed"
-        # notice out of the output.
-        { wait "${pids[$name]}"; } 2>/dev/null || true
-    done
-    if [ -n "${E2E_LOGS:-}" ]; then
-        cp "$work"/*.log "$E2E_LOGS"/ 2>/dev/null || true
-    fi
-    if ! $passed; then
-        for name in x11-test pulse-test "${names[@]}" drive drive-no-h264 drive-no-audio video video-no-h264 tone; do
-            if [ -f "$work/$name.log" ]; then
-                echo "===== $name.log ====="
-                cat "$work/$name.log"
-            fi
-        done
-        say "FAILED"
-    fi
-    rm -rf "$work"
-}
-trap cleanup EXIT
-
-# Background jobs of a non-interactive shell ignore SIGINT, and ryll is
-# stopped with it. Job control puts each in its own process group with
-# default signal dispositions.
-set -m
+# scripts/e2e-lib.sh holds the helpers and the setup this shares with
+# scripts/client-cost.sh: say, start, stop, wait_until, the Xvfb, the
+# sound server, the ticket and the .vv, and the EXIT trap. EXTRA_LOGS
+# names the logs no process of this script's own writes, which cleanup
+# dumps on failure beside the processes' own: the two cargo tests, the
+# three driver runs, and the picture and tone players the drivers start.
+TAG=e2e
+EXTRA_LOGS=(x11-test pulse-test drive drive-no-h264 drive-no-audio video video-no-h264 tone)
+# shellcheck source=scripts/e2e-lib.sh
+. "$here/e2e-lib.sh"
 
 say "$("$RYLL" --version 2>&1 | head -n1 || true); $("$ANDRIS" --version 2>&1 | head -n1 || true)"
 
-# 1. The X server. Xvfb chooses a free display and writes the number to
-# -displayfd once it is listening, so this run learns its display from
-# the server it started: naming a display and waiting for an answer
-# proves only that something answers there, which on a busy host can be
-# another X server, with another geometry, that this run would then type
-# into through XTEST. Two runs on one host no longer collide either.
-# Not being root, Xvfb cannot create /tmp/.X11-unix and says so with an
-# "ERROR" in its log; it listens on the abstract socket instead, which
-# every client here uses.
-exec 3>"$work/xvfb-display"
-start xvfb Xvfb -displayfd 3 -screen 0 "${GEOMETRY}x24" -nolisten tcp
-exec 3>&-
-# A whole line, newline included: `read` fails without the delimiter,
-# where a pattern match on the file's content would take the "9" of a
-# half-written "90" for the display number, and this step would then
-# wait on, and run against, whatever answers on :9. The number the run
-# uses is the one that passed that check, not a second read of the
-# file: wait_until runs its probe in the current shell, so the variable
-# the function assigns is the variable read below, and re-reading the
-# file would validate a value and then discard it.
-xvfb_display=
-display_reported() {
-    IFS= read -r xvfb_display <"$work/xvfb-display" || return 1
-    [[ $xvfb_display =~ ^[0-9]+$ ]]
-}
-wait_until "$XVFB_BOUND" xvfb "Xvfb reported its display" display_reported
-X_DISPLAY=":$xvfb_display"
-wait_until "$XVFB_BOUND" xvfb "Xvfb answering on $X_DISPLAY" xdpyinfo -display "$X_DISPLAY"
-# The screen it is serving must be the one this run asked for: the
-# resize tests assert against GEOMETRY, and a display answering at
-# another size would fail them for the wrong reason. Written to a file
-# and grepped there, rather than piped into grep -q: under pipefail, a
-# grep that stops at its first match leaves xdpyinfo killed by SIGPIPE,
-# and the pipeline fails although the line was found.
-# Run it in a condition, not bare: `set -e` would otherwise abort here
-# with none of the FAIL lines every other failure in this script says,
-# if the server died between the wait above and this call.
-if ! xdpyinfo -display "$X_DISPLAY" >"$work/xdpyinfo.log"; then
-    say "FAIL: $X_DISPLAY stopped answering before its screen was read"
-    exit 1
-fi
-if ! grep -qE "dimensions: +${GEOMETRY} pixels" "$work/xdpyinfo.log"; then
-    say "FAIL: $X_DISPLAY is not serving the ${GEOMETRY} screen this run started"
-    exit 1
-fi
-say "the display is $X_DISPLAY, at $GEOMETRY"
+# 1. The X server, on a display it chooses itself; see start_xvfb.
+start_xvfb "$GEOMETRY" "$XVFB_BOUND"
 
 # 2. The X11 backend's test, while nothing else draws on the display. It
 # tests andris's backend, not the proxy, so the run through kerbside skips
@@ -311,31 +151,10 @@ if [ "$VIA" = direct ]; then
     say "the X11 backend's test passed"
 fi
 
-# 3. The sound server, unprivileged: a PulseAudio daemon with no
-# configuration (-n), whose one sink, a null sink at 48 kHz, is the
-# default. PulseAudio wants a private (0700) runtime directory and a
-# writable home, so it gets its own of each under $work. Its socket is
-# anonymous, since only this container's processes can reach $work, and
-# PULSE_SERVER names it for every client from here on: andris, pacat and
-# pactl, and the capture test. With PULSE_SERVER set, libpulse never
-# spawns a daemon of its own.
-pulse_runtime=$work/pulse-runtime
-pulse_home=$work/pulse-home
-mkdir -m 0700 "$pulse_runtime" "$pulse_home"
-start pulse env HOME="$pulse_home" XDG_RUNTIME_DIR="$pulse_runtime" pulseaudio -n --daemonize=no \
-    --exit-idle-time=-1 --use-pid-file=no --log-target=stderr --realtime=no --high-priority=no --disable-shm \
-    --load="module-native-protocol-unix auth-anonymous=1 socket=$pulse_runtime/native" \
-    --load="module-null-sink sink_name=$SINK rate=48000"
-export PULSE_SERVER=unix:$pulse_runtime/native
-wait_until "$PULSE_BOUND" pulse "PulseAudio answering" pactl info
-pactl set-default-sink "$SINK"
-say "PulseAudio's default sink is $(pactl get-default-sink)"
-# Ryll plays what it decodes through ALSA, whose default device here is
-# PulseAudio's plugin. Given this PULSE_SERVER, ryll would play the tone
-# back into the null sink, andris would capture it again, and the sound
-# would never stop. So each ryll gets a server that does not exist, and
-# decodes with no device, as on a host without sound.
-no_sound_server=unix:$work/ryll-has-no-sound-server
+# 3. The sound server, unprivileged, with a null sink of its own as the
+# default, and a sound server for ryll that does not exist; see
+# start_pulse.
+start_pulse "$SINK" "$PULSE_BOUND"
 
 # The PulseAudio capture's test (andris/tests/pulse.rs), which plays
 # tones into the default sink, so before anything else listens to it.
@@ -358,9 +177,7 @@ wait_until "$KEYLOGGER_BOUND" keylogger "keylogger mapped" grep -qx READY "$work
 if [ "$VIA" = kerbside ]; then
     ticket_file=$E2E_TICKET
 else
-    ticket=$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')
-    ticket_file=$work/ticket
-    (umask 077 && printf '%s\n' "$ticket" >"$ticket_file")
+    make_ticket
 fi
 
 # 6. Andris. The display channel logs at debug, for the stream reports
@@ -380,8 +197,7 @@ if [ "$VIA" = kerbside ]; then
 else
     vv=$work/andris.vv
     drive_mode=()
-    (umask 077 && printf '[virt-viewer]\ntype=spice\nhost=127.0.0.1\nport=%s\npassword=%s\n' \
-        "$PORT" "$ticket" >"$vv")
+    write_vv "$vv" "$PORT"
 fi
 start ryll env NO_COLOR=1 PULSE_SERVER="$no_sound_server" "$RYLL" --headless --file "$vv" \
     --control-socket "$sock" --verbose
@@ -423,11 +239,6 @@ for name in "${names[@]}"; do
     fi
 done
 
-# The newest session-end metrics line in andris's log.
-last_session_end() {
-    sed 's/\x1b\[[0-9;]*m//g' "$work/andris.log" | grep 'session ends after' | tail -n1
-}
-
 # 9. Stop ryll, which ends its session. Its metrics must count the
 # stream the driver saw, and the tone: one audio start and stop, and at
 # least as many audio frames as the driver needed ryll to decode.
@@ -440,6 +251,9 @@ if ! echo "$line" | grep 'streams created=1 destroyed=1,' >/dev/null; then
     exit 1
 fi
 audio_frames=$(echo "$line" | sed -n 's/.*audio frames \([0-9]*\) at .*/\1/p')
+# The audio counters are matched up to the comma that follows them, not
+# to the end of the summary: they are no longer its last fields, and the
+# separator is what keeps `stops=10` from passing for `stops=1`.
 if [ "${audio_frames:-0}" -lt "$AUDIO_FRAMES" ] || ! echo "$line" | grep 'audio starts=1 stops=1,' >/dev/null; then
     say "FAIL: the first session's metrics do not count $AUDIO_FRAMES audio frames and one start and stop: $line"
     exit 1
@@ -503,8 +317,7 @@ start andris-no-audio env RUST_LOG=info NO_COLOR=1 "$ANDRIS" --platform x11 --di
     --listen "127.0.0.1:$NO_AUDIO_PORT" --ticket-file "$work/ticket" --no-audio
 wait_until "$ANDRIS_BOUND" andris-no-audio "andris --no-audio listening on $NO_AUDIO_PORT" \
     grep -q "plain listener ready" "$work/andris-no-audio.log"
-(umask 077 && printf '[virt-viewer]\ntype=spice\nhost=127.0.0.1\nport=%s\npassword=%s\n' \
-    "$NO_AUDIO_PORT" "$ticket" >"$work/andris-no-audio.vv")
+write_vv "$work/andris-no-audio.vv" "$NO_AUDIO_PORT"
 start ryll-no-audio env NO_COLOR=1 PULSE_SERVER="$no_sound_server" "$RYLL" --headless \
     --file "$work/andris-no-audio.vv" --control-socket "$work/ryll-no-audio.sock" --verbose
 rc=0

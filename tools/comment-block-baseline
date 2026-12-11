@@ -25,8 +25,10 @@
 17 17 andris/src/server/link.rs
 19 19 scripts/build-andris-wheel-in-container.sh
 23 23 scripts/build-andris-wheel.sh
+60 60 scripts/client-cost.sh
 31 31 scripts/docker-build-retry.sh
 72 51 scripts/e2e-kerbside.sh
+46 29 scripts/e2e-lib.sh
 23 23 scripts/e2e-xrdp.sh
 79 79 scripts/e2e.sh
 24 24 scripts/kerbside-lane/compose.override.yml

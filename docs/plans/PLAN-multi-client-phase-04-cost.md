@@ -446,6 +446,87 @@ twice and so formatted two different snapshots in one line. It
 takes one snapshot now and uses it for both the summary and the
 byte total.
 
+Step 4a also broke `make e2e`, and the management session committed
+it before noticing: the script asserted on the session-end line by
+matching `audio starts=1 stops=1;`, and the semicolon that followed
+the audio counts became a comma once the three new fields were
+appended after them. `make test`, `make lint` and `pre-commit` all
+passed, because the e2e lane is the only check that reads the log's
+format. The fix is re-anchored on the comma rather than dropping the
+`;`, which would also have matched `stops=10`, and it was folded
+into step 4a so that no commit in this branch fails the gate.
+**`make e2e` is part of reviewing any step that changes the metrics
+line.**
+
+### Step 4b, 2026-12-11 (AEDT)
+
+The rig is `scripts/client-cost.sh`, with the setup it shares with
+`scripts/e2e.sh` in `scripts/e2e-lib.sh`. `scripts/e2e-xrdp.sh` and
+`scripts/e2e-kerbside.sh` still carry copies of two of those
+helpers each; converting them is follow-up, not this phase.
+
+`capture` and `encode` totals, and `stream encode`, are now printed
+beside their means. The brief asked only for capture and encode; the
+third was added because on a streaming workload `encode` reads `-`,
+which would have left the risk table's mitigation -- that a
+duplicated cost which is not capture shows up in the same table --
+with nothing to show it. Kept on review.
+
+**The rig had to learn to refuse, and that is the main thing step 4b
+produced.** Its first version reported a confident marginal table
+over passes that were not comparable. Which encoder a session uses
+is not the operator's choice: an area promotes to a stream only once
+its tiles have changed in enough frames closely enough together, so
+under contention one session streamed a whole picture while another
+streamed part of it and drew the rest at eight times the bandwidth.
+The marginal display column went negative from two clients to three.
+Worse for this phase, the ceiling it computed moved with the path:
+841 ms a session in one run and 423 ms in another, giving 5.61% and
+4.23% of a core against a threshold of 5%. The verdict flipped
+between runs of the same rig.
+
+It now takes a `--warmup`, defaulting to 20 s and discarded, after
+waiting for every session to hold the mode's path for a whole
+interval; it has `--workload draws` (every client `--no-h264`, so
+nothing can promote) and `--workload stream` (every session
+streaming, no draws); and it fails a pass whose sessions left the
+mode's path or whose bitrates spread by more than half again, and
+prints no marginal table when the passes did not all take one path.
+With that in place the per-session figures agree to 1.00x and the
+ceiling reproduces: the management session measured 5.69% where the
+sub-agent measured 5.71%.
+
+**A finding step 4e has to reckon with.** The ceiling is a function
+of how much of the desktop is changing, not of the encoder. At the
+same 320x240 picture the two paths cost almost the same CPU a client
+(about 6.2 and 6.3 points of a core); the draws mode's ceiling was
+3.78% with that picture and 5.71% with a 640x480 one, and at 640x480
+the two paths agree closely, 5.69% against 5.82%. So decision 4's
+"5% of a core at three clients" is underspecified: it does not say
+which workload the ceiling is measured on, and the answer straddles
+the threshold across plausible ones. What the Xvfb rig can settle is
+the shape; which workload stands for a real desktop is what decision
+3's anchor run is for, and that makes the anchor more load-bearing
+than when it was written. The management session owes the operator
+this question before step 4e: sharpen decision 4 to name the
+workload, with the anchor run's change rate choosing it.
+
+Two corrections to the sub-agent's report, both found by reproducing
+it. `--workload stream` at 640x480 was reported as genuinely
+unmeasurable, timing out waiting for the path; with the warm-up in
+place it passed here with three contending clients at a spread of
+1.04x, so that claim is withdrawn and `docs/development.md` no
+longer presents the mixed-path observation as a current result. And
+the report's single-count runs printed an empty marginal table and a
+`0.00% of a core` ceiling as though they were results; both now say
+they were not measured.
+
+Not worth an issue yet: one pass failed when a ryll ignored SIGINT
+for more than 15 s mid-stream. It did not reproduce in three
+standalone attempts and has not recurred in the runs since the
+teardown began stopping the workload first, which leaves the clients
+idle rather than mid-frame. If it returns it belongs near ryll#810.
+
 ## Risks and mitigations
 
 | Risk | Mitigation |

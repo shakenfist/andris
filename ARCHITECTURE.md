@@ -25,7 +25,7 @@ SPICE.
 | Channel framing | `server/channel.rs`, `opcodes.rs` | Mini-header message framing, the messages every channel shares, and the ack window. Each channel sends only variants of its own opcode enum |
 | Main channel | `server/main_channel.rs`, `server/agent.rs` | `INIT`, the channel list, mouse mode and pings. `agent.rs` plays the guest agent on the main channel, since andris runs inside the desktop it exports: agent flow control, the clipboard (`CLIPBOARD` as UTF-8 text, both ways, and from one client to the others through each session's own mailbox, since the desktop cannot report back text andris put there) and monitors config, which becomes a resize request to the platform, refused while more than one client holds the desktop |
 | Display channel | `server/display.rs`, `stats.rs` | The primary surface; the loop that turns damage into frames under the frame-rate cap and the ack window; the scrub; the lossless refresh of JPEG areas; the video stream's lifecycle; the client's compression preference; and the per-session metrics |
-| Updates | `server/updates/` | Keeps a shadow of what the client was last sent, compares each capture with it tile by tile, merges the changed tiles into a capped number of rectangles, splits any too large to draw in one message, and encodes each from the shadow as JPEG (photographic areas, when the client leaves the choice to the server), LZ4 or an uncompressed bitmap. Its heat map finds the area that keeps changing like a photograph, and its stream module owns the H.264 stream for that area: the frames, the encoder and its rate control. [`docs/running.md`](docs/running.md) has the tile size and the caps |
+| Updates | `server/updates/` | Keeps a shadow of what the client was last sent, compares each capture with it tile by tile, merges the changed tiles into a capped number of rectangles, splits any too large to draw in one message, cuts a rectangle along its tiles where their content differs so that no draw sends text as part of a photograph, and encodes each part from the shadow as JPEG (photographic areas, when the client leaves the choice to the server), LZ4 or an uncompressed bitmap. Its heat map finds the area that keeps changing like a photograph, and its stream module owns the H.264 stream for that area: the frames, the encoder and its rate control. [`docs/running.md`](docs/running.md) has the tile size and the caps |
 | Inputs channel | `server/inputs.rs`, `keymap.rs` | Decodes set-1 scancodes to evdev codes, tracks lock keys, applies pointer events according to the mouse mode |
 | Cursor channel | `server/cursor.rs` | Sends each cursor shape the platform reports as an alpha cursor |
 | Playback channel | `server/playback.rs` | Sends the desktop's sound: `MODE` first, then `START`, `DATA` and `STOP`, as Opus or raw PCM by the client's capabilities. A gate that watches for digital silence starts and stops the stream. Frames are stamped on the clock the video uses. It opens capture when the channel links, and a failed capture leaves the channel linked and silent |
@@ -68,8 +68,10 @@ planning template and the pre-push audit runbook.
    one tile at a time, with its shadow of what the client was last
    sent, and copies the changed tiles into the shadow.
 5. **Rectangles and encoding.** It merges the changed tiles into a
-   capped number of rectangles. Each becomes one `DRAW_COPY` from the
-   shadow, as JPEG when it looks photographic and the client leaves
+   capped number of rectangles, and cuts a rectangle along its tiles
+   where their content differs, so that no draw sends text as part of
+   a photograph. Each part becomes one `DRAW_COPY` from the shadow, as
+   JPEG when its tiles look photographic and the client leaves
    compression to the server, otherwise as LZ4, or as an uncompressed
    bitmap when LZ4 would not help or the client asked for none.
 6. **Frame end.** A `MARK` ends the frame. The ack window counts

@@ -164,6 +164,18 @@ impl Desktop {
         }
     }
 
+    /// Copy `area`'s pixels from `other`, so that one desktop can hold
+    /// two kinds of content: a photograph with text beside it, say.
+    pub fn paste(&mut self, area: Rectangle, other: &Desktop) {
+        assert_eq!(self.size, other.size);
+        let area = area.clip(self.size).unwrap();
+        let row_bytes = area.width as usize * 4;
+        for y in area.y..area.y + area.height {
+            let at = self.at(area.x, y);
+            self.pixels[at..at + row_bytes].copy_from_slice(&other.pixels[at..at + row_bytes]);
+        }
+    }
+
     /// Invert pixel (`x`, `y`)'s colour, so that it surely changes.
     pub fn flip(&mut self, x: u32, y: u32) {
         let at = self.at(x, y);
@@ -324,6 +336,24 @@ impl Client {
             .map(|(&mine, theirs)| mine.abs_diff(theirs))
             .max()
             .unwrap_or(0)
+    }
+
+    /// The worst a channel of `area`'s pixels differs from `desktop`'s:
+    /// 0 where the surface holds them exactly.
+    pub fn worst_difference_in(&self, desktop: &Desktop, area: Rectangle) -> u8 {
+        assert_eq!(self.size, desktop.size);
+        let area = area.clip(self.size).unwrap();
+        let theirs = rgba(&desktop.pixels);
+        let mut worst = 0;
+        for y in area.y..area.y + area.height {
+            let row = y as usize * self.size.width as usize * 4;
+            let from = row + area.x as usize * 4;
+            let to = from + area.width as usize * 4;
+            for (&mine, &theirs) in self.rgba[from..to].iter().zip(&theirs[from..to]) {
+                worst = worst.max(mine.abs_diff(theirs));
+            }
+        }
+        worst
     }
 
     /// Assert the surface shows exactly `desktop`.

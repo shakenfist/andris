@@ -63,7 +63,18 @@ impl Sample {
 /// A classifier.
 #[derive(Clone, Copy)]
 enum Candidate {
-    /// Andris's own: [`looks_photographic`], then [`JPEG_MAX_PERCENT`].
+    /// Andris's whole-rectangle rule: [`looks_photographic`], then
+    /// [`JPEG_MAX_PERCENT`].
+    ///
+    /// That is what production asks of a 64x64 sample, since a tile is
+    /// the unit it classifies. For a larger sample it is a
+    /// simplification: production asks `compresses_poorly` of each tile,
+    /// merges the tiles that agree, asks `big_enough_for_jpeg` of the
+    /// merge, and sends the whole rectangle losslessly if the cut would
+    /// need more than `MAX_PIECE_DRAWS` draws. So the thresholds this
+    /// harness measures are the per-tile ones, measured on the samples
+    /// that are one tile; what it does not measure is how often a large
+    /// mixed rectangle exceeds that budget.
     Andris,
     /// JPEG when the rectangle has at least `min_area` pixels and no side
     /// under [`JPEG_MIN_SIDE`], LZ4 leaves more than `min_ratio` of the

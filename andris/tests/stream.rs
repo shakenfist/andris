@@ -250,23 +250,11 @@ impl Viewer {
                     .expect("a frame for a stream that is not live");
                 if let Some(frame) = stream.decoder.decode(&data.data).unwrap() {
                     let dest = stream.dest;
-                    let width = (dest.right - dest.left) as usize;
                     assert_eq!(
-                        (frame.width as usize, frame.height as i32),
-                        (width, dest.bottom - dest.top)
+                        (frame.width as i32, frame.height as i32),
+                        (dest.right - dest.left, dest.bottom - dest.top)
                     );
-                    for (row, y) in (dest.top..dest.bottom).enumerate() {
-                        let at = (y as usize * self.screen.width as usize + dest.left as usize) * 4;
-                        let from = &frame.rgba[row * width * 4..(row + 1) * width * 4];
-                        for (to, pixel) in self.screen.rgba[at..at + width * 4]
-                            .as_chunks_mut::<4>()
-                            .0
-                            .iter_mut()
-                            .zip(from.as_chunks::<4>().0)
-                        {
-                            *to = [pixel[0], pixel[1], pixel[2], 255];
-                        }
-                    }
+                    self.screen.apply_stream_frame(dest, &frame.rgba);
                 }
                 self.frames += 1;
                 self.last_frame = Some(data);

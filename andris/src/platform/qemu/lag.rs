@@ -34,10 +34,10 @@
 //! Because it is a share of a window rather than proof, a saturated
 //! window is not acted on where a stalled copy is. [`Corroboration`]
 //! holds the first such verdict, says so in the log, and calls for a
-//! re-registration only once a second window, sharing no copy with the
-//! first, is saturated too. A guest that wobbles about
-//! [`BEHIND_PERCENT`] is spared a stall every interval for nothing; one
-//! that stays above it pays its stall a window later than it used to.
+//! re-registration only once a second window, weighed over time the
+//! first does not cover, is saturated too. A guest that wobbles about
+//! [`BEHIND_PERCENT`] therefore pays no stall at all, and one that
+//! stays above it pays one a window after the first saturated window.
 //! A guest holding qemu's queue steady at exactly andris's drain rate
 //! still re-registers in the end: nothing measurable from inside andris
 //! separates it from one whose queue is growing, and the trade this
@@ -104,7 +104,8 @@ impl fmt::Display for Lagging {
 pub(super) enum Act {
     /// Nothing, and nothing to say: either the listener is keeping up,
     /// or a saturated window is waiting for its second and has been
-    /// reported already.
+    /// reported already -- in this window, or in one not long enough
+    /// ago to report again.
     Nothing,
     /// Nothing yet: this is the first saturated window, and it is worth
     /// a line in the log before a second window decides.
@@ -114,11 +115,14 @@ pub(super) enum Act {
 }
 
 /// What the watchdog remembers between checks: the saturated window it
-/// has seen and not acted on, if there is one.
+/// has seen and not acted on, if there is one, and when it last said so.
 #[derive(Debug, Default)]
 pub(super) struct Corroboration {
     /// When the saturated verdict waiting for a second window was read.
     first: Option<Instant>,
+    /// When a first window was last reported, so that the line is not
+    /// repeated more often than [`super::REREGISTER_INTERVAL`].
+    reported: Option<Instant>,
 }
 
 impl Corroboration {
@@ -127,10 +131,17 @@ impl Corroboration {
     /// A window that clears forgets a verdict waiting for its second,
     /// which is what spares a guest wobbling about [`BEHIND_PERCENT`].
     /// The second window must come a whole [`BEHIND_WINDOW`] after the
-    /// first, so that the two share no copy: the watchdog checks four
-    /// times a window, and three of those four would otherwise
-    /// corroborate a verdict with most of the evidence that produced
-    /// it.
+    /// first, so that the two are weighed over windows that do not
+    /// overlap: the watchdog checks four times a window, and three of
+    /// those four would otherwise corroborate a verdict with most of
+    /// the evidence that produced it.
+    ///
+    /// A first window is reported at most once every
+    /// [`super::REREGISTER_INTERVAL`], the interval the re-registration
+    /// warning keeps. A guest wobbling about [`BEHIND_PERCENT`] forgets
+    /// and takes a first window every few checks, and reporting each
+    /// would fill the log several times a second with the paragraph
+    /// that explains the wait.
     pub(super) fn judge(&mut self, verdict: Option<Lagging>, now: Instant) -> Act {
         match verdict {
             None => {
@@ -144,6 +155,13 @@ impl Corroboration {
             Some(saturated @ Lagging::Saturated(_)) => match self.first {
                 None => {
                     self.first = Some(now);
+                    let due = self.reported.is_none_or(|reported| {
+                        now.saturating_duration_since(reported) >= super::REREGISTER_INTERVAL
+                    });
+                    if !due {
+                        return Act::Nothing;
+                    }
+                    self.reported = Some(now);
                     Act::FirstWindow(saturated)
                 }
                 Some(first) if now.saturating_duration_since(first) >= BEHIND_WINDOW => {
@@ -312,6 +330,7 @@ impl Lag {
 
 #[cfg(test)]
 mod tests {
+    use super::super::REREGISTER_INTERVAL;
     use super::*;
 
     /// The first registration of the listener, as [`Shared::serve_next`]
@@ -655,7 +674,7 @@ mod tests {
             "a whole window later is evidence of its own"
         );
         assert_eq!(
-            corroboration.judge(SATURATED, base + BEHIND_WINDOW + CHECK),
+            corroboration.judge(SATURATED, base + BEHIND_WINDOW + REREGISTER_INTERVAL),
             Act::FirstWindow(Lagging::Saturated(100)),
             "acting on a verdict leaves none behind"
         );
@@ -670,14 +689,44 @@ mod tests {
             Act::FirstWindow(Lagging::Saturated(100))
         );
         // The guest this is for: one that wobbles about the threshold,
-        // whose queue is not growing and which used to pay a stall
-        // every interval for it.
+        // whose queue is not growing, and which pays no stall at all.
         assert_eq!(corroboration.judge(None, base + CHECK), Act::Nothing);
+        // The window after it is a first window again rather than a
+        // second one, so nothing is acted on until a whole window after
+        // *it*. The line that says so is held back here only because
+        // one was logged within the interval.
         assert_eq!(
             corroboration.judge(SATURATED, base + BEHIND_WINDOW),
-            Act::FirstWindow(Lagging::Saturated(100)),
+            Act::Nothing,
             "a window that cleared in between is not a second window"
         );
+        assert_eq!(
+            corroboration.judge(SATURATED, base + BEHIND_WINDOW * 2),
+            Act::Reregister(Lagging::Saturated(100)),
+            "the wait began again at the window that did not clear"
+        );
+    }
+
+    #[test]
+    fn a_wobbling_guest_is_not_reported_every_check() {
+        // A guest hovering at the threshold takes a fresh first window
+        // every time one clears, which is every other check. Each is
+        // waited out as before; the paragraph explaining the wait goes
+        // in the log at most once an interval, as the re-registration
+        // warning does.
+        let base = Instant::now();
+        let mut corroboration = Corroboration::default();
+        let mut reported = 0;
+        let mut at = base;
+        while at < base + REREGISTER_INTERVAL * 2 {
+            if let Act::FirstWindow(_) = corroboration.judge(SATURATED, at) {
+                reported += 1;
+            }
+            at += CHECK;
+            assert_eq!(corroboration.judge(None, at), Act::Nothing);
+            at += CHECK;
+        }
+        assert_eq!(reported, 2, "two intervals, two lines");
     }
 
     #[test]
@@ -701,7 +750,7 @@ mod tests {
             Act::Reregister(Lagging::Stalled(STALLED))
         );
         assert_eq!(
-            corroboration.judge(SATURATED, base + BEHIND_WINDOW * 2),
+            corroboration.judge(SATURATED, base + BEHIND_WINDOW + REREGISTER_INTERVAL),
             Act::FirstWindow(Lagging::Saturated(100)),
             "the stall left no window waiting"
         );

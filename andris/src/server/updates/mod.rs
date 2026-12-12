@@ -296,10 +296,10 @@ impl UpdateEncoder {
         let mut draws = Vec::new();
         for rect in region.rectangles(MAX_RECTS_PER_FRAME) {
             for piece in split(rect, MAX_DRAW_BYTES) {
-                for (part, photographic) in parts(shadow, piece, options)? {
+                for part in parts(shadow, piece, options)? {
                     let image_id = *next_image_id;
                     *next_image_id = next_image_id.wrapping_add(1).max(1);
-                    draws.push(encode_draw(shadow, part, image_id, options, photographic)?);
+                    draws.push(encode_draw(shadow, part, image_id, options)?);
                 }
             }
         }

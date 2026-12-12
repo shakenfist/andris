@@ -359,15 +359,16 @@ async fn register(display: &zbus::Connection, shared: &Arc<Shared>) -> Result<zb
 /// [`Corroboration`] waits for a second window before re-registering:
 /// that costs one more window of queueing, up to about 500 MiB on the
 /// worst trace the spike measured, and spares a guest wobbling about
-/// [`lag::BEHIND_PERCENT`] a stall every interval for nothing. A stalled
-/// copy is acted on at once, being proof rather than a share.
+/// [`lag::BEHIND_PERCENT`] a stall for nothing. A stalled copy is acted
+/// on at once, being proof rather than a share.
 ///
-/// A listener stuck inside one copy holds up the fresh registration too, so it is replaced only
-/// once that copy ends, or not at all if it outlasts [`ATTACH_TIMEOUT`],
-/// and qemu's queue grows meanwhile. Worse, if the stall is inside
-/// `ScanoutMap` or `UpdateMap` it holds the mapping the fresh listener's
-/// own `ScanoutMap` needs, and qemu waits for that one with its main
-/// loop held: the guest is stopped, not merely queuing, until the stall
+/// A listener stuck inside one copy holds up the fresh registration
+/// too, so it is replaced only once that copy ends, or not at all if it
+/// outlasts [`ATTACH_TIMEOUT`], and qemu's queue grows meanwhile.
+/// Worse, if the stall is inside `ScanoutMap` or `UpdateMap` it holds
+/// the mapping the fresh listener's own `ScanoutMap` needs, and qemu
+/// waits for that one with its main loop held: the guest is stopped,
+/// not merely queuing, until the stall
 /// ends. That case is a lock andris is waiting on or a thread the host
 /// took away, and the warning is there to point at it rather than at a
 /// slow screen. A copy that outlives the re-registration is not

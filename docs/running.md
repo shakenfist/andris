@@ -273,8 +273,8 @@ it. It says andris is the bottleneck, which is not the same as saying
 qemu's queue is growing: a guest producing at exactly the rate andris
 drains fills the window with the queue held steady. So the first such
 window is reported and nothing else happens, and a second window --
-a whole two seconds later, sharing none of the first's copies -- is
-what calls for the re-registration:
+a whole two seconds later, so that the two are weighed over time that
+does not overlap -- is what calls for the re-registration:
 
 ```
 INFO  andris filled a whole window of qemu's display updates (copies
@@ -285,11 +285,12 @@ INFO  andris filled a whole window of qemu's display updates (copies
 ```
 
 That costs up to one more window of queueing -- about 500 MiB at the
-worst rate measured -- and buys a guest that wobbles about the
-threshold its frames back, where it used to pay a stall every ten
-seconds for nothing. An INFO line with no WARN after it is that
-wobble. A copy stuck for a second is not held back this way: a
-handler that has not returned is proof rather than a proportion.
+worst rate measured -- and in exchange a guest that only wobbles about
+the threshold keeps its frames, paying no stall at all. An INFO line
+with no WARN after it is that wobble; while it goes on, the line is
+repeated at most once every ten seconds. A copy stuck for a second is
+not held back this way: a handler that has not returned is proof
+rather than a proportion.
 
 Three things worth knowing if you see the warning:
 
@@ -622,7 +623,8 @@ JPEG of its own, but it is not cut out of the photograph it belongs
 to. A rectangle whose two kinds of content interleave tile by tile,
 which would take more than eight draws to separate, is sent losslessly
 instead -- exact pixels for more bytes, rather than a message for
-every run of tiles. Eight is what the shape this is for needs: a
+every run of tiles, and rather than a JPEG over content that is not a
+photograph. Eight is what the shape this is for needs: a
 photograph with changed content around it separates into the
 photograph, a band above it, a strip either side and a band below,
 and a caption inside that ring adds one or two more. The budget stays

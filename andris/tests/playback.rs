@@ -43,10 +43,9 @@ const QUIET: Duration = Duration::from_millis(300);
 
 /// The caps a client that takes Opus links with: ryll's own default
 /// word rather than a copy of it, so that these tests follow what ryll
-/// advertises instead of describing an older ryll. It is
-/// `PLAYBACK_OPUS` alone today; it included `PLAYBACK_CELT_0_5_1` when
-/// ryll's playback channel still borrowed `DEFAULT_OTHER`, which is
-/// what this constant used to spell out.
+/// advertises rather than asserting against a client that no longer
+/// exists. Whichever codecs it names, a client offering them must be
+/// given Opus.
 const OPUS_CAPS: u32 = capabilities::DEFAULT_PLAYBACK;
 
 /// A client without Opus: raw PCM.

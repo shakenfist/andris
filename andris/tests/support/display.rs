@@ -43,9 +43,13 @@ pub struct Screen {
     pub width: u32,
     pub height: u32,
     pub rgba: Vec<u8>,
-    /// The boxes a JPEG drew, which hold the desktop only
-    /// approximately until the lossless refresh arrives.
-    pub lossy: Vec<Rect>,
+    /// Whether a JPEG drew each pixel and nothing lossless has drawn it
+    /// since: those pixels hold the desktop only approximately, until
+    /// the lossless refresh arrives. Per pixel rather than per box,
+    /// because a draw of any shape clears the pixels it covers: a
+    /// refresh is cut up by the tiles that fell due, so it rarely
+    /// repeats the box the JPEG drew.
+    pub lossy: Vec<bool>,
 }
 
 /// One decoded DRAW_COPY.
@@ -63,44 +67,42 @@ impl Screen {
             width: size.width,
             height: size.height,
             rgba: vec![0; size.width as usize * size.height as usize * 4],
-            lossy: Vec::new(),
+            lossy: vec![false; size.width as usize * size.height as usize],
         }
     }
 
-    /// Whether a JPEG drew the pixel at `x`, `y`.
-    fn is_lossy(&self, x: u32, y: u32) -> bool {
-        self.lossy.iter().any(|box_| {
-            (box_.left..box_.right).contains(&(x as i32))
-                && (box_.top..box_.bottom).contains(&(y as i32))
-        })
+    /// The row of [`Screen::lossy`] for `y`.
+    fn lossy_row(&self, y: u32) -> &[bool] {
+        let at = y as usize * self.width as usize;
+        &self.lossy[at..at + self.width as usize]
     }
 
-    /// Put `draw`'s image at its box.
+    /// Put `draw`'s image at its box, and record whether the pixels it
+    /// covers now hold a JPEG's approximation or the desktop itself.
     pub fn apply(&mut self, draw: &Draw) {
-        if draw.image_type == ImageType::Jpeg as u8 {
-            self.lossy.push(draw.bbox);
-        } else {
-            self.lossy.retain(|box_| *box_ != draw.bbox);
-        }
+        let lossy = draw.image_type == ImageType::Jpeg as u8;
         let left = draw.bbox.left as usize;
         let width = (draw.bbox.right - draw.bbox.left) as usize;
         for (row, y) in (draw.bbox.top..draw.bbox.bottom).enumerate() {
-            let at = (y as usize * self.width as usize + left) * 4;
+            let at = y as usize * self.width as usize + left;
+            self.lossy[at..at + width].fill(lossy);
             let src = &draw.rgba[row * width * 4..(row + 1) * width * 4];
-            self.rgba[at..at + width * 4].copy_from_slice(src);
+            self.rgba[at * 4..(at + width) * 4].copy_from_slice(src);
         }
     }
 
-    /// Assert the screen shows exactly `frame`, apart from the boxes a
-    /// JPEG drew: those are approximate until the lossless refresh of
-    /// them arrives, which is what makes them lossy. How closely a
-    /// JPEG matches is the encoder's own tests' question.
+    /// Assert the screen shows exactly `frame`, apart from the pixels a
+    /// JPEG drew and nothing lossless has drawn since: those are
+    /// approximate until the lossless refresh of them arrives, which is
+    /// what makes them lossy. How closely a JPEG matches is the
+    /// encoder's own tests' question.
     pub fn assert_shows(&self, frame: &Frame) {
         assert_eq!((self.width, self.height), (frame.width(), frame.height()));
         for y in 0..frame.height() {
             let row = rgba(frame.row(y).unwrap());
             let at = y as usize * self.width as usize * 4;
-            if self.lossy.is_empty() {
+            let lossy = self.lossy_row(y);
+            if !lossy.contains(&true) {
                 assert!(
                     self.rgba[at..at + row.len()] == row[..],
                     "row {y} differs from the desktop"
@@ -108,7 +110,7 @@ impl Screen {
                 continue;
             }
             for x in 0..self.width {
-                if self.is_lossy(x, y) {
+                if lossy[x as usize] {
                     continue;
                 }
                 let pixel = x as usize * 4;
@@ -308,19 +310,20 @@ pub async fn expect_draws(
 /// A complete frame is one draw at the sizes these tests use, unless
 /// the surface holds both a photograph and content that is not one, in
 /// which case the encoder cuts it along its tiles so that no draw
-/// sends the second as part of the first. The draws of one frame never
-/// overlap, so their areas adding up to the surface's is the whole of
-/// it.
+/// sends the second as part of the first. Every pixel of the surface
+/// is covered exactly once, which is checked per pixel: areas that add
+/// up are also the sum of a frame that overlaps itself somewhere and
+/// leaves a gap elsewhere.
 pub async fn expect_complete_frame(client: &mut TestClient, screen: &mut Screen) -> Vec<(u8, u64)> {
     let size = Size {
         width: screen.width,
         height: screen.height,
     };
     let surface = wire_rect(Rectangle::full(size));
-    let area = u64::from(size.width) * u64::from(size.height);
+    let mut covered = vec![false; size.width as usize * size.height as usize];
+    let mut uncovered = covered.len();
     let mut images = Vec::new();
-    let mut covered = 0;
-    while covered < area {
+    while uncovered > 0 {
         let draw = decode_draw(&client.recv().await);
         let bbox = draw.bbox;
         assert!(
@@ -330,12 +333,20 @@ pub async fn expect_complete_frame(client: &mut TestClient, screen: &mut Screen)
                 && bbox.bottom <= surface.bottom,
             "{bbox:?} reaches outside the surface"
         );
-        covered +=
-            u64::from((bbox.right - bbox.left) as u32) * u64::from((bbox.bottom - bbox.top) as u32);
+        for y in bbox.top..bbox.bottom {
+            for x in bbox.left..bbox.right {
+                let at = y as usize * size.width as usize + x as usize;
+                assert!(
+                    !covered[at],
+                    "two draws of the frame cover {x},{y}: {images:?} and {bbox:?}"
+                );
+                covered[at] = true;
+                uncovered -= 1;
+            }
+        }
         screen.apply(&draw);
         images.push((draw.image_type, draw.image_id));
     }
-    assert_eq!(covered, area, "the frame's draws overlap: {images:?}");
     images
 }
 

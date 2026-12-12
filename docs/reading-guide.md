@@ -55,7 +55,9 @@ blocking pool. The capture thread (`platform/x11/capture.rs`) reads them
 with MIT-SHM (`platform/x11/shm.rs`) or `GetImage`. The update encoder
 (`server/updates/`) compares the capture with its shadow of what the
 client already shows, merges the changed tiles into at most 32
-rectangles, and encodes each as a `DRAW_COPY`, as JPEG, LZ4 or a bitmap.
+rectangles, cuts a rectangle whose tiles hold different kinds of
+content, and encodes each part as a `DRAW_COPY`, as JPEG, LZ4 or a
+bitmap.
 A `MARK` ends the frame. On the side, the heat map (`updates/heat.rs`)
 watches for an area that keeps changing like a picture, and
 `updates/stream.rs` turns it into an H.264 stream.
@@ -396,11 +398,19 @@ of a rectangle of the shadow.
 
 Choosing a draw's encoding and building its `DRAW_COPY`. Look at the
 classifier constants: each says what measurements on real screens
-showed, and `looks_photographic()` uses LZ4's own ratio as the signal.
-JPEG is sent only if the client leaves compression to the server, the
-rectangle looks photographic, and the JPEG is at most half of what
-lossless would send. `split()` keeps pieces tile-aligned so no tile is
-sent half in one draw. Ryll types: `encode_spice_jpeg`,
+showed, and LZ4's own ratio is the signal. JPEG is sent only if the
+client leaves compression to the server, the content looks
+photographic, and the JPEG is at most half of what lossless would
+send. Which question is asked of what is the thing to read next to
+`split()`: `compresses_poorly()` is asked of each tile, by `parts()`,
+which cuts a rectangle so that no draw holds both kinds of content;
+`big_enough_for_jpeg()` is asked of the draw its tiles merged into;
+and `looks_photographic()` asks both of a whole rectangle, which is
+what a rectangle holding part of a tile gets, its tiles never having
+been judged. A cut over `MAX_PIECE_DRAWS` draws is refused instead,
+and that rectangle goes losslessly; the comment on `parts()` says why
+the two fallbacks differ. `split()` keeps pieces tile-aligned so no
+tile is sent half in one draw. Ryll types: `encode_spice_jpeg`,
 `encode_spice_lz4`, `Bgrx`, `messages::{DrawCopyBuilder, SpiceImage,
 ImageDescriptor, BitmapHeader, ImagePayload, DrawBase, Clip}`,
 `ImageType`.

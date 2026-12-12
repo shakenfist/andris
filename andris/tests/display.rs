@@ -878,9 +878,10 @@ async fn a_resize_forgets_the_lossy_areas() {
         start_jpeg(Some(JpegQuality::DEFAULT), image_compression::AUTO_GLZ).await;
     expect_photo_as_jpeg(&server, &mut client, &mut screen).await;
 
-    // Narrower than [`PHOTO`]'s left edge, so that the photograph is
-    // off the new surface: its tiles were the lossy ones, and they are
-    // outside the new surface's tile grid as well as its pixels.
+    // As wide as [`PHOTO`]'s left edge, so the new surface ends where
+    // the photograph begins and holds no pixel of it: the photograph's
+    // tiles were the lossy ones, and they are outside the new
+    // surface's tile grid as well as its pixels.
     let size = Size {
         width: PHOTO.x,
         height: 200,
@@ -899,6 +900,46 @@ async fn a_resize_forgets_the_lossy_areas() {
     screen.assert_shows(&server.platform.desktop().unwrap());
     expect_monitors_config(&mut client, size).await;
     expect_mark(&mut client).await;
+    expect_quiet_for(&mut client, LOSSLESS * 2).await;
+}
+
+#[tokio::test]
+async fn a_resize_that_keeps_part_of_a_lossy_area_refreshes_the_new_surfaces_own() {
+    let (server, _main, mut client, mut screen) =
+        start_jpeg(Some(JpegQuality::DEFAULT), image_compression::AUTO_GLZ).await;
+    expect_photo_as_jpeg(&server, &mut client, &mut screen).await;
+
+    // The overlapping case: half of [`PHOTO`] is still on the new
+    // surface, so the tiles the old surface's lossy areas were recorded
+    // under still name tiles that exist. One kept from the old surface
+    // would refresh a tile the new surface never sent as a JPEG, and
+    // one lost would leave a tile it did send approximate for good.
+    let kept = Rectangle::new(PHOTO.x, PHOTO.y, PHOTO.width / 2, PHOTO.height);
+    let size = Size {
+        width: kept.x + kept.width,
+        height: 200,
+    };
+    server.platform.set_size(size).unwrap();
+    let message = client.recv().await;
+    assert_eq!(message.header.message_type, display_server::SURFACE_DESTROY);
+    expect_surface_create(&mut client, size).await;
+    let mut screen = Screen::new(size);
+    // What is left of the photograph is photographic still, and the
+    // frame is cut so that the draw carrying it holds nothing else.
+    let images = expect_complete_frame(&mut client, &mut screen).await;
+    let jpegs = images
+        .iter()
+        .filter(|&&(image_type, _)| image_type == ImageType::Jpeg as u8)
+        .count();
+    assert_eq!(jpegs, 1, "{images:?}");
+    expect_monitors_config(&mut client, size).await;
+    expect_mark(&mut client).await;
+
+    // So the refresh is of that draw, and of nothing else; afterwards
+    // every pixel of the surface is the desktop's, which is what the
+    // per-pixel lossiness in `Screen` makes checkable.
+    expect_photo_refresh(&mut client, &mut screen, &[kept]).await;
+    screen.assert_shows(&server.platform.desktop().unwrap());
     expect_quiet_for(&mut client, LOSSLESS * 2).await;
 }
 

@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 
 use andris::platform::synthetic::{SQUARE_SIZE, SQUARE_TOP};
 use andris::platform::{Frame, Rectangle, Size};
+use andris::server::channel::MAX_UNACKED_MESSAGES;
 use andris::server::display::DisplayOptions;
 use andris::server::updates::{
     CLEAN_PERIOD, HOT_FRAMES, MIN_STREAM_BITRATE_BPS, STREAM_LATENCY_BUDGET, STREAM_QUIET,
@@ -52,6 +53,10 @@ const MOVED: Rectangle = Rectangle::new(0, 192, 256, 192);
 
 /// Every row the square crosses on a [`WIDE`] desktop.
 const SQUARE_PATH: Rectangle = Rectangle::new(0, SQUARE_TOP, WIDE.width, SQUARE_SIZE);
+
+/// Every row above [`VIDEO`]: 480 KiB of pixels, which as one raw draw
+/// is nearly two byte budgets and touches no stream.
+const ABOVE_VIDEO: Rectangle = Rectangle::new(0, 0, WIDE.width, VIDEO.y);
 
 /// The most a decoded stream frame may differ from the desktop, as a mean
 /// over its pixels' red, green and blue. A frame of the video measured
@@ -878,13 +883,82 @@ async fn a_client_that_stops_acknowledging_cuts_the_target() {
     let cap = video_cap();
     assert_eq!(stream_target(&server), cap);
 
-    // The ack window fills, and frames due meanwhile are server drops.
+    // A client that stops acknowledging retires nothing, so a gate
+    // shuts: the byte budget's first, while a budget paces the channel,
+    // and the message ceiling's without one. Frames due meanwhile are
+    // server drops either way, which is what this asserts.
     viewer.acking = false;
     viewer.read_for(&mut client, Duration::from_secs(1)).await;
     wait_until("the target falls", || stream_target(&server) < cap).await;
     let stats = server.handle.session().unwrap().stats();
     assert!(stats.stream_server_drops >= 2);
     assert_eq!(stats.streams_destroyed, 0, "the stream ended");
+}
+
+/// A frame the byte budget holds back is a server drop, as one the ack
+/// window holds back is: a stream's rate control is told that the server
+/// could not send a frame that was due, whichever gate stopped it.
+///
+/// The budget is the gate here and the window is not: one draw of the
+/// rows above the video puts nearly two budgets in flight while only a
+/// handful of messages are unacknowledged, far from the ceiling, so the
+/// window's counter stays where it was.
+#[tokio::test]
+async fn a_frame_the_budget_holds_back_is_a_server_drop() {
+    let (server, _main, mut client) = open_wide(capabilities::DEFAULT_DISPLAY).await;
+    let mut viewer = Viewer::start(&server, &mut client).await;
+    let (_video, _create) = stream_video(&server, &mut client, &mut viewer, VIDEO).await;
+    let session = server.handle.session().unwrap();
+    let before = session.stats();
+
+    // Lossless from here, so that one draw can be made larger than the
+    // budget, and nothing more is acknowledged, so that none of it
+    // retires.
+    send_compression(&mut client, image_compression::OFF).await;
+    viewer.read_for(&mut client, INTERVAL).await;
+    viewer.acking = false;
+    let draws = viewer.draws.len();
+    server.platform.paint(ABOVE_VIDEO, (0, 0, 255)).unwrap();
+    viewer
+        .read_until(&mut client, "the draw over budget arrives", |viewer| {
+            viewer.draws.len() > draws
+        })
+        .await;
+
+    // The video plays on, so a stream frame falls due every interval
+    // with no room for one.
+    wait_until("the budget costs the stream a frame", || {
+        session.stats().stream_server_drops > before.stream_server_drops
+    })
+    .await;
+    // A handful of the 41 messages the ceiling allows are outstanding,
+    // so what held those frames was the bytes they carried. Counted
+    // once the client has read everything sent, so that messages still
+    // on their way are not mistaken for messages never sent.
+    viewer.read_for(&mut client, INTERVAL * 2).await;
+    let unacked = client.received() - viewer.acked;
+    assert!(
+        u64::from(unacked) < MAX_UNACKED_MESSAGES / 2,
+        "{unacked} messages unacknowledged, near enough the ceiling that the \
+         window could have held the frames"
+    );
+
+    // Acknowledging the window the client has read ends the wait, and
+    // the wait is charged to the budget and never to the ceiling.
+    let windows = unacked / WINDOW;
+    assert!(windows > 0, "a whole window has been read");
+    for _ in 0..windows {
+        client.send(display_client::ACK, &[]).await;
+    }
+    wait_until("the budget's wait is recorded", || {
+        session.stats().budget_wait.count > 0
+    })
+    .await;
+    assert_eq!(
+        session.stats().window_wait.count,
+        before.window_wait.count,
+        "no wait was charged to the message ceiling"
+    );
 }
 
 #[tokio::test]

@@ -17,9 +17,10 @@ mod support;
 
 use std::time::{Duration, Instant};
 
+use andris::config::DEFAULT_DISPLAY_BYTE_BUDGET;
 use andris::platform::synthetic::{SQUARE_SIZE, SQUARE_TOP};
 use andris::platform::{Frame, Rectangle, Region, Size, TILE};
-use andris::server::channel::MAX_UNACKED_MESSAGES;
+use andris::server::channel::{ACK_WINDOW, MAX_UNACKED_MESSAGES};
 use andris::server::display::{CAPTURE_RETRY, DisplayOptions, MAX_CAPTURE_FAILURES};
 use andris::server::updates::{JpegQuality, MAX_RECTS_PER_FRAME};
 use shakenfist_spice_protocol::constants::image_compression;
@@ -319,6 +320,259 @@ async fn a_wait_part_way_through_a_frame_is_recorded() {
     let waits = session.stats().window_wait;
     assert_eq!(waits.count, 1, "the wait inside the frame was recorded");
     assert!(waits.total >= QUIET, "{:?}", waits.total);
+}
+
+/// The bytes the session has put on the display channel.
+fn display_bytes(server: &TestServer) -> u64 {
+    server.handle.session().unwrap().stats().display_bytes
+}
+
+/// One tile of the top left corner, the smallest frame a lossless
+/// desktop sends: draws are whole tiles, so its 16 KiB of pixels is the
+/// floor a raw frame can cost.
+const ONE_TILE: Rectangle = Rectangle::new(0, 0, TILE, TILE);
+
+/// A display channel that sends raw bitmaps, with the start sequence
+/// behind it and all but its `MARK` acknowledged.
+///
+/// Raw because a bitmap's bytes follow from the area painted, so a test
+/// can choose what a frame costs: this desktop is 192 KiB of pixels and
+/// one tile of it is 16 KiB, against a budget of 256 KiB.
+async fn lossless_display() -> (TestServer, TestClient, TestClient, Screen) {
+    let (server, main, mut client) = open_display(capabilities::DEFAULT_DISPLAY).await;
+    let screen = start(&server, &mut client, image_compression::OFF).await;
+    // Ryll sends its preference just after INIT, which the complete
+    // frame may have begun before; from a frame interval on, every
+    // frame is bitmaps.
+    tokio::time::sleep(INTERVAL).await;
+
+    // The start sequence is a window and one message over, so one `ACK`
+    // is owed. Waited for, so that what follows is decided after the
+    // bytes it retires rather than racing them.
+    client
+        .send(display_client::ACK_SYNC, &body(&AckSync { generation: 1 }))
+        .await;
+    client.send(display_client::ACK, &[]).await;
+    let session = server.handle.session().unwrap();
+    wait_until("the ACK is read", || session.stats().ack_lag.count == 1).await;
+    (server, main, client, screen)
+}
+
+/// Paint `rect` in a shade of its own and read the frame it makes: one
+/// raw draw of what was painted, and a `MARK`. Returns what that frame
+/// put on the display channel, which is the size the budget holds the
+/// next frame against.
+async fn lossless_frame(
+    server: &TestServer,
+    client: &mut TestClient,
+    screen: &mut Screen,
+    rect: Rectangle,
+    shade: u8,
+) -> u64 {
+    let before = display_bytes(server);
+    server.platform.paint(rect, (shade, 0, 0)).unwrap();
+    assert_eq!(
+        expect_frame_images(client, screen).await,
+        vec![(wire_rect(rect), ImageType::Pixmap as u8)],
+        "one raw draw of what was painted"
+    );
+    display_bytes(server) - before
+}
+
+/// A frame is charged for its bytes, not for the messages it took: a
+/// frame after a whole-desktop draw waits for an `ACK` to retire bytes,
+/// where [`a_frame_after_one_tile_starts_at_once`] shows one after a
+/// single tile starting from the same five unacknowledged messages and
+/// the same `ACK` owed. A channel paced on messages alone cannot tell
+/// the two apart.
+///
+/// The wait is the budget's and not the window's: five messages are
+/// outstanding of the 41 the ceiling allows, and only the budget's
+/// counter moves.
+#[tokio::test]
+async fn a_frame_after_a_whole_desktop_draw_waits_for_bytes_to_retire() {
+    let (server, _main, mut client, mut screen) = lossless_display().await;
+    let session = server.handle.session().unwrap();
+    let size = server.platform.desktop().unwrap().size();
+
+    // One tile, then the whole desktop: five messages unacknowledged,
+    // one `ACK` owed, and three quarters of the budget in flight.
+    let tile = lossless_frame(&server, &mut client, &mut screen, ONE_TILE, 1).await;
+    let whole = lossless_frame(&server, &mut client, &mut screen, Rectangle::full(size), 2).await;
+    assert!(tile < whole / 4, "a tile costs far less than the desktop");
+    assert!(
+        tile + whole + whole > DEFAULT_DISPLAY_BYTE_BUDGET,
+        "what is in flight plus another frame of the last one's size has \
+         to be over the budget for it to hold anything: {tile} + {whole}"
+    );
+
+    // So the next frame does not start, and nothing else fills the gap.
+    server.platform.paint(ONE_TILE, (3, 0, 0)).unwrap();
+    expect_quiet(&mut client).await;
+    let stats = session.stats();
+    assert_eq!(
+        stats.window_wait.count, 0,
+        "the message ceiling is nowhere near reached"
+    );
+    assert_eq!(
+        stats.budget_wait.count, 0,
+        "the wait is charged to the ACK that ends it, not to its start"
+    );
+    assert_eq!(
+        stats.stream_server_drops, 0,
+        "a held frame is no server drop while no stream lives"
+    );
+
+    // One window acknowledged retires the whole-desktop draw, and the
+    // frame that was waiting follows.
+    client.send(display_client::ACK, &[]).await;
+    assert_eq!(
+        expect_frame(&mut client, &mut screen).await,
+        vec![wire_rect(ONE_TILE)]
+    );
+    screen.assert_shows(&server.platform.desktop().unwrap());
+    let stats = session.stats();
+    assert_eq!(stats.budget_wait.count, 1, "one wait, for the budget");
+    // Most of the quiet window: the wait begins when the rate cap opens
+    // and the loop finds the budget shut, a frame interval or so into
+    // it, and runs to the `ACK`.
+    assert!(
+        stats.budget_wait.total >= QUIET - 2 * INTERVAL,
+        "{:?}",
+        stats.budget_wait.total
+    );
+    assert_eq!(stats.window_wait.count, 0, "and none for the window");
+}
+
+/// The other half of
+/// [`a_frame_after_a_whole_desktop_draw_waits_for_bytes_to_retire`]:
+/// from the same five unacknowledged messages and the same `ACK` owed,
+/// a frame after a single tile starts at once, because a tile's 16 KiB
+/// and another like it fit the 256 KiB budget.
+#[tokio::test]
+async fn a_frame_after_one_tile_starts_at_once() {
+    let (server, _main, mut client, mut screen) = lossless_display().await;
+    let session = server.handle.session().unwrap();
+
+    // Two tiles, a frame each: five messages unacknowledged and one
+    // `ACK` owed, as the whole-desktop draw leaves, and an eighth of
+    // the budget in flight instead of three quarters of it.
+    let first = lossless_frame(&server, &mut client, &mut screen, ONE_TILE, 1).await;
+    let second = lossless_frame(&server, &mut client, &mut screen, ONE_TILE, 2).await;
+    assert!(
+        first + second + second <= DEFAULT_DISPLAY_BYTE_BUDGET,
+        "{first} + {second} has to leave room for another like it"
+    );
+
+    // The third goes without an ACK of any kind.
+    lossless_frame(&server, &mut client, &mut screen, ONE_TILE, 3).await;
+    screen.assert_shows(&server.platform.desktop().unwrap());
+    let stats = session.stats();
+    assert_eq!(stats.budget_wait.count, 0, "nothing waited for bytes");
+    assert_eq!(stats.window_wait.count, 0, "and nothing for the window");
+}
+
+/// A frame larger than the whole budget is still sent, and so is the
+/// one after it: the budget delays a frame behind what is in flight and
+/// never refuses one for its own size, so a desktop whose every frame
+/// is over budget keeps moving instead of deadlocking.
+#[tokio::test]
+async fn a_frame_larger_than_the_whole_budget_is_still_sent() {
+    // 960 KiB of pixels, nearly four budgets, in one draw.
+    let size = Size {
+        width: 640,
+        height: 384,
+    };
+    let display = DisplayOptions {
+        frame_interval: INTERVAL,
+        ..display_options()
+    };
+    let (server, _main, mut client) = open_display_on(
+        TestServer::start_sized(size, display).await,
+        capabilities::DEFAULT_DISPLAY,
+    )
+    .await;
+    let mut screen = start(&server, &mut client, image_compression::OFF).await;
+    tokio::time::sleep(INTERVAL).await;
+    let session = server.handle.session().unwrap();
+    client
+        .send(display_client::ACK_SYNC, &body(&AckSync { generation: 1 }))
+        .await;
+    client.send(display_client::ACK, &[]).await;
+    wait_until("the ACK is read", || session.stats().ack_lag.count == 1).await;
+
+    // Two of them in a row, each measured: the first goes with the
+    // complete frame's own size as the prediction, the second with the
+    // first still unacknowledged.
+    for shade in 1..=2 {
+        let whole = lossless_frame(
+            &server,
+            &mut client,
+            &mut screen,
+            Rectangle::full(size),
+            shade,
+        )
+        .await;
+        assert!(
+            whole > DEFAULT_DISPLAY_BYTE_BUDGET,
+            "a frame of {whole} bytes is not over the budget"
+        );
+    }
+    screen.assert_shows(&server.platform.desktop().unwrap());
+    let stats = session.stats();
+    assert_eq!(stats.budget_wait.count, 0, "neither frame waited");
+    assert_eq!(stats.window_wait.count, 0, "nor did the window hold one");
+}
+
+/// With the byte budget off (`--display-byte-budget 0`) the display
+/// channel is paced on messages alone, as it was before the budget: it
+/// asks the client for the plain ack window, and a frame starts with
+/// twice a budget's worth of bytes unacknowledged.
+#[tokio::test]
+async fn without_a_budget_the_window_is_twenty_and_no_frame_waits_for_bytes() {
+    let display = DisplayOptions {
+        frame_interval: INTERVAL,
+        byte_budget: None,
+        ..display_options()
+    };
+    let (server, _main, mut client) = open_display_on(
+        TestServer::start_tuned(display).await,
+        capabilities::DEFAULT_DISPLAY,
+    )
+    .await;
+    let mut screen =
+        start_with_window(&server, &mut client, image_compression::OFF, ACK_WINDOW).await;
+    let session = server.handle.session().unwrap();
+    let size = server.platform.desktop().unwrap().size();
+
+    // Synced but never acknowledged, so an `ACK` is owed from the
+    // twentieth message on and a budget would have something to hold.
+    client
+        .send(display_client::ACK_SYNC, &body(&AckSync { generation: 1 }))
+        .await;
+    tokio::time::sleep(INTERVAL).await;
+
+    // Nine tiles and the whole desktop: 25 messages, well under the
+    // ceiling of 41, carrying more than two budgets' worth of bytes.
+    // Nothing has been acknowledged, so every byte the channel has sent
+    // is a byte in flight.
+    for shade in 1..=9 {
+        lossless_frame(&server, &mut client, &mut screen, ONE_TILE, shade).await;
+    }
+    let whole = lossless_frame(&server, &mut client, &mut screen, Rectangle::full(size), 10).await;
+    let unacked = display_bytes(&server);
+    assert!(
+        unacked + whole > 2 * DEFAULT_DISPLAY_BYTE_BUDGET,
+        "{unacked} bytes in flight and another {whole} byte frame expected \
+         is not far enough over the budget to prove the gate is open"
+    );
+
+    // And the next frame starts regardless.
+    lossless_frame(&server, &mut client, &mut screen, ONE_TILE, 11).await;
+    screen.assert_shows(&server.platform.desktop().unwrap());
+    let stats = session.stats();
+    assert_eq!(stats.budget_wait.count, 0, "no gate to wait at");
+    assert_eq!(stats.window_wait.count, 0, "and the window had room");
 }
 
 #[tokio::test]

@@ -289,15 +289,20 @@ pub async fn open_display_on(
     (server, main, display)
 }
 
-/// Read `SET_ACK` and check it.
+/// Read `SET_ACK` and check it asks for [`WINDOW`].
 pub async fn expect_set_ack(client: &mut TestClient) {
+    expect_set_ack_of(client, WINDOW).await;
+}
+
+/// Read `SET_ACK` and check it asks for `window`.
+pub async fn expect_set_ack_of(client: &mut TestClient, window: u32) {
     let message = client.recv().await;
     assert_eq!(message.header.message_type, display_server::SET_ACK);
     assert_eq!(
         SetAck::decode(message.payload()).unwrap(),
         SetAck {
             generation: 1,
-            window: WINDOW
+            window
         }
     );
 }
@@ -493,7 +498,18 @@ pub async fn expect_frame_images(client: &mut TestClient, screen: &mut Screen) -
 /// Run the whole start sequence with ryll's default capabilities, and
 /// return the screen it drew.
 pub async fn start(server: &TestServer, client: &mut TestClient, compression: u8) -> Screen {
-    expect_set_ack(client).await;
+    start_with_window(server, client, compression, WINDOW).await
+}
+
+/// [`start`] against a channel that asks for `window`, which is
+/// [`WINDOW`] unless no byte budget paces the channel.
+pub async fn start_with_window(
+    server: &TestServer,
+    client: &mut TestClient,
+    compression: u8,
+    window: u32,
+) -> Screen {
+    expect_set_ack_of(client, window).await;
     send_init(client, compression).await;
     // The size, not a capture, which would take a failure meant for the
     // server.

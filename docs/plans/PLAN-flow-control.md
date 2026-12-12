@@ -296,7 +296,7 @@ document that lives in kerbside. Phase plans are written with
 
 | Phase | Plan | Status | Merged |
 |-------|------|--------|--------|
-| 1. A baseline on the shaped link | PLAN-flow-control-phase-01-baseline.md | In progress | |
+| 1. A baseline on the shaped link | PLAN-flow-control-phase-01-baseline.md | Complete | 67e76d5 |
 | 2. Pace on bytes, not messages | PLAN-flow-control-phase-02-pacing.md | Not started | |
 | 3. Heat from what the platform delivers | PLAN-flow-control-phase-03-heat.md | Not started | |
 | 4. Re-measure, and the spike's verdict | PLAN-flow-control-phase-04-remeasure.md | Not started | |

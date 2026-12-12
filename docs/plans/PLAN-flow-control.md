@@ -530,9 +530,31 @@ starts, and the 2 Mbit warm-up it never measured.
 A projection is not a pass. A phase that ends "the numbers should
 improve" has not done this phase.
 
+Phase 2's survey of the other repositories found what else that
+kerbside pull request owes, beyond the verdict itself. In
+`kerbside/docs/performance/transcoding-spike.md`:
+
+- `:303-306` states that "Andris paces on a SPICE ACK window of 20
+  (`ACK_WINDOW` ...)", which is now only true with the budget
+  turned off, and concludes that "A narrower window would only add
+  round trips". That second claim is the one phase 2 contradicts:
+  andris now asks for a narrower window deliberately, because how
+  often the client reports is what bounds the backlog the budget
+  can see. Two repositories asserting opposite things about the
+  same mechanism is worse than a stale figure, so this is the
+  first thing the kerbside pull request should fix.
+- `:42`, `:165` and `:333` describe andris as paced on the socket,
+  which was never how it worked and is a different framing from
+  the message count it actually used. Worth correcting in the same
+  pass.
+
+Nothing in ryll's docs states andris's ack window or its pacing,
+so ryll needs no change on this account.
+
 Definition of done includes: the kerbside pull request open or
-merged, with the figures; and andris's own page saying what
-changed, on what host, on what date.
+merged, with the figures; andris's own page saying what changed,
+on what host, on what date; and the two `transcoding-spike.md`
+corrections above.
 
 ### Phase 5: Push audit
 

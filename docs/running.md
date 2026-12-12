@@ -65,6 +65,7 @@ andris --ticket-file PATH [options]
 | `--frame-interval-ms MS` | `33` | The shortest time between two frames, a cap on the frame rate (33 is about 30 frames a second); at least 20. It is a cap, not a timer: see [What a client gets](#what-a-client-gets) |
 | `--max-clients CLIENTS` | `3` | How many clients may hold the desktop at once, 1 or more; at that many, a new client evicts the longest-quiet one (see [Listeners, TLS and the loopback rule](#listeners-tls-and-the-loopback-rule)) |
 | `--client-timeout SECONDS` | `90` | The longest a session may go without andris receiving any message on any of its channels, a `PONG` included; `0` disables the deadline, and 1 to 59 is refused, as andris pings every 30 seconds and a client has to be left time to answer one (see [Listeners, TLS and the loopback rule](#listeners-tls-and-the-loopback-rule)) |
+| `--display-byte-budget BYTES` | `262144` (256 KiB) | The most the display channel lets build up on a client's link: before each frame, andris holds it back until the bytes it has sent that the client has not yet acknowledged, plus what the last frame cost, fit within this. `0` turns the budget off, so the channel is paced on a count of messages alone. It also sets the acknowledgement window the display channel asks for, 4 messages with a budget and 20 without; the cursor channel is unaffected (see [Pacing a slow link](#pacing-a-slow-link)) |
 | `--jpeg-quality QUALITY` | `85` | The JPEG quality, 1 to 100, for areas that look photographic; `0` never sends JPEG (see [What a client gets](#what-a-client-gets)) |
 | `--no-audio` | off | Capture no sound, and offer clients no playback channel (see [Audio](#audio)) |
 | `--audio-source NAME` | `@DEFAULT_MONITOR@` | The PulseAudio source to capture the desktop's sound from; used by `--platform x11`, and refused with `--no-audio` and with `--platform synthetic` |
@@ -81,6 +82,27 @@ reason in its `closed_first` field. The channels that close after it
 are logged only at `debug`, since the first is usually their cause.
 When another client takes a session over, that line's `replaced_by`
 field says so instead, and no channel is named.
+
+### Pacing a slow link
+
+A client acknowledges the display channel's messages in batches of a
+window's worth, and andris stops sending once 41 are unacknowledged,
+whatever window it asked for. A count of messages says little about
+bytes, though: one frame can be many kilobytes, so on a slow link
+those messages can hold a backlog that takes seconds to drain, and
+everything the user does waits behind it. `--display-byte-budget` bounds that backlog in bytes, and counts
+every wait for room in the summary lines' `budget waits` (see
+[Metrics](#metrics)).
+
+The budget changes the acknowledgement window as well, which is why
+andris asks for a *smaller* window on a slow link where spice-server
+asks for a *larger* one. The two solve opposite problems.
+spice-server grows its window to cut down on acknowledgement traffic.
+Andris shrinks its window because how often the client reports is what
+bounds the backlog it can accumulate: the budget can only be checked
+against what the client has reported, so frequent reports keep the
+figure close to the truth. With `--display-byte-budget 0` andris asks
+for 20, as it did before the budget existed.
 
 SIGINT (Ctrl-C) and SIGTERM (what systemd and `kill` send) each shut
 andris down cleanly. It closes the client's connections, releases any

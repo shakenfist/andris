@@ -896,6 +896,7 @@ async fn a_resize_forgets_the_lossy_areas() {
     // refresh -- neither of its own nor carried over from the surface it
     // replaced.
     let images = expect_complete_frame(&mut client, &mut screen).await;
+    assert_eq!(images.len(), 1, "the frame was cut up: {images:?}");
     assert_eq!(images[0].0, ImageType::Lz4 as u8);
     screen.assert_shows(&server.platform.desktop().unwrap());
     expect_monitors_config(&mut client, size).await;

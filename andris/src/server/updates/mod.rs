@@ -145,8 +145,10 @@ impl std::fmt::Debug for Draw {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Update {
     /// The draws, top first and then left first; empty when nothing
-    /// changed. Each draws one rectangle, so their number is the
-    /// rectangles sent.
+    /// changed. Each draws one part of one of the merged rectangles the
+    /// pipeline chose, so there are at least as many draws as
+    /// rectangles: `encode::parts` is where a rectangle becomes more
+    /// than one draw.
     pub draws: Vec<Draw>,
     /// The pixels the capture held, counting twice any it held twice.
     pub captured_area: u64,
@@ -486,6 +488,9 @@ mod tests {
             };
             let options = if rng.below(2) == 0 { LZ4 } else { RAW };
             let update = encoder.update(&capture, options).unwrap();
+            // Neither set of options allows JPEG, so no rectangle is
+            // cut along its tiles and the rectangle cap bounds the
+            // draws as well.
             assert!(update.draws.len() <= MAX_RECTS_PER_FRAME);
             assert!(update.draws.iter().all(|draw| !draw.is_lossy()));
             client.apply_all(&update);

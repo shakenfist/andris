@@ -132,9 +132,10 @@ impl Corroboration {
     /// which is what spares a guest wobbling about [`BEHIND_PERCENT`].
     /// The second window must come a whole [`BEHIND_WINDOW`] after the
     /// first, so that the two are weighed over windows that do not
-    /// overlap: the watchdog checks four times a window, and three of
-    /// those four would otherwise corroborate a verdict with most of
-    /// the evidence that produced it.
+    /// overlap: the watchdog checks eight times a window
+    /// ([`super::LAG_CHECK_INTERVAL`] into [`BEHIND_WINDOW`]), and seven
+    /// of those eight would otherwise corroborate a verdict with most
+    /// of the evidence that produced it.
     ///
     /// A first window is reported at most once every
     /// [`super::REREGISTER_INTERVAL`], the interval the re-registration
@@ -644,9 +645,11 @@ mod tests {
         assert!(why.to_string().contains("copies filled 100%"), "{why}");
     }
 
-    /// A quarter of a window: the watchdog's own check interval, to
-    /// within a rounding, so these are the checks it really makes.
-    const CHECK: Duration = Duration::from_millis(BEHIND_WINDOW.as_millis() as u64 / 4);
+    /// The watchdog's own check interval, taken from the watchdog rather
+    /// than from a fraction of the window, so these are the checks it
+    /// really makes: eight to a [`BEHIND_WINDOW`], seven of them inside
+    /// the first one.
+    const CHECK: Duration = super::super::LAG_CHECK_INTERVAL;
 
     const SATURATED: Option<Lagging> = Some(Lagging::Saturated(100));
 
@@ -661,11 +664,11 @@ mod tests {
         );
         // The checks inside that first window read mostly the copies
         // that produced it, so they corroborate nothing.
-        for check in 1..4 {
+        for check in 1..8 {
             assert_eq!(
                 corroboration.judge(SATURATED, base + CHECK * check),
                 Act::Nothing,
-                "the check {check} quarters in shares the first window"
+                "the check {check} eighths in shares the first window"
             );
         }
         assert_eq!(

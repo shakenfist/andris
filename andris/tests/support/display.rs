@@ -61,6 +61,19 @@ pub struct Draw {
     pub rgba: Vec<u8>,
 }
 
+/// How far a channel of a pixel a JPEG drew may be from the desktop's,
+/// where nothing lossless has redrawn it.
+///
+/// Wide enough for quality 85 of this suite's synthetic photograph,
+/// whose grain is the hardest content the tests hold. The worst any
+/// lossy pixel of the suite differs is 16, in `tests/stream.rs` and
+/// `tests/multi_client.rs`, so this leaves three times that. Narrow
+/// enough that a JPEG of the wrong pixels, or of the right pixels at
+/// the wrong place, is a difference of the content rather than of the
+/// encoding and fails. Exactness is asserted of every other pixel, and
+/// of these too once their lossless refresh arrives.
+const JPEG_TOLERANCE: u8 = 48;
+
 impl Screen {
     pub fn new(size: Size) -> Self {
         Self {
@@ -92,10 +105,12 @@ impl Screen {
     }
 
     /// Assert the screen shows exactly `frame`, apart from the pixels a
-    /// JPEG drew and nothing lossless has drawn since: those are
-    /// approximate until the lossless refresh of them arrives, which is
-    /// what makes them lossy. How closely a JPEG matches is the
-    /// encoder's own tests' question.
+    /// JPEG drew and nothing lossless has drawn since: those must be
+    /// within [`JPEG_TOLERANCE`] of it, being approximate until the
+    /// lossless refresh of them arrives, which is what makes them
+    /// lossy. How closely a JPEG matches is the encoder's own tests'
+    /// question; what this asks is that the client was sent a JPEG of
+    /// the right pixels.
     pub fn assert_shows(&self, frame: &Frame) {
         assert_eq!((self.width, self.height), (frame.width(), frame.height()));
         for y in 0..frame.height() {
@@ -110,13 +125,25 @@ impl Screen {
                 continue;
             }
             for x in 0..self.width {
-                if lossy[x as usize] {
+                let pixel = x as usize * 4;
+                let (mine, theirs) = (
+                    &self.rgba[at + pixel..at + pixel + 4],
+                    &row[pixel..pixel + 4],
+                );
+                if !lossy[x as usize] {
+                    assert!(mine == theirs, "pixel {x},{y} differs from the desktop");
                     continue;
                 }
-                let pixel = x as usize * 4;
+                let worst = mine
+                    .iter()
+                    .zip(theirs)
+                    .map(|(&mine, &theirs)| mine.abs_diff(theirs))
+                    .max()
+                    .unwrap_or(0);
                 assert!(
-                    self.rgba[at + pixel..at + pixel + 4] == row[pixel..pixel + 4],
-                    "pixel {x},{y} differs from the desktop"
+                    worst <= JPEG_TOLERANCE,
+                    "the JPEG at pixel {x},{y} is {worst} from the desktop, \
+                     over the {JPEG_TOLERANCE} a JPEG of the right pixels stays within"
                 );
             }
         }

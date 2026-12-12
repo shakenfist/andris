@@ -306,17 +306,17 @@ Three things worth knowing if you see the warning:
   as fast as the guest produces it, which is a question about the
   guest's display device or the host's load, not about this setting.
 - **"A copy has been running" is a different warning.** It is the one
-  acted on at once, and also the one a re-registration may not mend.
-  A listener stuck inside one copy
-  holds up its replacement too, so the fresh listener lands only once
-  that copy ends, or not at all if it takes more than ten seconds, and
-  qemu's queue grows meanwhile. On the shared-memory path it is worse
-  than queuing: the stuck copy holds the screen the fresh listener must
-  be given before it can start, and qemu hands that over with its main
-  loop held, so the guest is stopped rather than merely queued until
-  the stall ends. It points at something holding andris
-  up -- a lock, or a host that keeps descheduling it -- rather than at a
-  slow screen. A copy that is still stuck after the re-registration is
+  acted on at once, and also the one a re-registration may not mend. A
+  listener stuck inside one copy holds up its replacement too, so the
+  fresh listener lands only once that copy ends, or not at all if it
+  takes more than ten seconds, and qemu's queue grows meanwhile. On the
+  shared-memory path it is worse than queuing: the stuck copy holds the
+  screen the fresh listener must be given before it can start, and qemu
+  hands that over with its main loop held, so the guest is stopped
+  rather than merely queued until the stall ends. It points at
+  something holding andris up -- a lock, or a host that keeps
+  descheduling it -- rather than at a slow screen. A copy that is still
+  stuck after the re-registration is
   not re-registered for again, since the next listener would wait on
   the same thing, but andris says so every ten seconds until it ends:
 
@@ -1080,7 +1080,9 @@ metrics: 12.4 fps (1 refreshes), draws lz4=118 bitmap=0 jpeg=6, display 842 kbit
 
 - `fps` is frames per second over the interval, and `refreshes` how
   many of them were lossless resends of JPEG areas.
-- `draws` counts the rectangles sent, by encoding.
+- `draws` counts the draws sent, by encoding. A rectangle holding both
+  a photograph and content that is not one is cut along its tiles, so
+  it counts once for each draw the cut takes.
 - `display` is the display channel's output.
 - `capture` and `encode` are mean milliseconds per desktop capture and
   per comparing-and-encoding pass.

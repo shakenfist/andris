@@ -368,13 +368,12 @@ async fn register(display: &zbus::Connection, shared: &Arc<Shared>) -> Result<zb
 /// Worse, if the stall is inside `ScanoutMap` or `UpdateMap` it holds
 /// the mapping the fresh listener's own `ScanoutMap` needs, and qemu
 /// waits for that one with its main loop held: the guest is stopped,
-/// not merely queuing, until the stall
-/// ends. That case is a lock andris is waiting on or a thread the host
-/// took away, and the warning is there to point at it rather than at a
-/// slow screen. A copy that outlives the re-registration is not
-/// re-registered for again, since the next fresh listener would wait on
-/// the same thing, but is warned about once an interval for as long as
-/// it lasts.
+/// not merely queuing, until the stall ends. That case is a lock
+/// andris is waiting on or a thread the host took away, and the warning
+/// is there to point at it rather than at a slow screen. A copy that
+/// outlives the re-registration is not re-registered for again, since
+/// the next fresh listener would wait on the same thing, but is warned
+/// about once an interval for as long as it lasts.
 fn watch_lag(
     runtime: &tokio::runtime::Runtime,
     display: &zbus::Connection,

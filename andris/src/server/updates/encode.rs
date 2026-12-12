@@ -28,7 +28,10 @@
 //! at, so [`JPEG_MIN_LZ4_PERCENT`] means what the corpus measured when
 //! it is asked of a tile. The size thresholds are a different question
 //! -- whether a rectangle is worth a JPEG at all -- and so are asked of
-//! the draw rather than of the tile, after the tiles have been merged.
+//! the draw rather than of the tile, after the tiles have been merged;
+//! and of the damage rectangle before them, because a rectangle too
+//! small for a JPEG cannot be cut into a part that is big enough for
+//! one.
 //!
 //! The classifier's thresholds were chosen from measurements of real
 //! screens; each constant says what they showed. JPEG is never sent with
@@ -232,8 +235,9 @@ pub(super) fn wire_rect(rect: Rectangle) -> Result<Rect> {
 /// `andris/tests/jpeg_corpus.rs` ask them of a whole rectangle. Where
 /// the encoder cuts a rectangle up it asks them separately instead:
 /// [`compresses_poorly`] of each tile, and [`big_enough_for_jpeg`] of
-/// the draw its tiles merge into. This is what judges a rectangle that
-/// is not cut up, in [`parts`]'s two fallbacks.
+/// the draw its tiles merge into. This is what judges a rectangle whose
+/// tiles were not judged, which is [`parts`]'s fallback for a rectangle
+/// holding part of a tile.
 pub fn looks_photographic(width: u32, height: u32, lz4_len: usize) -> bool {
     big_enough_for_jpeg(width, height) && compresses_poorly(width, height, lz4_len)
 }
@@ -282,30 +286,49 @@ pub(super) struct Part {
 /// that no part reaches over a tile of the other kind. A part is
 /// offered as JPEG only if the merge leaves it [`big_enough_for_jpeg`].
 ///
-/// Three cases come back as the whole rectangle, one draw: every tile
-/// photographic, no tile photographic, and a mixture whose parts would
-/// take more than [`MAX_PIECE_DRAWS`] draws. The last is the guard on
-/// the cost of this: a message is paced by the ack window and the
-/// client pays per message, so a rectangle whose two kinds of content
-/// are interleaved tile by tile is sent as one lossless draw rather
-/// than as a dozen.
+/// A cut is only ever made to keep a JPEG off tiles that should not
+/// carry one, so a cut that leaves no JPEG behind is not made: the
+/// draws it costs would buy nothing. Five cases come back as the whole
+/// rectangle, one draw:
+///
+/// 1. the rectangle is not [`big_enough_for_jpeg`], which is answered
+///    before any tile is judged, since a part of a rectangle is no
+///    larger than the rectangle on either side or in area;
+/// 2. every tile photographic;
+/// 3. no tile photographic;
+/// 4. a mixture the merge leaves no [`big_enough_for_jpeg`] part of;
+/// 5. a mixture whose parts would take more than [`MAX_PIECE_DRAWS`]
+///    draws.
+///
+/// The last is the guard on the cost of this: a message is paced by the
+/// ack window and the client pays per message, so a rectangle whose two
+/// kinds of content are interleaved tile by tile is sent as one
+/// lossless draw rather than as a dozen.
 ///
 /// That draw is lossless rather than judged by [`looks_photographic`]
-/// of the whole rectangle, which is what the other one-draw fallback
-/// -- a rectangle holding part of a tile -- gets, and the difference
-/// is what the two know. Nothing is known of a rectangle whose tiles
-/// were never judged, so it gets the question the thresholds were
-/// measured asking. A rectangle over the budget has been judged, and
-/// is known to hold tiles a JPEG should not cover: half of such a
-/// rectangle can be text and still leave the whole of it over the
-/// classifier's threshold, so judging it whole would send that text as
-/// JPEG, which is what the cut exists to stop. The guard spends bytes,
-/// which are bounded, rather than the property.
+/// of the whole rectangle, which is what the one-draw fallback for a
+/// rectangle holding part of a tile gets, and the difference is what
+/// the two know. Nothing is known of a rectangle whose tiles were never
+/// judged, so it gets the question the thresholds were measured asking.
+/// A rectangle over the budget has been judged, and is known to hold
+/// tiles a JPEG should not cover: half of such a rectangle can be text
+/// and still leave the whole of it over the classifier's threshold, so
+/// judging it whole would send that text as JPEG, which is what the cut
+/// exists to stop. The guard spends bytes, which are bounded, rather
+/// than the property.
 pub(super) fn parts(shadow: &Shadow, rect: Rectangle, options: EncodeOptions) -> Result<Vec<Part>> {
     let whole = |photographic| Ok(vec![Part { rect, photographic }]);
-    if options.jpeg.is_none() {
+    // The size question is the draw's, and every draw a cut of this
+    // rectangle could make is at most this rectangle, so a rectangle no
+    // JPEG could be sent for is one lossless draw and no tile of it is
+    // classified at all.
+    if options.jpeg.is_none() || !big_enough_for_jpeg(rect.width, rect.height) {
         return whole(false);
     }
+    // The shadow's tile grid, which [`Region::tile_rect`] answers from
+    // the region's size alone: the tiles an empty region holds, none,
+    // play no part in it.
+    let grid = Region::empty(shadow.size);
     let mut photographic = Region::empty(shadow.size);
     let mut rest = Region::empty(shadow.size);
     for (col, row) in rect.tiles() {
@@ -318,7 +341,7 @@ pub(super) fn parts(shadow: &Shadow, rect: Rectangle, options: EncodeOptions) ->
         // whole tile rows unless one row of the rectangle is already
         // over `MAX_DRAW_BYTES`, which a desktop wide enough makes
         // possible, so this is a fallback rather than an assertion.
-        if part != photographic.tile_rect(col, row) {
+        if part != grid.tile_rect(col, row) {
             let lz4 = encode_spice_lz4(&shadow.image(rect)?);
             return whole(looks_photographic(rect.width, rect.height, lz4.len()));
         }
@@ -333,10 +356,9 @@ pub(super) fn parts(shadow: &Shadow, rect: Rectangle, options: EncodeOptions) ->
         return whole(false);
     }
     if rest.is_empty() {
-        // The size question is still the draw's, even when no cutting
-        // up is called for: a rectangle of one tile the surface's edge
-        // clipped is photographic and too small to be worth a JPEG.
-        return whole(big_enough_for_jpeg(rect.width, rect.height));
+        // The whole rectangle is this draw, and it passed the size
+        // question above.
+        return whole(true);
     }
     let exact = usize::MAX;
     let mut parts: Vec<Part> = photographic
@@ -351,7 +373,9 @@ pub(super) fn parts(shadow: &Shadow, rect: Rectangle, options: EncodeOptions) ->
             photographic: false,
         }))
         .collect();
-    if parts.len() > MAX_PIECE_DRAWS {
+    // A cut whose photographic parts the merge left too small for a
+    // JPEG, and one over the budget, both cost draws for nothing.
+    if !parts.iter().any(|part| part.photographic) || parts.len() > MAX_PIECE_DRAWS {
         return whole(false);
     }
     parts.sort_by_key(|part| (part.rect.y, part.rect.x));
@@ -838,6 +862,9 @@ mod tests {
         // SIZE's last tile column is 36 pixels wide, so a photograph
         // there is cut out as a part too small to be worth a JPEG --
         // the size question being the draw's, asked after the merge.
+        // With no JPEG left for the cut to protect, the cut is not
+        // made: three lossless draws where one does the same work are
+        // messages spent for nothing.
         let mut desktop = Desktop::text(SIZE);
         desktop.paste(
             rect(TILE * 3, 0, SIZE.width - TILE * 3, TILE),
@@ -846,6 +873,7 @@ mod tests {
         let update = UpdateEncoder::new()
             .update(&desktop.capture_all(), AUTO)
             .unwrap();
+        assert_eq!(rects(&update), vec![Rectangle::full(SIZE)]);
         assert!(
             update.draws.iter().all(|draw| !draw.is_lossy()),
             "{:?}",

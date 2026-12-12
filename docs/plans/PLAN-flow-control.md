@@ -431,9 +431,25 @@ socket (open question 2), the display channel's `SET_ACK` window
 drops to 4 because a byte budget cannot bound in-flight below one
 window's worth (open question 9), and the message ceiling is
 separated from the window so that shrinking one does not tighten
-the other. The phase is gated on re-measuring two cells with the
-complete counter, against a threshold the phase plan commits to
-before the figures are known.
+the other. The phase was gated on re-measuring two cells with the
+complete counter, against a threshold the phase plan committed to
+before the figures were known. **That gate has opened.** With the
+complete counter, the display channel spends 92.8% of a
+150 ms / 2 Mbit busy session waiting for the ack window, in
+episodes averaging 4.4 s, against a threshold of 10% or 33 ms. The
+keypress latencies reproduce phase 1's to within 0.3%, so the
+counter is the only variable; the wait is the display channel's
+alone, the cursor channel having sent two messages in the session;
+and this refutes the proxy-derived "0% of the time" reading, which
+the baseline had already flagged as a lower bound. See
+[the re-measurement](../performance/flow-control-baseline.md).
+
+One consequence for the design: the measured 57 KB mean message
+makes 41 messages in flight 2.34 MB, which drains in 9.4 s at
+2 Mbit against a measured ack lag of 9.15 s. The model therefore
+predicts this link to within 3%, and run forward it says the
+1 MiB budget the phase plan was reviewed with would have left the
+slow cell near 3 to 4 s. The budget is 256 KiB instead.
 
 The one constraint that is not negotiable: the loop has to *ask*
 whether there is room, not discover it by blocking inside a write.

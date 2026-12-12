@@ -641,6 +641,24 @@ queueing delay behind its own backlog, and `streams_created` is 0, which
 is the self-reinforcing loop the master plan describes -- spaced sends
 prevent the stream, and the absence of a stream keeps the sends spaced.
 
+### The verdict against phase 2's gate
+
+Phase 2's decision 1 committed, before these figures were known, to
+building a byte budget only if the slow cell showed window waits over
+10% of wall-clock session time, or a mean wait per episode above 33 ms.
+Measured: **92.8% and 4414 ms**. Both limbs are met, by factors of nine
+and of a hundred and thirty, so the gate opens and the phase proceeds.
+
+The figures also fix the budget's size, which the plan had set at 1 MiB
+before the mean message size was known. At 57 KB a message, 41 messages
+in flight is 2.34 MB and takes 9.4 s to drain at 2 Mbit, against a
+measured ack lag of 9.15 s -- so the model predicts this link to within
+3%, and can be run forward. A 1 MiB budget is 4.2 s of backlog at
+2 Mbit, which would have left the slow cell near 3 to 4 s: an
+improvement, and still a failure. The budget is therefore 256 KiB,
+about 1.05 s, which is also just above the 228 KB floor a window of
+four leaves in a busy cell.
+
 **This refutes the "0% of the time" reading above, and the page's own
 caveat was right.** The proxy's
 `kerbside_proxy_ack_window_stalled_seconds_total` put the display

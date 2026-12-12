@@ -249,10 +249,17 @@ improvement where the message-weight disparity is sixty-fold, and
 phase 4 would re-measure the failing cells and find them still
 failing with the floor as the reason.
 
-Four is the window the display channel asks for. It puts the
-floor at 4 x 155.9 KiB, about 624 KiB or 2.5 s at 2 Mbit, which
-is under the 1 MiB budget decision 8 sets, so the budget rather
-than the floor is what binds. The cost is an `ACK` every four
+Four is the window the display channel asks for. The floor it
+leaves is four mean messages, and the mean depends on the
+workload, so the floor does too: 4 x 57 KB is 228 KB in a busy
+cell, and 4 x 155.9 KiB is 624 KiB in a heavy one. Against the
+256 KiB budget decision 8 sets, that means the budget binds in
+busy cells and the floor binds in heavy ones -- about 1.0 s and
+about 2.5 s of backlog respectively at 2 Mbit. Both are large
+improvements on the 6.2 s and 14.8 s those cells measure today,
+and neither is sub-second. Going lower in heavy cells would need
+a window of 1, which is an `ACK` per message; phase 4 decides
+whether the heavy cells still justify that. The cost is an `ACK` every four
 messages instead of every twenty: at the 4 to 11 messages a
 second phase 1 measured, that is one or three extra tiny messages
 a second upstream, and on a fast link a few hundred -- bytes that
@@ -325,25 +332,37 @@ it is on `AckWindow`, which both channels share. The cursor
 channel's behaviour must come out identical: window 20, ceiling
 41, which is what `2 * 20 + 1` gives today.
 
-### 8. The budget is fixed at 1 MiB, and settable
+### 8. The budget is fixed at 256 KiB, and settable
 
 Open question 4 proposes fixed first, measured, and that holds: a
 bandwidth-delay product needs a rate estimate andris does not
 have, and `ack-window.md` found the window's own throughput
 effect overstated, so the simple thing may be enough.
 
-1 MiB is the default. It is above the 624 KiB floor decision 5
-leaves, so the budget binds rather than the floor; it is four
-seconds at 2 Mbit, 800 ms at 10 Mbit and 160 ms at 50 Mbit, so it
-restrains the slow cells hardest, which is where the defect is;
-and it is about three lossless full-screen draws, so an idle
-desktop that wakes up does not meet it. Phase 4 decides whether
+**This decision was changed after step 2a measured, from the
+1 MiB this plan was reviewed with.** The reason is the mean
+message size the re-measurement pinned down. At 57 KB a message,
+41 messages in flight is 2.34 MB, which at 2 Mbit takes 9.4 s to
+drain -- and the measured ack lag is 9.15 s, so the model
+predicts the link to within 3%. Run the same model forward: a
+1 MiB budget is 4.2 s of backlog at 2 Mbit, so it would have
+taken the slow cell's 6.2 s p50 to perhaps 3 to 4 s. Better, and
+still failing. 256 KiB is 1.05 s.
+
+256 KiB is the default. It is above the 228 KB floor that window 4
+leaves in a busy cell, so the budget binds there rather than the
+floor; it is a second at 2 Mbit, 210 ms at 10 Mbit and 42 ms at
+50 Mbit; and at every cell the rig measures it is two to seven
+times the bandwidth-delay product, so it does not starve the
+link. The case it would throttle is a high bandwidth-delay
+product link -- 100 Mbit at 200 ms is a 2.5 MB product -- which
+is not a desktop deployment andris has. Phase 4 decides whether
 it should move, and the flag is how phase 4 finds out.
 
 ### 9. It ships behind a flag, and the flag is expected to die
 
 Open question 8, confirmed. `--display-byte-budget BYTES` on
-`Args` in `andris/src/config.rs`, defaulting to 1 MiB, with `0`
+`Args` in `andris/src/config.rs`, defaulting to 256 KiB, with `0`
 meaning off: window 20, ceiling 41, no byte gate, which is
 `develop`'s behaviour exactly. Phase 4 measures old against new
 in one matrix run, and phase 4 decides whether the flag stays. A
@@ -390,9 +409,9 @@ not jump a queue the budget is holding back.
 | 2a | medium | sonnet | none | Re-measure two cells on kerbside's shaped-link rig with the complete wait counter, which landed in `22e6df7`/`b923cbb` *after* phase 1's matrix ran on `3cd90ad`. The runbook is `docs/performance/flow-control-baseline.md` itself -- sections *Build the inputs* (`:57`) and *Run the rig* (`:116`). Follow it exactly; do not invent an invocation. Cells: 80 ms / 10 Mbit busy (fast) and 150 ms / 2 Mbit busy (slow). Build andris at `develop` with kerbside's `build-andris.sh`. Parse each case directory with `tools/parse-andris-session.py`. Report, per cell: window-wait count, total wait ms, session length, wait as a percentage of session, mean ms per episode, and the keypress p50. **Change no andris code.** If the rig will not run, say so and stop -- do not substitute a synthetic benchmark. |
 | 2b | high | opus | none | Decide decision 1's gate against step 2a's figures and write the result into `docs/performance/flow-control-baseline.md` as a new dated section, and the verdict into `PLAN-flow-control.md`'s phase 2 section. The threshold is in decision 1 and is not to be renegotiated after seeing the number. If the gate does not open, the phase ends here: say so in both files, name what moves to phase 3, and stop. This step exists so that the gate is a commit, not a conversation. |
 | 2c | high | opus | none | Separate the ack window's two roles in `andris/src/server/channel.rs`. Add `MAX_UNACKED_MESSAGES: u64 = 41` and change `AckWindow::may_send` (`:263-265`) from `self.unacked <= 2 * u64::from(self.window)` to compare against it, so the ceiling no longer moves with `window`. Add `unacked_bytes: u64` and a `VecDeque<u32>` of per-message framed lengths: `sent()` (`:232-238`) takes the length and pushes it, `ack()` (`:255-260`) pops `window` entries and subtracts their sum. Add `unacked_bytes()` beside `unacked()` (`:598`). `ChannelConn::send` (`:321-348`) already has `message.len()`; pass it to `ack.sent()`. **Do not add the byte gate to `may_send` or to `wait_for_room` in this step** -- decision 6 puts the gate in the display loop, and a byte test inside `wait_for_room` would block mid-frame. Unit tests: the ceiling is 41 at window 20 and still 41 at window 4; `unacked_bytes` is exact across a send/ack sequence of mixed sizes; it returns to zero when every window is acked. |
-| 2d | high | opus | none | Add the budget and the per-frame gate. `--display-byte-budget BYTES` on `Args` in `andris/src/config.rs` (clap `#[arg(long, value_name = "BYTES")]`, pattern at `:140-256`), default 1 MiB, `0` means off. Thread it to the display channel. In `display.rs`, keep `let room = display.conn.may_send();` and add a byte test: a frame may start when `conn.unacked_bytes() + predicted <= budget`, where `predicted` is the previous frame's total framed bytes, held on `Display` and updated at the end of `frame()`; before the first frame `predicted` is 0, so the first frame always goes. Apply the same test to the refresh path (`:251`). When the budget is 0, the test is always true and `start_acks` asks for 20; when it is non-zero, `display.rs:185` asks for 4 (decision 5). `cursor.rs:56` stays at 20 unconditionally. Extend `stream_blocked` (`:241-246`) to fire when either gate suppressed a due frame, and rewrite the comment at `:241-243`, which currently names only the ack window. **Do not touch `updates/lossy.rs`.** |
-| 2e | high | opus | none | The test decision 6 and the definition of done both turn on: a large lossless draw and a small cursor-sized message no longer take the same share of the budget. Write it against `AckWindow` and against the display loop's gate, not against a live socket. Add an integration test in `andris/tests/display.rs` (pattern at `:269-321`, `a_wait_part_way_through_a_frame_is_recorded`, which phase 1 added for the wait counter) showing that with a 1 MiB budget, a frame whose previous frame was 900 KiB is held while one whose previous frame was 3 KiB is not, and that the held frame counts as a server drop when a stream is live and does not when none is. Also assert the cursor channel's behaviour is byte-for-byte what it is on `develop`: window 20, ceiling 41, no gate. |
-| 2f | medium | sonnet | none | Document it. `docs/running.md` gains `--display-byte-budget`: what it bounds, the 1 MiB default, that 0 restores the message-counted window, and that it also changes the display channel's `SET_ACK` window to 4. Add the sentence decision 5 asks for, on why andris asks for a smaller window where spice-server asks for a larger one on a slow link. Check whether ryll's `docs/spice-protocol.md` or kerbside's docs state andris's ack window as 20; if so, report it and do **not** edit another repository -- phase 4 carries the cross-repository documentation. `AGENTS.md` and `ARCHITECTURE.md` are almost certainly untouched: the component inventory does not change and no convention does. Say so rather than editing them. |
+| 2d | high | opus | none | Add the budget and the per-frame gate. `--display-byte-budget BYTES` on `Args` in `andris/src/config.rs` (clap `#[arg(long, value_name = "BYTES")]`, pattern at `:140-256`), default 256 KiB, `0` means off. Thread it to the display channel. In `display.rs`, keep `let room = display.conn.may_send();` and add a byte test: a frame may start when `conn.unacked_bytes() + predicted <= budget`, where `predicted` is the previous frame's total framed bytes, held on `Display` and updated at the end of `frame()`; before the first frame `predicted` is 0, so the first frame always goes. Apply the same test to the refresh path (`:251`). When the budget is 0, the test is always true and `start_acks` asks for 20; when it is non-zero, `display.rs:185` asks for 4 (decision 5). `cursor.rs:56` stays at 20 unconditionally. Extend `stream_blocked` (`:241-246`) to fire when either gate suppressed a due frame, and rewrite the comment at `:241-243`, which currently names only the ack window. **Do not touch `updates/lossy.rs`.** |
+| 2e | high | opus | none | The test decision 6 and the definition of done both turn on: a large lossless draw and a small cursor-sized message no longer take the same share of the budget. Write it against `AckWindow` and against the display loop's gate, not against a live socket. Add an integration test in `andris/tests/display.rs` (pattern at `:269-321`, `a_wait_part_way_through_a_frame_is_recorded`, which phase 1 added for the wait counter) showing that with a 256 KiB budget, a frame whose previous frame was 200 KiB is held while one whose previous frame was 3 KiB is not, and that the held frame counts as a server drop when a stream is live and does not when none is. Also assert the cursor channel's behaviour is byte-for-byte what it is on `develop`: window 20, ceiling 41, no gate. |
+| 2f | medium | sonnet | none | Document it. `docs/running.md` gains `--display-byte-budget`: what it bounds, the 256 KiB default, that 0 restores the message-counted window, and that it also changes the display channel's `SET_ACK` window to 4. Add the sentence decision 5 asks for, on why andris asks for a smaller window where spice-server asks for a larger one on a slow link. Check whether ryll's `docs/spice-protocol.md` or kerbside's docs state andris's ack window as 20; if so, report it and do **not** edit another repository -- phase 4 carries the cross-repository documentation. `AGENTS.md` and `ARCHITECTURE.md` are almost certainly untouched: the component inventory does not change and no convention does. Say so rather than editing them. |
 | 2g | medium | sonnet | none | Verify and prepare the landing. `pre-commit run --all-files`, `make lint`, `make test`, all in Docker. Confirm andris emits no SPICE message type absent from ryll's `logging::message_names` -- this phase sends no new type, so the check is that `SET_ACK` is unchanged in kind. Run the `mutation-check` helper over step 2e's tests to prove they would catch the budget being removed. Report the source-size ratchet's verdict. Draft the pull request body closing #156. |
 
 Each step is its own commit. Subjects, in order: *Re-measure two
@@ -410,7 +429,8 @@ display byte budget.*, *Verify phase 2 and prepare the landing.*
 | A window of 4 stalls the display channel on a client that acks lazily or in batches. | The message ceiling stays at 41 (decision 7), so the number of messages andris may have outstanding is unchanged; only the client's reporting frequency moves. The management session reviews step 2c's tests for the ceiling specifically, at both window sizes. Ryll is the client the rig uses, and step 2a runs before any of this lands, so a client-side regression shows up in step 2e's integration test and again in phase 4's matrix. |
 | The byte gate blocks mid-frame and the display channel stops reading the client, which is where stream reports, acks and `MAX_PENDING` live. | Decision 6 puts the gate before `frame()` and nowhere else, and step 2c's brief forbids a byte test in `wait_for_room`. The management session greps the step 2d diff for `unacked_bytes` and confirms every call site is in the loop's own gate, not in a send path. |
 | `AckWindow` is shared, so a mistake in step 2c changes the cursor channel too. | Step 2e asserts the cursor channel's window and ceiling explicitly, and decision 7 states the numbers that must come out unchanged. `make test` runs the existing cursor tests. |
-| The previous frame is a poor predictor: a desktop that alternates a 3 KiB cursor frame with a 900 KiB draw admits the draw on the cursor frame's prediction. | Accepted, and bounded: the error is one frame's worth of bytes over budget, and the budget is three full-screen draws. A running maximum or an exponential average would reduce it; both are premature before phase 4 has measured whether the simple prediction costs anything. Noted in the master plan's Future work. |
+| The previous frame is a poor predictor: a desktop that alternates a 3 KiB cursor frame with a 300 KB draw admits the draw on the cursor frame's prediction. | Accepted, and bounded: the error is one frame's worth of bytes over budget. A running maximum or an exponential average would reduce it; both are premature before phase 4 has measured whether the simple prediction costs anything. Noted in the master plan's Future work. |
+| At 256 KiB the budget is smaller than one lossless full-screen draw (about 300 KB), so on a full-redraw workload the gate degenerates to one frame in flight at a time. | Intended, and it is what decision 6 means by the budget delaying the next frame rather than shrinking one frame: a draw larger than the whole budget still goes, and the next frame waits for it to drain. One frame in flight at 2 Mbit is about 1.2 s, which is the behaviour the phase is trying to produce. Step 2e asserts a frame alone over budget is still admitted, so this cannot regress into a deadlock. Phase 4 measures whether a full-redraw workload pays for it in throughput. |
 | `stats.rs:738`'s reference to Prometheus metrics that do not exist misleads the next reader. | Out of scope here, and step 2d must not fix it in passing. Step 2g files it as an issue, so it is recorded rather than dropped. |
 
 ## Definition of done
@@ -432,8 +452,8 @@ display byte budget.*, *Verify phase 2 and prepare the landing.*
 - A test fails if `unacked_bytes` is not the exact sum of the
   framed lengths of the messages not yet acknowledged, across a
   mixed-size send and ack sequence.
-- A test fails if a frame whose predecessor was 900 KiB is
-  admitted while 1 MiB of bytes is unacknowledged, and a test
+- A test fails if a frame whose predecessor was 200 KiB is
+  admitted while 256 KiB of bytes is unacknowledged, and a test
   fails if a frame whose predecessor was 3 KiB is refused in the
   same state. This is the "a draw and a cursor no longer cost the
   same" criterion, falsifiable.
@@ -444,7 +464,7 @@ display byte budget.*, *Verify phase 2 and prepare the landing.*
   behaviourally empty, asserted by a test that the gate is always
   open and `start_acks` is called with 20.
 - `grep -rn 'display-byte-budget' docs/` finds it in
-  `docs/running.md`, with the 1 MiB default, the meaning of 0,
+  `docs/running.md`, with the 256 KiB default, the meaning of 0,
   and the coupled window change all stated.
 - No fact about the window's size is stated differently on two
   pages: `docs/running.md`, the baseline doc and the master plan
@@ -481,6 +501,32 @@ display byte budget.*, *Verify phase 2 and prepare the landing.*
   step 2b adds only the verdict against decision 1's threshold.
   That keeps the measurement and the judgement in separate commits,
   which was the intent of splitting the two rows.
+- **Step 2b was run in the management session, not delegated,
+  2026-12-13.** The step table gives it to an opus sub-agent, and
+  `CLAUDE.md` says to follow a plan's instruction to fan work out
+  rather than collapse it into inline work -- so this is a
+  departure, recorded rather than silent. The reason is this
+  plan's own back brief, which says the gate must not be decided
+  by the agent that wants to proceed. By the time step 2b came up
+  the gate had been decided, from step 2a's figures, by the
+  management session with the operator: a sub-agent would have had
+  nothing left to judge, and delegating the writing-up of a
+  verdict already reached would have been theatre. Steps 2c
+  onward are delegated as the table asks.
+- **Decision 8 changed after step 2a measured, 2026-12-13, with
+  the operator's agreement.** The budget is 256 KiB, not the 1 MiB
+  this plan was reviewed with. Decision 8 carries the arithmetic.
+  Decision 5's floor figure was corrected in the same pass: it had
+  used the heavy cell's 155.9 KiB mean throughout, giving a single
+  624 KiB floor, when the floor is four mean messages and the mean
+  is workload-dependent -- 228 KB in a busy cell. The consequence
+  the plan now states, rather than implying a uniform win, is that
+  the budget binds in busy cells and the floor binds in heavy
+  ones, about 1.0 s and about 2.5 s of backlog at 2 Mbit. A
+  further risk row was added for the case the smaller budget
+  creates: at 256 KiB the budget is below one lossless
+  full-screen draw, so a full-redraw workload degenerates to one
+  frame in flight at a time.
 - **One citation in this plan was wrong, corrected at source,
   2026-12-13.** Step 2e's brief cited `andris/tests/display.rs`
   `:259-318` as the pattern phase 1 added for the wait counter. That

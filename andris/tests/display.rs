@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 
 use andris::platform::synthetic::{SQUARE_SIZE, SQUARE_TOP};
 use andris::platform::{Frame, Rectangle, Region, Size, TILE};
+use andris::server::channel::MAX_UNACKED_MESSAGES;
 use andris::server::display::{CAPTURE_RETRY, DisplayOptions, MAX_CAPTURE_FAILURES};
 use andris::server::updates::{JpegQuality, MAX_RECTS_PER_FRAME};
 use shakenfist_spice_protocol::constants::image_compression;
@@ -217,15 +218,15 @@ async fn while_acks_are_withheld_damage_merges_into_one_frame() {
     let mut screen = start(&server, &mut client, image_compression::AUTO_GLZ).await;
     let mut unacked = 5;
 
-    // A draw and a MARK a frame, until the server has sent one more than
-    // twice the window, as many as it may. The square wraps, and sends
-    // two draws, only after 24 steps, well beyond this.
-    let limit = 2 * WINDOW + 1;
-    while unacked < limit {
+    // A draw and a MARK a frame, until as many messages are
+    // unacknowledged as the ceiling allows, which is as many as the
+    // server may send. The square wraps, and sends two draws, only
+    // after 24 steps, well beyond this.
+    while u64::from(unacked) < MAX_UNACKED_MESSAGES {
         let images = advance_and_expect_frame(&server, &mut client, &mut screen).await;
         unacked += images.len() as u32 + 1;
     }
-    assert_eq!(unacked, limit);
+    assert_eq!(u64::from(unacked), MAX_UNACKED_MESSAGES);
 
     // The desktop changes again and again, each change given time for a
     // frame of its own, but the server holds back. Ten steps take the
@@ -279,18 +280,18 @@ async fn a_wait_part_way_through_a_frame_is_recorded() {
     let left = Rectangle::new(0, 0, TILE, TILE);
     let right = Rectangle::new(2 * TILE, 0, TILE, TILE);
 
-    // One tile a frame, a draw and a MARK each, until one message short
-    // of what the window allows. A frame of two draws then fits its
-    // draws and not its MARK.
+    // One tile a frame, a draw and a MARK each, until two messages
+    // short of the ceiling. A frame of two draws then fits its draws
+    // and not its MARK.
     let mut shade = 0;
-    while unacked < 2 * WINDOW - 1 {
+    while u64::from(unacked) < MAX_UNACKED_MESSAGES - 2 {
         shade += 1;
         server.platform.paint(left, (shade, 0, 0)).unwrap();
         let boxes = expect_frame(&mut client, &mut screen).await;
         assert_eq!(boxes, vec![wire_rect(left)]);
         unacked += boxes.len() as u32 + 1;
     }
-    assert_eq!(unacked, 2 * WINDOW - 1);
+    assert_eq!(u64::from(unacked), MAX_UNACKED_MESSAGES - 2);
     assert_eq!(session.stats().window_wait.count, 0, "nothing has waited");
 
     // Both tiles change before the rate cap opens, FRAME_INTERVAL after

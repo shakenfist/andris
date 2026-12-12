@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use andris::platform::CursorShape;
 use andris::platform::synthetic::default_cursor;
+use andris::server::channel::MAX_UNACKED_MESSAGES;
 use shakenfist_spice_protocol::constants::{cursor_flags, cursor_type};
 use shakenfist_spice_protocol::messages::{
     AckSync, CursorInit, CursorInitHead, CursorSet, CursorSetHead, SetAck, SpiceCursor, WireType,
@@ -208,16 +209,16 @@ async fn an_oversized_initial_shape_is_sent_as_none() {
 }
 
 #[tokio::test]
-async fn nothing_is_sent_beyond_twice_the_ack_window_until_acks_arrive() {
+async fn nothing_is_sent_beyond_the_message_ceiling_until_acks_arrive() {
     let server = TestServer::start().await;
     let (_main, mut cursor) = open_cursor(&server).await;
     expect_init(&mut cursor, true).await;
     // SET_ACK and INIT.
-    let mut unacked = 2;
+    let mut unacked: u32 = 2;
 
-    let limit = 2 * WINDOW + 1;
+    // Until as many messages are unacknowledged as the ceiling allows.
     let mut colour = 0xFF00_0000;
-    while unacked < limit {
+    while u64::from(unacked) < MAX_UNACKED_MESSAGES {
         colour += 1;
         let shape = solid(2, 2, colour);
         server.platform.set_cursor(Some(shape.clone()));
@@ -225,7 +226,7 @@ async fn nothing_is_sent_beyond_twice_the_ack_window_until_acks_arrive() {
         unacked += 1;
     }
 
-    // Two more changes while the window is full: the server holds back.
+    // Two more changes with the ceiling reached: the server holds back.
     server.platform.set_cursor(Some(solid(2, 2, 0xFF12_3456)));
     expect_quiet(&mut cursor).await;
     let latest = solid(4, 4, 0xFF65_4321);

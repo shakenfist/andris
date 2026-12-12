@@ -41,8 +41,12 @@ use support::{TestClient, TestServer, WAIT, wait_until};
 /// How long to wait before concluding the server sends nothing.
 const QUIET: Duration = Duration::from_millis(300);
 
-/// Ryll's playback caps: CELT and Opus.
-const OPUS_CAPS: u32 = capabilities::PLAYBACK_CELT_0_5_1 | capabilities::PLAYBACK_OPUS;
+/// The caps a client that takes Opus links with: ryll's own default
+/// word rather than a copy of it, so that these tests follow what ryll
+/// advertises rather than asserting against a client that no longer
+/// exists. Whichever codecs it names, a client offering them must be
+/// given Opus.
+const OPUS_CAPS: u32 = capabilities::DEFAULT_PLAYBACK;
 
 /// A client without Opus: raw PCM.
 const RAW_CAPS: u32 = 0;

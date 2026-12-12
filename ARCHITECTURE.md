@@ -68,8 +68,10 @@ planning template and the pre-push audit runbook.
    one tile at a time, with its shadow of what the client was last
    sent, and copies the changed tiles into the shadow.
 5. **Rectangles and encoding.** It merges the changed tiles into a
-   capped number of rectangles. Each becomes one `DRAW_COPY` from the
-   shadow, as JPEG when it looks photographic and the client leaves
+   capped number of rectangles, and cuts a rectangle along its tiles
+   where their content differs, so that no draw sends text as part of
+   a photograph. Each part becomes one `DRAW_COPY` from the shadow, as
+   JPEG when its tiles look photographic and the client leaves
    compression to the server, otherwise as LZ4, or as an uncompressed
    bitmap when LZ4 would not help or the client asked for none.
 6. **Frame end.** A `MARK` ends the frame. The ack window counts

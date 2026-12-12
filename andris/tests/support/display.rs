@@ -37,11 +37,19 @@ pub fn body<T: WireType>(message: &T) -> Vec<u8> {
 }
 
 /// What the client knows of the primary surface: its size and RGBA
-/// pixels, drawn from the draws it was sent.
+/// pixels, drawn from the draws it was sent, and where those draws
+/// were JPEGs.
 pub struct Screen {
     pub width: u32,
     pub height: u32,
     pub rgba: Vec<u8>,
+    /// Whether a JPEG drew each pixel and nothing lossless has drawn it
+    /// since: those pixels hold the desktop only approximately, until
+    /// the lossless refresh arrives. Per pixel rather than per box,
+    /// because a draw of any shape clears the pixels it covers: a
+    /// refresh is cut up by the tiles that fell due, so it rarely
+    /// repeats the box the JPEG drew.
+    pub lossy: Vec<bool>,
 }
 
 /// One decoded DRAW_COPY.
@@ -53,36 +61,91 @@ pub struct Draw {
     pub rgba: Vec<u8>,
 }
 
+/// How far a channel of a pixel a JPEG drew may be from the desktop's,
+/// where nothing lossless has redrawn it.
+///
+/// Wide enough for quality 85 of this suite's synthetic photograph,
+/// whose grain is the hardest content the tests hold. The worst any
+/// lossy pixel of the suite differs is 16, in `tests/stream.rs` and
+/// `tests/multi_client.rs`, so this leaves three times that. Narrow
+/// enough that a JPEG of the wrong pixels, or of the right pixels at
+/// the wrong place, is a difference of the content rather than of the
+/// encoding and fails. Exactness is asserted of every other pixel, and
+/// of these too once their lossless refresh arrives.
+const JPEG_TOLERANCE: u8 = 48;
+
 impl Screen {
     pub fn new(size: Size) -> Self {
         Self {
             width: size.width,
             height: size.height,
             rgba: vec![0; size.width as usize * size.height as usize * 4],
+            lossy: vec![false; size.width as usize * size.height as usize],
         }
     }
 
-    /// Put `draw`'s image at its box.
+    /// The row of [`Screen::lossy`] for `y`.
+    fn lossy_row(&self, y: u32) -> &[bool] {
+        let at = y as usize * self.width as usize;
+        &self.lossy[at..at + self.width as usize]
+    }
+
+    /// Put `draw`'s image at its box, and record whether the pixels it
+    /// covers now hold a JPEG's approximation or the desktop itself.
     pub fn apply(&mut self, draw: &Draw) {
+        let lossy = draw.image_type == ImageType::Jpeg as u8;
         let left = draw.bbox.left as usize;
         let width = (draw.bbox.right - draw.bbox.left) as usize;
         for (row, y) in (draw.bbox.top..draw.bbox.bottom).enumerate() {
-            let at = (y as usize * self.width as usize + left) * 4;
+            let at = y as usize * self.width as usize + left;
+            self.lossy[at..at + width].fill(lossy);
             let src = &draw.rgba[row * width * 4..(row + 1) * width * 4];
-            self.rgba[at..at + width * 4].copy_from_slice(src);
+            self.rgba[at * 4..(at + width) * 4].copy_from_slice(src);
         }
     }
 
-    /// Assert the screen shows exactly `frame`.
+    /// Assert the screen shows exactly `frame`, apart from the pixels a
+    /// JPEG drew and nothing lossless has drawn since: those must be
+    /// within [`JPEG_TOLERANCE`] of it, being approximate until the
+    /// lossless refresh of them arrives, which is what makes them
+    /// lossy. How closely a JPEG matches is the encoder's own tests'
+    /// question; what this asks is that the client was sent a JPEG of
+    /// the right pixels.
     pub fn assert_shows(&self, frame: &Frame) {
         assert_eq!((self.width, self.height), (frame.width(), frame.height()));
         for y in 0..frame.height() {
             let row = rgba(frame.row(y).unwrap());
             let at = y as usize * self.width as usize * 4;
-            assert!(
-                self.rgba[at..at + row.len()] == row[..],
-                "row {y} differs from the desktop"
-            );
+            let lossy = self.lossy_row(y);
+            if !lossy.contains(&true) {
+                assert!(
+                    self.rgba[at..at + row.len()] == row[..],
+                    "row {y} differs from the desktop"
+                );
+                continue;
+            }
+            for x in 0..self.width {
+                let pixel = x as usize * 4;
+                let (mine, theirs) = (
+                    &self.rgba[at + pixel..at + pixel + 4],
+                    &row[pixel..pixel + 4],
+                );
+                if !lossy[x as usize] {
+                    assert!(mine == theirs, "pixel {x},{y} differs from the desktop");
+                    continue;
+                }
+                let worst = mine
+                    .iter()
+                    .zip(theirs)
+                    .map(|(&mine, &theirs)| mine.abs_diff(theirs))
+                    .max()
+                    .unwrap_or(0);
+                assert!(
+                    worst <= JPEG_TOLERANCE,
+                    "the JPEG at pixel {x},{y} is {worst} from the desktop, \
+                     over the {JPEG_TOLERANCE} a JPEG of the right pixels stays within"
+                );
+            }
         }
     }
 }
@@ -267,15 +330,51 @@ pub async fn expect_draws(
     images
 }
 
-/// Read a complete frame onto `screen`: one DRAW_COPY of the whole
-/// surface, which at the sizes these tests use is too small to split.
-/// Returns its image type and id.
+/// Read a complete frame onto `screen`: the DRAW_COPYs that together
+/// cover the whole surface, in the order they arrive. Returns each
+/// draw's image type and id.
+///
+/// A complete frame is one draw at the sizes these tests use, unless
+/// the surface holds both a photograph and content that is not one, in
+/// which case the encoder cuts it along its tiles so that no draw
+/// sends the second as part of the first. Every pixel of the surface
+/// is covered exactly once, which is checked per pixel: areas that add
+/// up are also the sum of a frame that overlaps itself somewhere and
+/// leaves a gap elsewhere.
 pub async fn expect_complete_frame(client: &mut TestClient, screen: &mut Screen) -> Vec<(u8, u64)> {
     let size = Size {
         width: screen.width,
         height: screen.height,
     };
-    expect_draws(client, screen, &[Rectangle::full(size)]).await
+    let surface = wire_rect(Rectangle::full(size));
+    let mut covered = vec![false; size.width as usize * size.height as usize];
+    let mut uncovered = covered.len();
+    let mut images = Vec::new();
+    while uncovered > 0 {
+        let draw = decode_draw(&client.recv().await);
+        let bbox = draw.bbox;
+        assert!(
+            bbox.left >= surface.left
+                && bbox.top >= surface.top
+                && bbox.right <= surface.right
+                && bbox.bottom <= surface.bottom,
+            "{bbox:?} reaches outside the surface"
+        );
+        for y in bbox.top..bbox.bottom {
+            for x in bbox.left..bbox.right {
+                let at = y as usize * size.width as usize + x as usize;
+                assert!(
+                    !covered[at],
+                    "two draws of the frame cover {x},{y}: {images:?} and {bbox:?}"
+                );
+                covered[at] = true;
+                uncovered -= 1;
+            }
+        }
+        screen.apply(&draw);
+        images.push((draw.image_type, draw.image_id));
+    }
+    images
 }
 
 /// Read `MONITORS_CONFIG` and check it has one head of `size`.

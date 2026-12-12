@@ -525,9 +525,17 @@ mod tests {
             common: vec![],
             channel: vec![channel],
         };
-        // Ryll's playback word: CELT and OPUS.
+        // A client offering CELT and OPUS together, as ryll's playback
+        // word was while it borrowed `DEFAULT_OTHER`.
         assert_eq!(Mode::for_caps(&caps(0b1001)), Mode::Opus);
         assert_eq!(Mode::for_caps(&caps(1 << 3)), Mode::Opus);
+        // And ryll's word as it is now, read from ryll rather than
+        // spelled out here, so a change in it reaches this test.
+        assert_eq!(
+            Mode::for_caps(&caps(capabilities::DEFAULT_PLAYBACK)),
+            Mode::Opus,
+            "ryll's default playback caps"
+        );
         assert_eq!(Mode::for_caps(&caps(1)), Mode::Raw, "CELT alone");
         assert_eq!(Mode::for_caps(&ClientCaps::default()), Mode::Raw);
         assert_eq!(Mode::Opus.wire(), 3);

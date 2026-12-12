@@ -291,6 +291,15 @@ impl AckWindow {
     fn may_send(&self) -> bool {
         self.unacked < MAX_UNACKED_MESSAGES
     }
+
+    /// Whether an `ACK` is still owed: whether a whole window has been
+    /// sent, and synced, without the `ACK` for it having arrived. False
+    /// means nothing the channel has already sent can retire, so a
+    /// caller pacing itself on what is outstanding has to send rather
+    /// than wait.
+    fn ack_owed(&self) -> bool {
+        self.synced && self.window != 0 && self.unacked >= u64::from(self.window)
+    }
 }
 
 /// One message read from the client.
@@ -327,6 +336,19 @@ pub struct ChannelConn<O: ServerOpcode> {
     /// round resumed, stays one episode instead of losing the time
     /// already waited.
     waiting_since: Option<Instant>,
+    /// When the wait in progress for a handler's own pacing began, if
+    /// there is one, as `waiting_since` holds the ack window's. Held
+    /// here for the same reason, and ended by
+    /// [`ChannelConn::budget_wait_over`] rather than by an `ACK`,
+    /// because what the handler waits for is the handler's own.
+    budget_since: Option<Instant>,
+    /// The framed bytes of every message sent on this channel, from
+    /// which a handler sizes a run of its own messages: the display
+    /// loop takes the difference across a frame.
+    sent_bytes: u64,
+    /// How many `ACK`s the client has sent, so that a handler waiting
+    /// for one can tell it has arrived.
+    acks: u64,
     session: Arc<Session>,
     closed: bool,
     ignored: HashSet<u16>,
@@ -341,6 +363,9 @@ impl<O: ServerOpcode> ChannelConn<O> {
             pending: VecDeque::new(),
             ack: None,
             waiting_since: None,
+            budget_since: None,
+            sent_bytes: 0,
+            acks: 0,
             session,
             closed: false,
             ignored: HashSet::new(),
@@ -369,9 +394,9 @@ impl<O: ServerOpcode> ChannelConn<O> {
         if let Some(ack) = &mut self.ack {
             ack.sent(u32::try_from(message.len()).unwrap_or(u32::MAX));
         }
-        self.session
-            .counters()
-            .bytes_sent(O::CHANNEL, message.len() as u64);
+        let framed = message.len() as u64;
+        self.sent_bytes = self.sent_bytes.saturating_add(framed);
+        self.session.counters().bytes_sent(O::CHANNEL, framed);
         Ok(())
     }
 
@@ -468,6 +493,13 @@ impl<O: ServerOpcode> ChannelConn<O> {
         !self.pending.is_empty() || !self.buf.is_empty()
     }
 
+    /// The framed bytes of everything sent on this channel so far,
+    /// headers included. It only ever grows, so a handler measures what
+    /// a run of its own messages cost by the difference across it.
+    pub fn sent_bytes(&self) -> u64 {
+        self.sent_bytes
+    }
+
     /// The session this channel belongs to.
     pub fn session(&self) -> &Arc<Session> {
         &self.session
@@ -559,6 +591,7 @@ impl<O: ServerOpcode> ChannelConn<O> {
                 Ok(Common::Handled)
             }
             main_client::ACK => {
+                self.acks = self.acks.saturating_add(1);
                 if let Some(lag) = self.ack.as_mut().and_then(AckWindow::ack) {
                     self.session.counters().ack_lag(lag);
                 }
@@ -612,6 +645,7 @@ impl<O: AckedOpcode> ChannelConn<O> {
         // wait in progress is over without an `ACK` and is not charged to
         // the new window.
         self.waiting_since = None;
+        self.budget_since = None;
         self.send_msg(O::SET_ACK, &SetAck { generation, window })
             .await
     }
@@ -631,6 +665,19 @@ impl<O: AckedOpcode> ChannelConn<O> {
     /// Zero before [`ChannelConn::start_acks`].
     pub fn unacked_bytes(&self) -> u64 {
         self.ack.as_ref().map_or(0, |ack| ack.unacked_bytes)
+    }
+
+    /// Whether the client owes an `ACK`: whether a whole window has
+    /// gone out, and been synced, with its `ACK` still to come. False
+    /// before [`ChannelConn::start_acks`].
+    ///
+    /// A client earns an `ACK` only by receiving a whole window, so a
+    /// handler that pauses while nothing is owed will see nothing
+    /// retire until it sends again. Anything pacing itself on what is
+    /// outstanding has to let a message through in that state, and must
+    /// not wait with [`ChannelConn::wait_for_ack`].
+    pub fn ack_owed(&self) -> bool {
+        self.ack.as_ref().is_some_and(AckWindow::ack_owed)
     }
 
     /// Read from the client until [`ChannelConn::may_send`] is true.
@@ -659,23 +706,76 @@ impl<O: AckedOpcode> ChannelConn<O> {
     pub async fn wait_for_room(&mut self) -> Result<()> {
         while !self.may_send() {
             self.waiting_since.get_or_insert_with(Instant::now);
-            match self.next_event().await? {
-                Event::Channel(message) => {
-                    if self.pending.len() >= MAX_PENDING {
-                        bail!(
-                            "the client sent more than {MAX_PENDING} {} messages while \
-                             withholding ACKs",
-                            O::CHANNEL.name()
-                        );
-                    }
-                    self.pending.push_back(message);
+            self.read_while_waiting().await?;
+        }
+        Ok(())
+    }
+
+    /// Read the client until another `ACK` arrives, for a handler that
+    /// paces itself on [`ChannelConn::unacked_bytes`] and so wakes when
+    /// bytes retire rather than when the window has room for another
+    /// message. Channel messages that arrive meanwhile are kept, as
+    /// [`ChannelConn::wait_for_room`] keeps them.
+    ///
+    /// Only call it while [`ChannelConn::ack_owed`]: an `ACK` nothing
+    /// has earned never comes, and this would wait for the whole
+    /// session.
+    ///
+    /// The wait is marked here and recorded as one `budget_wait` by
+    /// [`ChannelConn::budget_wait_over`], never as a `window_wait`:
+    /// that counter is what the ack window's message ceiling costs a
+    /// handler, and a handler pacing itself has not been held up by the
+    /// ceiling. A wait a `select!` arm cancels and the next pass
+    /// resumes stays one episode, as the window's does.
+    ///
+    /// Cancel-safe, as [`ChannelConn::wait_for_room`] is: a message
+    /// read is kept, the wait keeps its start, and an `ACK` read is
+    /// counted whether this call or a later read sees it.
+    pub async fn wait_for_ack(&mut self) -> Result<()> {
+        let until = self.acks.saturating_add(1);
+        while self.acks < until {
+            self.budget_since.get_or_insert_with(Instant::now);
+            self.read_while_waiting().await?;
+        }
+        Ok(())
+    }
+
+    /// End a wait taken by [`ChannelConn::wait_for_ack`], recording it
+    /// as one `budget_wait`; do nothing if none is in progress.
+    ///
+    /// Called by the handler once what it was pacing on has room again,
+    /// rather than by the `ACK` handler as a window wait is: the
+    /// condition is the handler's own, so this is the only place that
+    /// can see the wait end. An `ACK` that retires bytes without
+    /// leaving room for a frame therefore continues one episode instead
+    /// of closing it.
+    pub fn budget_wait_over(&mut self) {
+        if let Some(since) = self.budget_since.take() {
+            self.session.counters().budget_wait(since.elapsed());
+        }
+    }
+
+    /// Read one event for a handler that is waiting on the client,
+    /// keeping a channel message for [`ChannelConn::recv`]. Fails if
+    /// the client closes the channel, or sends more than
+    /// [`MAX_PENDING`] messages while it is waited on.
+    async fn read_while_waiting(&mut self) -> Result<()> {
+        match self.next_event().await? {
+            Event::Channel(message) => {
+                if self.pending.len() >= MAX_PENDING {
+                    bail!(
+                        "the client sent more than {MAX_PENDING} {} messages while withholding \
+                         ACKs",
+                        O::CHANNEL.name()
+                    );
                 }
-                Event::Common => {}
-                Event::Closed => bail!(
-                    "the client closed the {} channel while andris waited for ACKs",
-                    O::CHANNEL.name()
-                ),
+                self.pending.push_back(message);
             }
+            Event::Common => {}
+            Event::Closed => bail!(
+                "the client closed the {} channel while andris waited for ACKs",
+                O::CHANNEL.name()
+            ),
         }
         Ok(())
     }

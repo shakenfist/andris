@@ -1076,7 +1076,7 @@ Nothing is logged for an interval in which no frame, refresh, stream
 frame or audio frame was sent, so an idle desktop is silent. A line reads:
 
 ```
-metrics: 12.4 fps (1 refreshes), draws lz4=118 bitmap=0 jpeg=6, display 842 kbit/s, capture 1.8 ms (220 ms in all), encode 3.2 ms (390 ms in all), ack lag 4.1 ms, ping 0.6 ms, scrub tiles 0, changed 31.5% of captured, streams created=0 destroyed=0, stream frames 0 at 0 kbit/s, stream encode - ms (- ms in all), server drops 0, window waits 0 for 0 ms, stream target -, audio frames 0 at 0 kbit/s, opus encode - ms, audio drops 0, audio starts=0 stops=0, process cpu 6.3% of a core, rss 412 MB, clients 1
+metrics: 12.4 fps (1 refreshes), draws lz4=118 bitmap=0 jpeg=6, display 842 kbit/s, capture 1.8 ms (220 ms in all), encode 3.2 ms (390 ms in all), ack lag 4.1 ms, ping 0.6 ms, scrub tiles 0, changed 31.5% of captured, streams created=0 destroyed=0, stream frames 0 at 0 kbit/s, stream encode - ms (- ms in all), server drops 0, window waits 0 for 0 ms, budget waits 2 for 1900 ms, stream target -, audio frames 0 at 0 kbit/s, opus encode - ms, audio drops 0, audio starts=0 stops=0, process cpu 6.3% of a core, rss 412 MB, clients 1
 ```
 
 - `fps` is frames per second over the interval, and `refreshes` how
@@ -1121,6 +1121,14 @@ metrics: 12.4 fps (1 refreshes), draws lz4=118 bitmap=0 jpeg=6, display 842 kbit
   same time, so it is not bounded by the 10 second interval: compare it
   with the interval for a rough share of the time, and read a total over
   the interval as two channels waiting at once rather than as an error.
+- `budget waits` is how many times the display channel held a frame back
+  because `--display-byte-budget` had no room for one of the last
+  frame's size, and `for` how many milliseconds in all. It is the byte
+  gate's cost where `window waits` is the message ceiling's, so the two
+  say which of them paces a link; it is 0 with
+  `--display-byte-budget 0`. One episode is one hold, charged to the
+  moment the budget made room, so an interval's total can exceed the
+  interval only because a hold straddles two of them.
 - `stream target` is the live stream's target bitrate, or `-` with
   none. Many creations and destructions in one interval mean streams
   are flapping.

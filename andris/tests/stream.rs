@@ -139,9 +139,10 @@ struct Viewer {
     draws_while_streaming: Vec<Rect>,
     /// How many `MARK`s arrived: frames of draws.
     marks: usize,
-    /// Messages received since `SET_ACK`, for the `ACK`s.
-    received: u32,
-    /// Whether to send them.
+    /// How many of the messages the client has read are acknowledged,
+    /// which is always a whole number of windows.
+    acked: u32,
+    /// Whether to send `ACK`s at all.
     acking: bool,
 }
 
@@ -154,13 +155,19 @@ impl Viewer {
         client
             .send(display_client::ACK_SYNC, &body(&AckSync { generation: 1 }))
             .await;
-        // SET_ACK and the start sequence's four.
-        Self::resume(screen, 5)
+        // Nothing is acknowledged yet, start sequence included, which
+        // `resume` puts right.
+        Self::resume(client, screen, 0).await
     }
 
-    /// Carry on from `screen`, `received` messages after `SET_ACK`.
-    fn resume(screen: Screen, received: u32) -> Self {
-        Self {
+    /// Carry on from `screen`, with `acked` of the client's messages
+    /// already acknowledged, acknowledging at once every whole window
+    /// read before now. The start sequence and a surface replacement
+    /// are read by the test itself rather than through
+    /// [`Viewer::take`], and a client that sits on those `ACK`s holds
+    /// the channel back until it is sent something else to read.
+    async fn resume(client: &mut TestClient, screen: Screen, acked: u32) -> Self {
+        let mut viewer = Self {
             screen,
             live: HashMap::new(),
             created: Vec::new(),
@@ -172,17 +179,30 @@ impl Viewer {
             draws: Vec::new(),
             draws_while_streaming: Vec::new(),
             marks: 0,
-            received,
+            acked,
             acking: true,
+        };
+        viewer.ack_windows(client).await;
+        viewer
+    }
+
+    /// Acknowledge every whole window the client has read and not yet
+    /// acknowledged, as ryll does.
+    ///
+    /// Counted from the client's own tally of what it has read, so that
+    /// messages read outside the viewer are acknowledged like any
+    /// other. A client that owes an `ACK` and withholds it holds the
+    /// channel back, which ryll never does.
+    async fn ack_windows(&mut self, client: &mut TestClient) {
+        while self.acking && self.acked + WINDOW <= client.received() {
+            client.send(display_client::ACK, &[]).await;
+            self.acked += WINDOW;
         }
     }
 
-    /// Acknowledge `message` if it completes a window, and apply it.
+    /// Acknowledge what is owed, and apply `message`.
     async fn take(&mut self, client: &mut TestClient, message: &ReceivedMessage) {
-        self.received += 1;
-        if self.acking && self.received.is_multiple_of(WINDOW) {
-            client.send(display_client::ACK, &[]).await;
-        }
+        self.ack_windows(client).await;
         self.apply(message);
     }
 
@@ -759,7 +779,7 @@ async fn a_resize_ends_every_stream_before_the_surface() {
     let screen = expect_replaced_surface(&server, &mut client, size).await;
 
     // Another stream may start on the new surface, with the next id.
-    let mut viewer = Viewer::resume(screen, viewer.received + 5);
+    let mut viewer = Viewer::resume(&mut client, screen, viewer.acked).await;
     let (_video, second) = stream_video(&server, &mut client, &mut viewer, VIDEO).await;
     assert_eq!(second.id, first.id + 1);
 }

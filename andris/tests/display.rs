@@ -620,12 +620,14 @@ async fn the_rate_cap_holds_under_continuous_damage() {
     let (server, _main, mut client) = open_display_on(server, capabilities::DEFAULT_DISPLAY).await;
     let mut screen = start(&server, &mut client, image_compression::AUTO_GLZ).await;
 
-    // Acknowledge as ryll does, a window at a time, so that the window
-    // never limits the frame rate. Five messages have arrived.
+    // Acknowledge as ryll does, a window at a time, so that neither the
+    // window nor the byte budget limits the frame rate. Counted from
+    // what the client has read, the start sequence included, so that
+    // nothing it read above is left unacknowledged.
     client
         .send(display_client::ACK_SYNC, &body(&AckSync { generation: 1 }))
         .await;
-    let mut received = 5;
+    let mut acked = 0;
 
     // The square moves every 10 ms for a second.
     let platform = server.platform.clone();
@@ -640,9 +642,9 @@ async fn the_rate_cap_holds_under_continuous_damage() {
     // Read until the frames stop.
     let mut marks = 0;
     while let Some(message) = client.recv_within(Duration::from_millis(500)).await {
-        received += 1;
-        if received % WINDOW == 0 {
+        while acked + WINDOW <= client.received() {
             client.send(display_client::ACK, &[]).await;
+            acked += WINDOW;
         }
         match message.header.message_type {
             display_server::DRAW_COPY => screen.apply(&decode_draw(&message)),
@@ -983,10 +985,13 @@ async fn ack_lag_is_recorded_once_a_window_is_acknowledged() {
     let (server, _main, mut client) = open_display(capabilities::DEFAULT_DISPLAY).await;
     let mut screen = start(&server, &mut client, image_compression::AUTO_GLZ).await;
     let session = server.handle.session().unwrap();
-    let mut sent = 5;
-    while sent < WINDOW {
-        let images = advance_and_expect_frame(&server, &mut client, &mut screen).await;
-        sent += images.len() as u32 + 1;
+    // Frames until a whole window has gone out since the start
+    // sequence, so that the `ACK` below acknowledges a window this test
+    // filled, counted from what the client has read rather than from
+    // how many messages the start sequence is assumed to be.
+    let filled = client.received() + WINDOW;
+    while client.received() < filled {
+        advance_and_expect_frame(&server, &mut client, &mut screen).await;
     }
     assert_eq!(session.stats().ack_lag.count, 0, "nothing acked yet");
 

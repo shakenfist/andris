@@ -9,6 +9,8 @@ mod support;
 
 use std::time::Duration;
 
+use andris::server::channel::ACK_WINDOW;
+use andris::server::display::BUDGET_ACK_WINDOW as DISPLAY_WINDOW;
 use andris::server::opcodes::{
     CursorOpcode, DisplayOpcode, InputsOpcode, MainOpcode, PlaybackOpcode, ServerOpcode,
 };
@@ -26,15 +28,17 @@ use support::{
 };
 
 /// The client's `SET_ACK` must be the display and cursor channels' first
-/// message, with generation 1 and window 20.
-async fn expect_set_ack(client: &mut TestClient) {
+/// message, with generation 1 and `window`: 4 on a display channel a
+/// byte budget paces, and 20 on the cursor channel, which has no
+/// budget.
+async fn expect_set_ack(client: &mut TestClient, window: u32) {
     let message = client.recv().await;
     assert_eq!(message.header.message_type, 3, "SET_ACK");
     assert_eq!(
         SetAck::decode(message.payload()).unwrap(),
         SetAck {
             generation: 1,
-            window: 20
+            window
         }
     );
 }
@@ -46,9 +50,9 @@ async fn good_ticket_links_every_channel() {
     assert_ne!(session, 0);
 
     let mut display = server.open(session, ChannelType::Display).await;
-    expect_set_ack(&mut display).await;
+    expect_set_ack(&mut display, DISPLAY_WINDOW).await;
     let mut cursor = server.open(session, ChannelType::Cursor).await;
-    expect_set_ack(&mut cursor).await;
+    expect_set_ack(&mut cursor, ACK_WINDOW).await;
     let _inputs = server.open(session, ChannelType::Inputs).await;
 
     assert_eq!(
@@ -215,7 +219,7 @@ async fn a_secondary_channel_attaches_to_the_session_it_names() {
     let mut inputs = server.open(first, ChannelType::Inputs).await;
     assert_eq!(inputs.recv().await.header.message_type, inputs_server::INIT);
     let mut cursor = server.open(second, ChannelType::Cursor).await;
-    expect_set_ack(&mut cursor).await;
+    expect_set_ack(&mut cursor, ACK_WINDOW).await;
 
     // Each session counts what its own channels write, so the counters
     // say which session served each channel.
@@ -265,7 +269,7 @@ async fn a_secondary_channel_for_an_ended_session_is_refused_while_another_lives
 
     // The session that is still live is untouched by the refusal.
     let mut display = server.open(first, ChannelType::Display).await;
-    expect_set_ack(&mut display).await;
+    expect_set_ack(&mut display, DISPLAY_WINDOW).await;
 }
 
 #[tokio::test]
@@ -294,7 +298,7 @@ async fn second_main_link_closes_first_sessions_channels() {
     let server = TestServer::start().await;
     let (mut main, first) = server.open_main().await;
     let mut display = server.open(first, ChannelType::Display).await;
-    expect_set_ack(&mut display).await;
+    expect_set_ack(&mut display, DISPLAY_WINDOW).await;
     let mut inputs = server.open(first, ChannelType::Inputs).await;
 
     let (_main2, second) = server.open_main().await;
@@ -315,7 +319,7 @@ async fn second_main_link_closes_first_sessions_channels() {
         "{error:#}"
     );
     let mut cursor = server.open(second, ChannelType::Cursor).await;
-    expect_set_ack(&mut cursor).await;
+    expect_set_ack(&mut cursor, ACK_WINDOW).await;
 }
 
 #[tokio::test]
@@ -360,7 +364,7 @@ async fn tls_listener_serves_links() {
         SpiceError::Ok
     );
     display.auth(ticket()).await.unwrap();
-    expect_set_ack(&mut display).await;
+    expect_set_ack(&mut display, DISPLAY_WINDOW).await;
 }
 
 #[tokio::test]
@@ -660,11 +664,11 @@ async fn a_second_link_of_a_type_replaces_the_first() {
     let server = TestServer::start().await;
     let (_main, session) = server.open_main().await;
     let mut first = server.open(session, ChannelType::Display).await;
-    expect_set_ack(&mut first).await;
+    expect_set_ack(&mut first, DISPLAY_WINDOW).await;
     let mut inputs = server.open(session, ChannelType::Inputs).await;
 
     let mut second = server.open(session, ChannelType::Display).await;
-    expect_set_ack(&mut second).await;
+    expect_set_ack(&mut second, DISPLAY_WINDOW).await;
     first.expect_closed().await;
 
     // The new display channel stays, and nothing else was disturbed.

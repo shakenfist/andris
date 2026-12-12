@@ -527,6 +527,30 @@ display byte budget.*, *Verify phase 2 and prepare the landing.*
   creates: at 256 KiB the budget is below one lossless
   full-screen draw, so a full-redraw workload degenerates to one
   frame in flight at a time.
+- **Two things this plan did not anticipate, found in step 2d,
+  2026-12-13.** Neither is a departure from a decision; both are
+  gaps in the plan that the implementation walked into.
+  - **`scrub` needed the gate too.** The plan names the damage
+    frame, the refresh path and the stream's server-drop signal,
+    and says nothing about `Display::scrub`, which gates on
+    `may_send` alone. A periodic lossless re-read of the whole
+    desktop is exactly the bulk a budget exists to hold back on a
+    slow link, and left ungated it would have shown up in phase 4
+    as a periodic latency spike with no obvious cause. It is gated
+    now. Nothing is starved: the scrub tick comes round again, as
+    it already did when the ack window was full.
+  - **The byte gate needed a counter of its own.** The plan asked
+    for the gate and said nothing about observing it, so the first
+    implementation shipped a new blocking mechanism with nothing
+    counting it. That is the mistake phase 1 made -- its wait
+    counter was incomplete and its baseline understated the real
+    figure by a factor of 74, which is the only reason step 2a had
+    to re-measure. `budget_wait` now mirrors `window_wait` through
+    `stats.rs`, the summary line, `docs/running.md` and
+    `tools/parse-andris-session.py`, which is the path phase 4
+    reads figures through. The two counters are deliberately
+    separate: `window_wait` means the message ceiling's cost and
+    has to keep meaning it.
 - **One citation in this plan was wrong, corrected at source,
   2026-12-13.** Step 2e's brief cited `andris/tests/display.rs`
   `:259-318` as the pattern phase 1 added for the wait counter. That

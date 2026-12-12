@@ -6,6 +6,7 @@
 use std::time::Duration;
 
 use andris::platform::{DisplayGeometry, Frame, Rectangle, Size};
+use andris::server::display::BUDGET_ACK_WINDOW;
 use shakenfist_spice_compression::{JpegDecoder, JpegDecoderRsDecoder, decompress_spice_lz4};
 use shakenfist_spice_protocol::constants::{
     bitmap_flags, bitmap_fmt, clip_type, ropd, surface_fmt,
@@ -27,8 +28,12 @@ pub const INTERVAL: Duration = Duration::from_millis(20);
 /// frame intervals.
 pub const QUIET: Duration = Duration::from_millis(100);
 
-/// The ack window andris asks for.
-pub const WINDOW: u32 = 20;
+/// The ack window andris's display channel asks for. The servers here
+/// run with andris's own options, so a byte budget paces them, and a
+/// channel it paces asks the client to report often enough for the
+/// bytes in flight to be current rather than for the plain
+/// `ACK_WINDOW` the cursor channel asks for.
+pub const WINDOW: u32 = BUDGET_ACK_WINDOW;
 
 pub fn body<T: WireType>(message: &T) -> Vec<u8> {
     let mut out = Vec::new();

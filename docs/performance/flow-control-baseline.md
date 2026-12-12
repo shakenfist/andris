@@ -597,6 +597,59 @@ bounds a count, the link bills for bytes, and nothing in andris converts
 between the two. That is the quantity to design against, and these are
 the figures to beat.
 
+## Re-measurement with the complete counter, 2026-12-13
+
+Phase 1's figures above were taken with a counter that recorded only
+waits which *began before a frame*. The complete counter -- which moved
+into `ChannelConn::wait_for_room` and the `ACK` handler so that every
+call site is covered -- landed in `22e6df7` and `b923cbb`, after the
+matrix had run. Phase 2 re-measured two cells with it, built at
+`22c9f8d`, on the same rig at the same kerbside sha (`83cb949`), two
+repeats each:
+
+| Link | Activity | Window waits (count, ms) | Session s | Wait as % of session | Mean ms per episode | p50 ms |
+|---|---|---|---|---|---|---|
+| 80 ms / 10 Mbit | busy | 5, 2859 / 5, 2862 | 44.8, 40.5 | 6.4%, 7.1% | 572 | 105 |
+| 150 ms / 2 Mbit | busy | 80, 353137 / 80, 353247 | 380.6, 380.6 | 92.8%, 92.8% | 4414 | 6157 |
+
+**The counter is the only thing that moved.** Both cells reproduce the
+earlier keypress figures almost exactly -- 105 ms against 107, and
+6157 ms against 6139, with session lengths of 380.6 s against 380.9 s --
+so the link, the guest and the activity are all behaving as they did on
+2026-12-11. What changed is the measurement: on 150 ms / 2 Mbit busy the
+wait total goes from 4783 ms to 353137 ms, a factor of 74, and the
+episode count doubles from 40 to 80. On 80 ms / 10 Mbit busy it goes
+from 440 ms to 2859 ms, a factor of 6.5. Identical latency with a
+seventy-fold different wait figure is what isolates the counter as the
+variable rather than the run.
+
+**The wait is the display channel's alone, not a sum.**
+`Stats::window_wait` is one session-wide `Timing` and the counter lives
+in the generic `ChannelConn`, so display and cursor both record into it,
+and the total could in principle exceed the wall clock. It does not
+here: the proxy's `kerbside_proxy_ack_window_messages_total` ends the
+slow-cell session at 1614 messages for `display` and **2** for `cursor`.
+A twenty-message window cannot fill on two messages, so the cursor
+channel contributed no waits at all, and 92.8% is a true single-channel
+share of wall-clock time.
+
+**So the display channel spends 93% of a slow session waiting for the
+ack window**, in episodes averaging 4.4 seconds, with an ack lag of
+9.15 s. Two further figures corroborate it: andris's own `PING`/`PONG`
+measured 281-287 ms against a link shaped for 150 ms, the excess being
+queueing delay behind its own backlog, and `streams_created` is 0, which
+is the self-reinforcing loop the master plan describes -- spaced sends
+prevent the stream, and the absence of a stream keeps the sends spaced.
+
+**This refutes the "0% of the time" reading above, and the page's own
+caveat was right.** The proxy's
+`kerbside_proxy_ack_window_stalled_seconds_total` put the display
+channel at its threshold 0% of the time in all eight cells. That is
+because the proxy counts a message once it has read it off the backend
+leg, and it drains andris promptly, so it never observes the queue
+andris is holding. Where the two disagree, andris's counter is the one
+to believe.
+
 ## Found and not fixed
 
 Two things were noticed while reading these results and deliberately

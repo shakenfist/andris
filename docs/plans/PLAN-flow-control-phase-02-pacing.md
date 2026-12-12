@@ -391,7 +391,7 @@ not jump a queue the budget is holding back.
 | 2b | high | opus | none | Decide decision 1's gate against step 2a's figures and write the result into `docs/performance/flow-control-baseline.md` as a new dated section, and the verdict into `PLAN-flow-control.md`'s phase 2 section. The threshold is in decision 1 and is not to be renegotiated after seeing the number. If the gate does not open, the phase ends here: say so in both files, name what moves to phase 3, and stop. This step exists so that the gate is a commit, not a conversation. |
 | 2c | high | opus | none | Separate the ack window's two roles in `andris/src/server/channel.rs`. Add `MAX_UNACKED_MESSAGES: u64 = 41` and change `AckWindow::may_send` (`:263-265`) from `self.unacked <= 2 * u64::from(self.window)` to compare against it, so the ceiling no longer moves with `window`. Add `unacked_bytes: u64` and a `VecDeque<u32>` of per-message framed lengths: `sent()` (`:232-238`) takes the length and pushes it, `ack()` (`:255-260`) pops `window` entries and subtracts their sum. Add `unacked_bytes()` beside `unacked()` (`:598`). `ChannelConn::send` (`:321-348`) already has `message.len()`; pass it to `ack.sent()`. **Do not add the byte gate to `may_send` or to `wait_for_room` in this step** -- decision 6 puts the gate in the display loop, and a byte test inside `wait_for_room` would block mid-frame. Unit tests: the ceiling is 41 at window 20 and still 41 at window 4; `unacked_bytes` is exact across a send/ack sequence of mixed sizes; it returns to zero when every window is acked. |
 | 2d | high | opus | none | Add the budget and the per-frame gate. `--display-byte-budget BYTES` on `Args` in `andris/src/config.rs` (clap `#[arg(long, value_name = "BYTES")]`, pattern at `:140-256`), default 1 MiB, `0` means off. Thread it to the display channel. In `display.rs`, keep `let room = display.conn.may_send();` and add a byte test: a frame may start when `conn.unacked_bytes() + predicted <= budget`, where `predicted` is the previous frame's total framed bytes, held on `Display` and updated at the end of `frame()`; before the first frame `predicted` is 0, so the first frame always goes. Apply the same test to the refresh path (`:251`). When the budget is 0, the test is always true and `start_acks` asks for 20; when it is non-zero, `display.rs:185` asks for 4 (decision 5). `cursor.rs:56` stays at 20 unconditionally. Extend `stream_blocked` (`:241-246`) to fire when either gate suppressed a due frame, and rewrite the comment at `:241-243`, which currently names only the ack window. **Do not touch `updates/lossy.rs`.** |
-| 2e | high | opus | none | The test decision 6 and the definition of done both turn on: a large lossless draw and a small cursor-sized message no longer take the same share of the budget. Write it against `AckWindow` and against the display loop's gate, not against a live socket. Add an integration test in `andris/tests/display.rs` (pattern at `:259-318`, which phase 1 added for the wait counter) showing that with a 1 MiB budget, a frame whose previous frame was 900 KiB is held while one whose previous frame was 3 KiB is not, and that the held frame counts as a server drop when a stream is live and does not when none is. Also assert the cursor channel's behaviour is byte-for-byte what it is on `develop`: window 20, ceiling 41, no gate. |
+| 2e | high | opus | none | The test decision 6 and the definition of done both turn on: a large lossless draw and a small cursor-sized message no longer take the same share of the budget. Write it against `AckWindow` and against the display loop's gate, not against a live socket. Add an integration test in `andris/tests/display.rs` (pattern at `:269-321`, `a_wait_part_way_through_a_frame_is_recorded`, which phase 1 added for the wait counter) showing that with a 1 MiB budget, a frame whose previous frame was 900 KiB is held while one whose previous frame was 3 KiB is not, and that the held frame counts as a server drop when a stream is live and does not when none is. Also assert the cursor channel's behaviour is byte-for-byte what it is on `develop`: window 20, ceiling 41, no gate. |
 | 2f | medium | sonnet | none | Document it. `docs/running.md` gains `--display-byte-budget`: what it bounds, the 1 MiB default, that 0 restores the message-counted window, and that it also changes the display channel's `SET_ACK` window to 4. Add the sentence decision 5 asks for, on why andris asks for a smaller window where spice-server asks for a larger one on a slow link. Check whether ryll's `docs/spice-protocol.md` or kerbside's docs state andris's ack window as 20; if so, report it and do **not** edit another repository -- phase 4 carries the cross-repository documentation. `AGENTS.md` and `ARCHITECTURE.md` are almost certainly untouched: the component inventory does not change and no convention does. Say so rather than editing them. |
 | 2g | medium | sonnet | none | Verify and prepare the landing. `pre-commit run --all-files`, `make lint`, `make test`, all in Docker. Confirm andris emits no SPICE message type absent from ryll's `logging::message_names` -- this phase sends no new type, so the check is that `SET_ACK` is unchanged in kind. Run the `mutation-check` helper over step 2e's tests to prove they would catch the budget being removed. Report the source-size ratchet's verdict. Draft the pull request body closing #156. |
 
@@ -462,6 +462,34 @@ display byte budget.*, *Verify phase 2 and prepare the landing.*
   `stats.rs:738`'s dangling Prometheus comment is filed as its own
   issue.
 - Nothing the phase started is still running.
+
+## Execution notes
+
+- **Back brief answered, 2026-12-13 (AEDT).** Both gates cleared in
+  one pass. Step 2a's rig run approved for both cells as planned,
+  and this session was given permission to push the branch and open
+  the pull request when the phase is verified. Decision 1's gate at
+  step 2b is unchanged and still stops the run: the figures go to
+  the operator before step 2c starts.
+- **Step 2a's deliverable, clarified before it ran.** Row 2a tells
+  the sub-agent to *report* the figures, while the step's commit
+  subject is *Re-measure two cells with the complete counter.* The
+  two are reconciled by the management session writing the dated
+  section of
+  [the baseline](../performance/flow-control-baseline.md) from the
+  agent's report, so the agent measures and commits nothing, and
+  step 2b adds only the verdict against decision 1's threshold.
+  That keeps the measurement and the judgement in separate commits,
+  which was the intent of splitting the two rows.
+- **One citation in this plan was wrong, corrected at source,
+  2026-12-13.** Step 2e's brief cited `andris/tests/display.rs`
+  `:259-318` as the pattern phase 1 added for the wait counter. That
+  range straddles the end of
+  `while_acks_are_withheld_damage_merges_into_one_frame` (`:213-262`)
+  and most of the test actually wanted,
+  `a_wait_part_way_through_a_frame_is_recorded`, which is
+  `:269-321`. Found by checking the briefs' premises before sending
+  them rather than by the agent tripping over it.
 
 ## Back brief
 

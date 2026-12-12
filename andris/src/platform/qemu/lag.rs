@@ -185,9 +185,10 @@ impl Corroboration {
 /// guest andris cannot keep up with.
 #[derive(Debug)]
 pub(super) struct Lag {
-    /// The registration this record judges: the one [`Shared`] serves.
-    /// Only its copies count towards [`Lag::behind`]; a copy of any
-    /// other registration is [`Lag::stuck`]'s business.
+    /// The registration this record judges: the one
+    /// [`super::listener::Shared`] serves. Only its copies count towards
+    /// [`Lag::behind`]; a copy of any other registration is
+    /// [`Lag::stuck`]'s business.
     registration: Registration,
     /// When this record began: the registration it judges took over.
     /// Only copies started since count towards [`Lag::behind`], and the
@@ -334,8 +335,9 @@ mod tests {
     use super::super::REREGISTER_INTERVAL;
     use super::*;
 
-    /// The first registration of the listener, as [`Shared::serve_next`]
-    /// numbers them, and the two that replace it.
+    /// The first registration of the listener, as
+    /// [`super::listener::Shared::serve_next`] numbers them, and the two
+    /// that replace it.
     const FIRST: Registration = 1;
     const SECOND: Registration = 2;
     const THIRD: Registration = 3;

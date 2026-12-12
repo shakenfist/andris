@@ -247,7 +247,7 @@ pub fn looks_photographic(width: u32, height: u32, lz4_len: usize) -> bool {
 ///
 /// This is the classifier's signal, and it is asked of one [`TILE`],
 /// which is what [`JPEG_MIN_LZ4_PERCENT`] was measured on.
-pub fn compresses_poorly(width: u32, height: u32, lz4_len: usize) -> bool {
+pub(super) fn compresses_poorly(width: u32, height: u32, lz4_len: usize) -> bool {
     let raw_len = u64::from(width) * u64::from(height) * 4;
     (lz4_len as u64).saturating_mul(100) > raw_len * JPEG_MIN_LZ4_PERCENT
 }
@@ -260,7 +260,7 @@ pub fn compresses_poorly(width: u32, height: u32, lz4_len: usize) -> bool {
 /// clipped is under the area, but it is not sent on its own: it merges
 /// with the tiles beside it, and what that merge comes to is what this
 /// judges.
-pub fn big_enough_for_jpeg(width: u32, height: u32) -> bool {
+pub(super) fn big_enough_for_jpeg(width: u32, height: u32) -> bool {
     width.min(height) >= JPEG_MIN_SIDE && u64::from(width) * u64::from(height) >= JPEG_MIN_AREA
 }
 

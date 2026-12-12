@@ -65,13 +65,18 @@ pub struct Draw {
 /// where nothing lossless has redrawn it.
 ///
 /// Wide enough for quality 85 of this suite's synthetic photograph,
-/// whose grain is the hardest content the tests hold. The worst any
-/// lossy pixel of the suite differs is 16, in `tests/stream.rs` and
-/// `tests/multi_client.rs`, so this leaves three times that. Narrow
-/// enough that a JPEG of the wrong pixels, or of the right pixels at
-/// the wrong place, is a difference of the content rather than of the
-/// encoding and fails. Exactness is asserted of every other pixel, and
-/// of these too once their lossless refresh arrives.
+/// whose grain is the hardest content the tests hold. One test reaches
+/// an assertion with a lossy pixel: `tests/stream.rs`'s
+/// `a_resize_ends_every_stream_before_the_surface`, whose replacement
+/// surface is drawn while the photograph is still on the desktop and is
+/// never refreshed before the assertion. Over ten runs the worst
+/// channel there was 15 to 20 -- it varies with how much of the
+/// photograph one frame carried -- so this leaves over twice the
+/// largest. Narrow enough that a JPEG of the wrong pixels, or of the
+/// right pixels at the wrong place, is a difference of the content
+/// rather than of the encoding and fails. Exactness is asserted of
+/// every other pixel, and of these too once their lossless refresh
+/// arrives.
 const JPEG_TOLERANCE: u8 = 48;
 
 impl Screen {
@@ -101,6 +106,38 @@ impl Screen {
             self.lossy[at..at + width].fill(lossy);
             let src = &draw.rgba[row * width * 4..(row + 1) * width * 4];
             self.rgba[at * 4..(at + width) * 4].copy_from_slice(src);
+        }
+    }
+
+    /// Put a stream frame's `rgba` at `dest`, as opaque pixels: the
+    /// `(dest.right - dest.left) * (dest.bottom - dest.top)` pixels a
+    /// stream's decoder produced, four bytes each, of which the alpha is
+    /// the codec's and is replaced.
+    ///
+    /// The box stops being lossy, because [`Screen::lossy`] is about a
+    /// JPEG's approximation and these pixels are no longer a JPEG's.
+    /// How closely a codec's output matches is the stream tests' own
+    /// question, which they ask of the stream's area directly rather
+    /// than through [`Screen::assert_shows`]; what that then asks of
+    /// these pixels is the exactness the lossless refresh after the
+    /// stream ends has to restore.
+    pub fn apply_stream_frame(&mut self, dest: Rect, rgba: &[u8]) {
+        let left = dest.left as usize;
+        let width = (dest.right - dest.left) as usize;
+        for (row, y) in (dest.top..dest.bottom).enumerate() {
+            let at = y as usize * self.width as usize + left;
+            self.lossy[at..at + width].fill(false);
+            let src = rgba[row * width * 4..(row + 1) * width * 4]
+                .as_chunks::<4>()
+                .0;
+            for (to, from) in self.rgba[at * 4..(at + width) * 4]
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
+                .zip(src)
+            {
+                *to = [from[0], from[1], from[2], 255];
+            }
         }
     }
 

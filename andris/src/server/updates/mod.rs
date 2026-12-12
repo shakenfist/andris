@@ -77,7 +77,7 @@ use anyhow::{Context, Result, bail, ensure};
 
 pub use encode::{
     EncodeOptions, Encoding, JPEG_MAX_PERCENT, JPEG_MIN_AREA, JPEG_MIN_LZ4_PERCENT, JPEG_MIN_SIDE,
-    JpegQuality, SURFACE_ID, big_enough_for_jpeg, compresses_poorly, looks_photographic,
+    JpegQuality, SURFACE_ID, looks_photographic,
 };
 use encode::{encode_draw, parts, split};
 pub use heat::{Candidate, Choice, HOT_FRAMES, HeatMap, choose};

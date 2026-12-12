@@ -257,9 +257,10 @@ because of a process that is not andris, and that none of andris's own
 limits reach.
 
 So andris watches how much of its time the listener spends copying.
-When copies fill 98% of the last two seconds, or one copy has been
-running for a second, it registers a fresh listener and drops the old
-connection, which is what makes qemu let go of what it had queued:
+When copies fill 98% of the last two seconds for two windows running,
+or one copy has been running for a second, it registers a fresh
+listener and drops the old connection, which is what makes qemu let go
+of what it had queued:
 
 ```
 WARN  andris is not keeping up with qemu's display updates
@@ -316,9 +317,9 @@ Three things worth knowing if you see the warning:
   rather than merely queued until the stall ends. It points at
   something holding andris up -- a lock, or a host that keeps
   descheduling it -- rather than at a slow screen. A copy that is still
-  stuck after the re-registration is
-  not re-registered for again, since the next listener would wait on
-  the same thing, but andris says so every ten seconds until it ends:
+  stuck after the re-registration is not re-registered for again, since
+  the next listener would wait on the same thing, but andris says so
+  every ten seconds until it ends:
 
   ```
   WARN  andris's display listener is still stuck in one copy, after

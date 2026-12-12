@@ -31,6 +31,12 @@ small change reaches ryll as a few small updates, not a full-screen one. It
 is clear of the centre pixel the frame check reads. The paint is done before
 the keysym is printed, so a printed 'x' means the paint request was sent.
 
+The key 'y' flips a second square (TOGGLE_X, TOGGLE_Y) between two colours,
+the first press painting TOGGLE_COLOURS[0]. Unlike 'x', which paints the
+same colour however often it is pressed, each press of 'y' changes what is
+on the screen, so a client that sees the square change has been sent a
+frame since the press, whatever else has pressed it before.
+
 The colour is the screenshot oracle in scripts/e2e-drive.py, which imports
 COLOUR from here: a centre pixel of that colour proves a frame of this
 window reached ryll. The keysym names are the key oracle, and are compared
@@ -65,6 +71,11 @@ SQUARE_X = 128
 SQUARE_Y = 128
 SQUARE_SIZE = 64
 SQUARE_COLOUR = (0xC8, 0x30, 0x90)
+TOGGLE_KEY = 'y'
+TOGGLE_X = 256
+TOGGLE_Y = 128
+TOGGLE_SIZE = 64
+TOGGLE_COLOURS = ((0x30, 0x90, 0xE0), (0xE0, 0xD0, 0x30))
 
 
 def keysym_names():
@@ -128,6 +139,9 @@ def main():
     window.map()
 
     square_gc = window.create_gc(foreground=square_pixel)
+    toggle_gcs = [window.create_gc(foreground=colormap.alloc_color(*(c * 257 for c in colour)).pixel)
+                  for colour in TOGGLE_COLOURS]
+    toggled = 0
     names = keysym_names()
     ready = False
     while True:
@@ -151,6 +165,10 @@ def main():
             name = names.get(keysym, f'keysym-0x{keysym:x}')
             if name == SQUARE_KEY:
                 window.fill_rectangle(square_gc, SQUARE_X, SQUARE_Y, SQUARE_SIZE, SQUARE_SIZE)
+                d.flush()
+            elif name == TOGGLE_KEY:
+                window.fill_rectangle(toggle_gcs[toggled % 2], TOGGLE_X, TOGGLE_Y, TOGGLE_SIZE, TOGGLE_SIZE)
+                toggled += 1
                 d.flush()
             print(detail(d, names, event) if args.detail else name, flush=True)
 

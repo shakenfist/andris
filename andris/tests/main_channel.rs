@@ -292,6 +292,34 @@ async fn the_first_channel_the_client_closes_is_logged() {
     );
 }
 
+/// A session's last line counts the sessions live when it is written,
+/// and that includes the session that is ending: its summary is written
+/// before the registry is told it has ended. So with two clients the
+/// first to leave reports two, and the one left reports one, never zero.
+#[tokio::test]
+async fn a_session_ending_counts_itself_among_the_live_clients() {
+    let logs = Logs::default();
+    let _guard = logs.capture();
+    let server = TestServer::start_with_max_clients(2).await;
+    let (first, first_id) = server.open_new_main().await;
+    let (second, second_id) = server.open_new_main().await;
+    assert_eq!(server.live_ids(), vec![first_id, second_id]);
+
+    drop(second);
+    wait_until("the second client's session ends", || {
+        server.live_ids() == vec![first_id]
+    })
+    .await;
+    let summary = logs.line("session ends after");
+    assert!(summary.contains("clients 2"), "{summary}");
+
+    drop(first);
+    server.wait_for_no_session().await;
+    // The only line that now counts one is the last session's own.
+    let summary = logs.line("clients 1");
+    assert!(summary.contains("session ends after"), "{summary}");
+}
+
 /// An error that closes a channel after another has closed is usually a
 /// knock-on effect, so it stays below the default log level, and the
 /// session's last line still names the first.

@@ -72,6 +72,18 @@ once a frame has arrived, ryll's `stats` have no `playback` object at any
 poll for NO_AUDIO_SPELL: ryll was offered no playback channel. scripts/e2e.sh
 also checks ryll's log for no playback link.
 
+With --shared PHASE, for one of two ryll clients holding the desktop at once
+(scripts/e2e.sh runs one driver per client), it checks only that phase, once
+a frame has arrived:
+  frames      nothing more: the surface and the keylogger's colour at its
+              centre are what the phase asserts;
+  resize      asking for a smaller size is refused: ryll's log shows a
+              refused reply and the server's notice that the size is fixed,
+              and ryll's surface keeps its size;
+  toggle      the keylogger's toggled square, pressed with ryll's
+              `send_key`, changes colour on this client's surface within
+              CHANGE_BOUND: a frame reached it after the other client left.
+
 With --kerbside, for a ryll connected through kerbside's proxy rather than
 straight to andris (scripts/e2e-kerbside.sh), it runs only the checks whose
 messages cross every channel kerbside relays: surface, frame, keys,
@@ -165,6 +177,9 @@ KEYS = ((0x1E, 'a'), (0xE04B, 'Left'))
 
 # The key that makes the keylogger repaint its square: set-1 'x'.
 SQUARE_SCANCODE = 0x2D
+
+# The key that makes the keylogger flip its toggled square: set-1 'y'.
+TOGGLE_SCANCODE = 0x15
 
 # The video's window, whose left edge and top are 64-aligned, so that the
 # tiles the video changes end where the text area's begin: andris's stream
@@ -791,6 +806,55 @@ def check_resize(control, start_size, andris_log, ryll_log, watch):
         f'({refusal_reason(lines[0])}); the surface stayed {start_size[0]}x{start_size[1]}')
 
 
+# -- two clients
+
+
+# Ryll's log of a main-channel NOTIFY, as the warning it is.
+NOTIFIED = re.compile(r'main: server notify \(warn\): .*size is fixed')
+
+
+def check_shared_resize(control, start_size, ryll_log, watch):
+    """With another client connected, a smaller size is refused, and ryll is told why."""
+    smaller = (start_size[0] * 3 // 4 // 8 * 8, start_size[1] * 3 // 4 // 8 * 8)
+    before = refusals(ryll_log)
+    request_size(control, smaller)
+    wait_refused(ryll_log, before, watch)
+    deadline = time.monotonic() + RESIZE_BOUND
+    while not log_lines(ryll_log, NOTIFIED.pattern):
+        watch.check()
+        if time.monotonic() >= deadline:
+            raise Failure(f'ryll was not told that the size is fixed within {RESIZE_BOUND:.0f} s')
+        time.sleep(POLL)
+    control.pump(QUIET)
+    now = surface_size(control)
+    if now != start_size:
+        raise Failure(f'after the refused resize to {smaller[0]}x{smaller[1]}, ryll\'s surface is '
+                      f'{now[0]}x{now[1]}, not {start_size[0]}x{start_size[1]}')
+    log(f'shared resize: {smaller[0]}x{smaller[1]} refused and ryll was told the size is fixed; '
+        f'the surface stayed {start_size[0]}x{start_size[1]}')
+
+
+def check_toggle(control, surface_id, keylogger, watch):
+    """Pressing the toggle key changes the toggled square on this client's surface."""
+    x = keylogger.TOGGLE_X + keylogger.TOGGLE_SIZE // 2
+    y = keylogger.TOGGLE_Y + keylogger.TOGGLE_SIZE // 2
+    before = pixel_at(control, surface_id, x, y)
+    control.call('send_key', {'scancode': TOGGLE_SCANCODE, 'state': 'press'})
+    start = time.monotonic()
+    pixel = before
+    while time.monotonic() - start < CHANGE_BOUND:
+        pixel = pixel_at(control, surface_id, x, y)
+        if pixel != before:
+            break
+        watch.check()
+        control.pump(0.05)
+    else:
+        raise Failure(f'pixel ({x},{y}) stayed #{bytes(before).hex()} for {CHANGE_BOUND:.0f} s after the toggle key')
+    if pixel not in keylogger.TOGGLE_COLOURS:
+        raise Failure(f'pixel ({x},{y}) became #{bytes(pixel).hex()}, which is not a toggle colour')
+    log(f'shared toggle: the square changed to #{bytes(pixel).hex()} after {time.monotonic() - start:.2f} s')
+
+
 # -- the video
 
 
@@ -1188,13 +1252,15 @@ def main():
                         help='for a ryll started with --no-h264: check only that the video never streams')
     parser.add_argument('--no-audio', action='store_true',
                         help='for an andris started with --no-audio: check only that ryll has no playback channel')
+    parser.add_argument('--shared', choices=('frames', 'resize', 'toggle'),
+                        help='for one of two ryll clients holding the desktop: check only this phase')
     parser.add_argument('--kerbside', action='store_true',
                         help='for a ryll connected through kerbside: skip the idle, small-change and resize checks')
     parser.add_argument('--watch', action='append', default=[], metavar='NAME=PID',
                         help='a process that must stay up; fail at once if it exits (repeatable)')
     args = parser.parse_args()
-    if not (args.no_stream or args.no_audio) and not args.keylog:
-        parser.error('--keylog is required unless --no-stream or --no-audio')
+    if not (args.no_stream or args.no_audio or args.shared) and not args.keylog:
+        parser.error('--keylog is required unless --no-stream, --no-audio or --shared')
     watch = Watch(args.watch)
 
     keylogger = keylogger_module()
@@ -1205,6 +1271,13 @@ def main():
         control = connect(args.socket, deadline, watch)
         surface = wait_surface(control, deadline, args.width, args.height, watch)
         wait_frame(control, surface['surface_id'], colour, watch)
+        if args.shared == 'resize':
+            check_shared_resize(control, (args.width, args.height), args.ryll_log, watch)
+        elif args.shared == 'toggle':
+            check_toggle(control, surface['surface_id'], keylogger, watch)
+        if args.shared:
+            log('PASS')
+            return 0
         if args.no_stream:
             check_no_stream(control, args.display, args.work, watch)
             log('PASS')

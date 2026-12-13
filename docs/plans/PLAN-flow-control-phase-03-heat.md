@@ -171,14 +171,37 @@ pausable-time tests. Neither cost is necessary.
 
 Read tokio's clock (`time/clock.rs`, tokio 1.54.1 as locked):
 `Instant::now()` returns `Instant::from_std(std::time::Instant::
-now())` unless something in the process has paused the clock, and
-on a thread with no runtime it falls back to the same value even
-when something has. So `tokio::time::Instant::now()` called from
-qemu's D-Bus handler or X11's damage thread cannot panic, and in
-production it is the monotonic clock with a wrapper. `heat.rs:42`
-keeps `use tokio::time::Instant`, and all of its existing tests
-keep working, because they pass instants in explicitly rather than
-reading a clock.
+now())` while `DID_PAUSE_CLOCK` is false, and otherwise asks
+`with_clock`, which calls `Handle::try_current()` and takes the
+same `std` value when that comes back missing-context -- which is
+what a thread with no runtime gets. So in production, where
+nothing pauses the clock, a stamp from qemu's D-Bus handler or
+X11's damage thread is the monotonic clock with a wrapper.
+`heat.rs:42` keeps `use tokio::time::Instant`.
+
+Three details matter more than the headline, and each was checked
+rather than assumed:
+
+- **`heat.rs`'s own tests never read a clock.** They take one
+  `Instant::now()` and then do arithmetic on it -- `last + FRAME`,
+  `last + HOT_MAX_GAP` -- so they are independent of which clock
+  is in force, and they keep working whatever happens above them.
+  The master plan's fear for "the pausable-time tests" was aimed
+  at tests that do not exist in that form.
+- **`DID_PAUSE_CLOCK` is process-global.** Sixteen unit tests in
+  the library binary use `#[tokio::test(start_paused = true)]`, so
+  once any of them has run, every later `Instant::now()` in that
+  binary takes the `with_clock` path. The fallback is therefore
+  live in the test binary, not a theoretical branch, which is
+  precisely why the hazard below is worth a definition-of-done
+  item.
+- **One path does panic**, and it is not reachable in normal
+  operation: `with_clock` panics when `Handle::try_current()` fails
+  for a reason other than missing context, which is a thread whose
+  thread-locals have already been destroyed. A stamp taken while a
+  damage thread is being torn down could hit it. Both backends stamp
+  from threads that are live and serving, so this is recorded as a
+  known edge rather than guarded against.
 
 The hazard is confined to tests, and it is a quiet one: a test
 that pauses time and then drives damage from a real thread gets
@@ -285,6 +308,7 @@ step reports the failure text.
 | 3d | high | opus | none | Make qemu diff. In `andris/src/platform/qemu/framebuffer.rs`, `copy` (`:230`) converts pixel format row by row into `self.data`; have it also report which tiles actually changed, comparing the converted bytes against what they overwrite. A reusable scratch buffer on the `Framebuffer` is acceptable; a second pass over the whole rectangle is not. `update_from_patch` (`:213`) keeps returning the clipped rectangle for capture, unchanged. Wire the changed tiles through `Shared::update` (`platform/qemu/listener.rs:383-403`), whose damage call is at `:399-402`, to 3b's new hub method. Correctness matters more than elegance here: a diff that misses a change loses a stream, and one that invents a change invents a stream. Test with an update whose pixels are identical to the screen's, which must report no change. |
 | 3e | medium | sonnet | none | Wire X11. `report` (`andris/src/platform/x11/damage.rs:101-105`) calls `hub.damage(&batch.damaged)` at `:104`; have it also record those same rectangles as changes through 3b's new hub method, stamped at that point. X11 does not diff -- read decision 1 for why, and say so in a comment at the call site, because a reader who has seen qemu's diff will wonder. The thread is not tokio's, which decision 3 explains is safe. Do not touch `platform/x11/capture.rs`. Extend the existing test around `damage.rs:266-274`. |
 | 3f | high | opus | none | Drain and make 3a pass. In `andris/src/server/display.rs` (1362 lines, 138 under the ratchet), drain the subscription's stamped changes and feed each to 3c's entry point, with its own stamp and in order, before `detect()` runs at `:999`. Read decision 5: one batch recorded under a single `now` reproduces the bug this phase exists to fix, so the per-entry stamping is the point. Do not change `frame()`'s photographic region (`:805-809`) or the send gate (`:300-310`). 3a must now pass; report its output. Then run the whole suite and report any test whose expectations the new change rate alters, with your judgement on whether each is a real regression or a test that encoded the old behaviour. |
+| 3h | medium | sonnet | none | Run one cell on kerbside's shaped-link rig and record what it shows. The cell is 150 ms / 2 Mbit busy, whose before-figure is `streams_created` 0 (`docs/performance/flow-control-baseline.md:650`). The runbook is a section of that same file -- there is no separate runbook page. Mirror phase 2's step 2a invocation, which was `PROFILES='150:2' ACTIVITIES='busy:30:3' CONFIGS='relay:0:0'` with two repeats, and record the andris, kerbside and qemu versions as that step did. Report `streams_created` before and after, and the keypress latencies beside it so a reader can see whether the stream helped or merely started. Append the cell to `docs/performance/flow-control-baseline.md` in the style of its existing sections. Do not change code. |
 | 3g | medium | sonnet | none | Verify and prepare the landing. `pre-commit run --all-files`, `make lint`, `make test`, and the `mutation-check` helper over 3c's inheritance rule and 3d's diff -- break each and prove a test fails. Document the behaviour change in `docs/` where a user would look for it: streams can now start on a link too slow to have started one before, and the two backends count change differently. Do not add plan phase or decision citations to code or docs. Draft the PR body, noting that #155 is closed by it. Do not file anything or open anything. |
 
 Steps run in sequence: all of them write to one worktree, and 3f
@@ -345,6 +369,22 @@ that changed, the date with its timezone, and CI results.
 
 - 2026-12-14 AEDT: phase planned. Mikal chose both backends over
   qemu alone (decision 1).
+- 2026-12-14 AEDT: back brief answered. Mikal asked for the
+  implementation to run now rather than waiting for the release,
+  which answers the back brief's second point; he confirmed the
+  rig run and asked for the branch to be pushed and the pull
+  request opened when the work is done.
+- 2026-12-14 AEDT: the plan as first written had a definition-of-
+  done item -- a phase 1 cell where a stream now starts -- that no
+  step performed. Added as step 3h, after 3f, on Mikal's go-ahead.
+- 2026-12-14 AEDT: decision 3 overclaimed that a stamp taken off a
+  tokio runtime "cannot panic". Reading `with_clock` shows one
+  panic path, on a thread whose thread-locals have been destroyed.
+  Corrected at source before any step ran, together with two
+  details that sharpen the decision rather than change it: heat's
+  own tests do instant arithmetic instead of reading a clock, and
+  `DID_PAUSE_CLOCK` is process-global, so the fallback path is
+  live in the library test binary.
 
 ## Back brief
 

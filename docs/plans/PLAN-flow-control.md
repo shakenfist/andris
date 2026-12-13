@@ -313,7 +313,9 @@ commitment of this plan.
    something in the process has paused time, and falls back to
    the same value on a thread with no runtime even when something
    has, so a stamp taken on qemu's D-Bus handler or X11's damage
-   thread cannot panic and is the monotonic clock in production.
+   thread is the monotonic clock in production. One panic path
+   survives and is not reachable in normal operation: a thread
+   whose thread-locals have already been destroyed.
    `heat.rs` keeps its clock and every pausable-time test it has.
    What the fallback does cost is a test that pauses time and
    then stamps from a thread that is not tokio's: it would mix

@@ -14,8 +14,10 @@ mod support;
 
 use std::time::Duration;
 
+use andris::config::DEFAULT_DISPLAY_BYTE_BUDGET;
 use andris::platform::CursorShape;
 use andris::platform::synthetic::default_cursor;
+use andris::server::channel::MAX_UNACKED_MESSAGES;
 use shakenfist_spice_protocol::constants::{cursor_flags, cursor_type};
 use shakenfist_spice_protocol::messages::{
     AckSync, CursorInit, CursorInitHead, CursorSet, CursorSetHead, SetAck, SpiceCursor, WireType,
@@ -208,16 +210,16 @@ async fn an_oversized_initial_shape_is_sent_as_none() {
 }
 
 #[tokio::test]
-async fn nothing_is_sent_beyond_twice_the_ack_window_until_acks_arrive() {
+async fn nothing_is_sent_beyond_the_message_ceiling_until_acks_arrive() {
     let server = TestServer::start().await;
     let (_main, mut cursor) = open_cursor(&server).await;
     expect_init(&mut cursor, true).await;
     // SET_ACK and INIT.
-    let mut unacked = 2;
+    let mut unacked: u32 = 2;
 
-    let limit = 2 * WINDOW + 1;
+    // Until as many messages are unacknowledged as the ceiling allows.
     let mut colour = 0xFF00_0000;
-    while unacked < limit {
+    while u64::from(unacked) < MAX_UNACKED_MESSAGES {
         colour += 1;
         let shape = solid(2, 2, colour);
         server.platform.set_cursor(Some(shape.clone()));
@@ -225,7 +227,7 @@ async fn nothing_is_sent_beyond_twice_the_ack_window_until_acks_arrive() {
         unacked += 1;
     }
 
-    // Two more changes while the window is full: the server holds back.
+    // Two more changes with the ceiling reached: the server holds back.
     server.platform.set_cursor(Some(solid(2, 2, 0xFF12_3456)));
     expect_quiet(&mut cursor).await;
     let latest = solid(4, 4, 0xFF65_4321);
@@ -239,6 +241,54 @@ async fn nothing_is_sent_beyond_twice_the_ack_window_until_acks_arrive() {
     cursor.send(cursor_client::ACK, &[]).await;
     assert_eq!(expect_set(&mut cursor, true).await, Some(latest));
     expect_quiet(&mut cursor).await;
+}
+
+/// The cursor channel is paced by its message window alone. Its window
+/// is the plain one, its ceiling is what that window used to give, and
+/// no byte budget counts what its messages carry: shapes of 64 KiB each
+/// fill the window by count exactly as 2 KiB ones do, megabytes past
+/// the budget the display channel is held to, and only an `ACK` lets
+/// another through.
+#[tokio::test]
+async fn the_cursor_window_fills_by_message_count_whatever_the_shapes_cost() {
+    assert_eq!(
+        MAX_UNACKED_MESSAGES,
+        u64::from(2 * WINDOW + 1),
+        "the ceiling is what the window the cursor channel asks for once gave"
+    );
+    let server = TestServer::start().await;
+    let (_main, mut cursor) = open_cursor(&server).await;
+    expect_init(&mut cursor, true).await;
+    // SET_ACK and INIT.
+    let mut unacked: u32 = 2;
+
+    // Until as many messages are unacknowledged as the ceiling allows,
+    // each carrying 64 KiB of cursor.
+    let mut colour = 0xFF00_0000;
+    while u64::from(unacked) < MAX_UNACKED_MESSAGES {
+        colour += 1;
+        let shape = solid(128, 128, colour);
+        server.platform.set_cursor(Some(shape.clone()));
+        assert_eq!(expect_set(&mut cursor, true).await, Some(shape));
+        unacked += 1;
+    }
+    let sent = server.handle.session().unwrap().stats().cursor_bytes;
+    assert!(
+        sent > 8 * DEFAULT_DISPLAY_BYTE_BUDGET,
+        "{sent} bytes unacknowledged, which is not far enough past a budget \
+         to show that none applies"
+    );
+
+    // A further change waits, and one window acknowledged sends it: the
+    // count stopped the channel, not the bytes.
+    let latest = solid(128, 128, 0xFF65_4321);
+    server.platform.set_cursor(Some(latest.clone()));
+    expect_quiet(&mut cursor).await;
+    cursor
+        .send(cursor_client::ACK_SYNC, &body(&AckSync { generation: 1 }))
+        .await;
+    cursor.send(cursor_client::ACK, &[]).await;
+    assert_eq!(expect_set(&mut cursor, true).await, Some(latest));
 }
 
 /// The cursor channel reads what the client sends and ignores it: the

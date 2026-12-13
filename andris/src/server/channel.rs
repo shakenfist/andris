@@ -37,6 +37,12 @@ use crate::platform::Platform;
 /// The ack window display and cursor ask for, as spice-server does.
 pub const ACK_WINDOW: u32 = 20;
 
+/// The most messages a channel may have unacknowledged, whatever ack
+/// window it asked for. The window says how often the client reports;
+/// this says how far ahead of those reports andris will run, so that a
+/// channel can choose the two separately.
+pub const MAX_UNACKED_MESSAGES: u64 = 41;
+
 /// How long one message may take to write before the channel is given
 /// up as stalled.
 pub const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -215,6 +221,13 @@ pub struct AckWindow {
     /// When each message that completed a window was sent, for the
     /// `ACK`s still to come.
     window_ends: VecDeque<Instant>,
+    /// The framed length of every message sent and not yet
+    /// acknowledged, oldest first, so that an `ACK` retires the bytes
+    /// of the window it acknowledges rather than an average of them.
+    unacked_lengths: VecDeque<u32>,
+    /// The sum of [`AckWindow::unacked_lengths`]: the bytes andris has
+    /// written that the client has not reported receiving.
+    unacked_bytes: u64,
 }
 
 impl AckWindow {
@@ -226,12 +239,17 @@ impl AckWindow {
             unacked: 0,
             total_sent: 0,
             window_ends: VecDeque::new(),
+            unacked_lengths: VecDeque::new(),
+            unacked_bytes: 0,
         }
     }
 
-    fn sent(&mut self) {
+    /// Account for a message of `bytes` framed length.
+    fn sent(&mut self, bytes: u32) {
         self.unacked = self.unacked.saturating_add(1);
         self.total_sent = self.total_sent.saturating_add(1);
+        self.unacked_lengths.push_back(bytes);
+        self.unacked_bytes = self.unacked_bytes.saturating_add(u64::from(bytes));
         if self.window != 0 && self.total_sent.is_multiple_of(u64::from(self.window)) {
             self.window_ends.push_back(Instant::now());
         }
@@ -256,12 +274,31 @@ impl AckWindow {
             return None;
         }
         self.unacked = self.unacked.saturating_sub(u64::from(self.window));
+        // One `ACK` retires one window of messages, or everything
+        // outstanding if more `ACK`s arrive than windows were sent, so
+        // that the lengths left are exactly the messages still counted
+        // in `unacked`. A window of zero acknowledges nothing and
+        // retires nothing.
+        let retired = usize::try_from(self.window)
+            .unwrap_or(usize::MAX)
+            .min(self.unacked_lengths.len());
+        let bytes: u64 = self.unacked_lengths.drain(..retired).map(u64::from).sum();
+        self.unacked_bytes = self.unacked_bytes.saturating_sub(bytes);
         self.window_ends.pop_front().map(|sent| sent.elapsed())
     }
 
-    /// False while more than twice the window is unacknowledged.
+    /// False once [`MAX_UNACKED_MESSAGES`] are unacknowledged.
     fn may_send(&self) -> bool {
-        self.unacked <= 2 * u64::from(self.window)
+        self.unacked < MAX_UNACKED_MESSAGES
+    }
+
+    /// Whether an `ACK` is still owed: whether a whole window has been
+    /// sent, and synced, without the `ACK` for it having arrived. False
+    /// means nothing the channel has already sent can retire, so a
+    /// caller pacing itself on what is outstanding has to send rather
+    /// than wait.
+    fn ack_owed(&self) -> bool {
+        self.synced && self.window != 0 && self.unacked >= u64::from(self.window)
     }
 }
 
@@ -299,6 +336,19 @@ pub struct ChannelConn<O: ServerOpcode> {
     /// round resumed, stays one episode instead of losing the time
     /// already waited.
     waiting_since: Option<Instant>,
+    /// When the wait in progress for a handler's own pacing began, if
+    /// there is one, as `waiting_since` holds the ack window's. Held
+    /// here for the same reason, and ended by
+    /// [`ChannelConn::budget_wait_over`] rather than by an `ACK`,
+    /// because what the handler waits for is the handler's own.
+    budget_since: Option<Instant>,
+    /// The framed bytes of every message sent on this channel, from
+    /// which a handler sizes a run of its own messages: the display
+    /// loop takes the difference across a frame.
+    sent_bytes: u64,
+    /// How many `ACK`s the client has sent, so that a handler waiting
+    /// for one can tell it has arrived.
+    acks: u64,
     session: Arc<Session>,
     closed: bool,
     ignored: HashSet<u16>,
@@ -313,6 +363,9 @@ impl<O: ServerOpcode> ChannelConn<O> {
             pending: VecDeque::new(),
             ack: None,
             waiting_since: None,
+            budget_since: None,
+            sent_bytes: 0,
+            acks: 0,
             session,
             closed: false,
             ignored: HashSet::new(),
@@ -339,11 +392,11 @@ impl<O: ServerOpcode> ChannelConn<O> {
         .with_context(|| format!("writing {op:?} timed out"))?
         .with_context(|| format!("writing {op:?}"))?;
         if let Some(ack) = &mut self.ack {
-            ack.sent();
+            ack.sent(u32::try_from(message.len()).unwrap_or(u32::MAX));
         }
-        self.session
-            .counters()
-            .bytes_sent(O::CHANNEL, message.len() as u64);
+        let framed = message.len() as u64;
+        self.sent_bytes = self.sent_bytes.saturating_add(framed);
+        self.session.counters().bytes_sent(O::CHANNEL, framed);
         Ok(())
     }
 
@@ -440,6 +493,13 @@ impl<O: ServerOpcode> ChannelConn<O> {
         !self.pending.is_empty() || !self.buf.is_empty()
     }
 
+    /// The framed bytes of everything sent on this channel so far,
+    /// headers included. It only ever grows, so a handler measures what
+    /// a run of its own messages cost by the difference across it.
+    pub fn sent_bytes(&self) -> u64 {
+        self.sent_bytes
+    }
+
     /// The session this channel belongs to.
     pub fn session(&self) -> &Arc<Session> {
         &self.session
@@ -531,6 +591,7 @@ impl<O: ServerOpcode> ChannelConn<O> {
                 Ok(Common::Handled)
             }
             main_client::ACK => {
+                self.acks = self.acks.saturating_add(1);
                 if let Some(lag) = self.ack.as_mut().and_then(AckWindow::ack) {
                     self.session.counters().ack_lag(lag);
                 }
@@ -584,12 +645,13 @@ impl<O: AckedOpcode> ChannelConn<O> {
         // wait in progress is over without an `ACK` and is not charged to
         // the new window.
         self.waiting_since = None;
+        self.budget_since = None;
         self.send_msg(O::SET_ACK, &SetAck { generation, window })
             .await
     }
 
-    /// False while more than twice the ack window is unacknowledged.
-    /// Always true before [`ChannelConn::start_acks`].
+    /// False once [`MAX_UNACKED_MESSAGES`] are unacknowledged. Always
+    /// true before [`ChannelConn::start_acks`].
     pub fn may_send(&self) -> bool {
         self.ack.as_ref().is_none_or(AckWindow::may_send)
     }
@@ -597,6 +659,25 @@ impl<O: AckedOpcode> ChannelConn<O> {
     /// The messages sent and not yet acknowledged.
     pub fn unacked(&self) -> u64 {
         self.ack.as_ref().map_or(0, |ack| ack.unacked)
+    }
+
+    /// The framed bytes of the messages sent and not yet acknowledged.
+    /// Zero before [`ChannelConn::start_acks`].
+    pub fn unacked_bytes(&self) -> u64 {
+        self.ack.as_ref().map_or(0, |ack| ack.unacked_bytes)
+    }
+
+    /// Whether the client owes an `ACK`: whether a whole window has
+    /// gone out, and been synced, with its `ACK` still to come. False
+    /// before [`ChannelConn::start_acks`].
+    ///
+    /// A client earns an `ACK` only by receiving a whole window, so a
+    /// handler that pauses while nothing is owed will see nothing
+    /// retire until it sends again. Anything pacing itself on what is
+    /// outstanding has to let a message through in that state, and must
+    /// not wait with [`ChannelConn::wait_for_ack`].
+    pub fn ack_owed(&self) -> bool {
+        self.ack.as_ref().is_some_and(AckWindow::ack_owed)
     }
 
     /// Read from the client until [`ChannelConn::may_send`] is true.
@@ -625,23 +706,96 @@ impl<O: AckedOpcode> ChannelConn<O> {
     pub async fn wait_for_room(&mut self) -> Result<()> {
         while !self.may_send() {
             self.waiting_since.get_or_insert_with(Instant::now);
-            match self.next_event().await? {
-                Event::Channel(message) => {
-                    if self.pending.len() >= MAX_PENDING {
-                        bail!(
-                            "the client sent more than {MAX_PENDING} {} messages while \
-                             withholding ACKs",
-                            O::CHANNEL.name()
-                        );
-                    }
-                    self.pending.push_back(message);
+            self.read_while_waiting().await?;
+        }
+        Ok(())
+    }
+
+    /// Read the client until another `ACK` arrives, for a handler that
+    /// paces itself on [`ChannelConn::unacked_bytes`] and so wakes when
+    /// bytes retire rather than when the window has room for another
+    /// message. Channel messages that arrive meanwhile are kept, as
+    /// [`ChannelConn::wait_for_room`] keeps them.
+    ///
+    /// Only call it while [`ChannelConn::ack_owed`]: an `ACK` nothing
+    /// has earned never comes, and this would wait for the whole
+    /// session.
+    ///
+    /// The wait is not marked here. A handler marks it with
+    /// [`ChannelConn::budget_wait_begin`] when it decides to wait, and
+    /// [`ChannelConn::budget_wait_over`] records it as one
+    /// `budget_wait`, never as a `window_wait`: that counter is what
+    /// the ack window's message ceiling costs a handler, and a handler
+    /// pacing itself has not been held up by the ceiling. A wait a
+    /// `select!` arm cancels and the next pass resumes stays one
+    /// episode, as the window's does.
+    ///
+    /// Cancel-safe, as [`ChannelConn::wait_for_room`] is: a message
+    /// read is kept, the wait keeps its start, and an `ACK` read is
+    /// counted whether this call or a later read sees it.
+    pub async fn wait_for_ack(&mut self) -> Result<()> {
+        let until = self.acks.saturating_add(1);
+        while self.acks < until {
+            self.read_while_waiting().await?;
+        }
+        Ok(())
+    }
+
+    /// Mark the start of a wait for the handler's own pacing, if none is
+    /// in progress; a second call while one is leaves its start where it
+    /// was, so a wait the handler decides on again each pass round stays
+    /// one episode.
+    ///
+    /// Called where the handler decides to wait, and not inside
+    /// [`ChannelConn::wait_for_ack`], because a `select!` returns as
+    /// soon as any one of its branches is ready and need never poll the
+    /// branch holding that call: a scrub tick or a timer that came due
+    /// in the same pass would then end the pass with the handler held up
+    /// and nothing marking it, and the `ACK` that freed it would be
+    /// charged nothing at all. The decision is reached every pass, so
+    /// marking it there cannot be skipped.
+    pub fn budget_wait_begin(&mut self) {
+        self.budget_since.get_or_insert_with(Instant::now);
+    }
+
+    /// End a wait marked by [`ChannelConn::budget_wait_begin`],
+    /// recording it as one `budget_wait`; do nothing if none is in
+    /// progress.
+    ///
+    /// Called by the handler once what it was pacing on has room again,
+    /// rather than by the `ACK` handler as a window wait is: the
+    /// condition is the handler's own, so this is the only place that
+    /// can see the wait end, as its start is the only place that can
+    /// see the wait begin. An `ACK` that retires bytes without
+    /// leaving room for a frame therefore continues one episode instead
+    /// of closing it.
+    pub fn budget_wait_over(&mut self) {
+        if let Some(since) = self.budget_since.take() {
+            self.session.counters().budget_wait(since.elapsed());
+        }
+    }
+
+    /// Read one event for a handler that is waiting on the client,
+    /// keeping a channel message for [`ChannelConn::recv`]. Fails if
+    /// the client closes the channel, or sends more than
+    /// [`MAX_PENDING`] messages while it is waited on.
+    async fn read_while_waiting(&mut self) -> Result<()> {
+        match self.next_event().await? {
+            Event::Channel(message) => {
+                if self.pending.len() >= MAX_PENDING {
+                    bail!(
+                        "the client sent more than {MAX_PENDING} {} messages while withholding \
+                         ACKs",
+                        O::CHANNEL.name()
+                    );
                 }
-                Event::Common => {}
-                Event::Closed => bail!(
-                    "the client closed the {} channel while andris waited for ACKs",
-                    O::CHANNEL.name()
-                ),
+                self.pending.push_back(message);
             }
+            Event::Common => {}
+            Event::Closed => bail!(
+                "the client closed the {} channel while andris waited for ACKs",
+                O::CHANNEL.name()
+            ),
         }
         Ok(())
     }
@@ -669,6 +823,34 @@ mod tests {
     fn pair<O: ServerOpcode>() -> (ChannelConn<O>, DuplexStream) {
         let (server, client) = tokio::io::duplex(1 << 20);
         (ChannelConn::new(server, session()), client)
+    }
+
+    /// Send empty `op` messages until `unacked` of them are
+    /// unacknowledged, counting `SET_ACK` and anything already sent.
+    async fn send_until_unacked<O: AckedOpcode>(conn: &mut ChannelConn<O>, op: O, unacked: u64) {
+        while conn.unacked() < unacked {
+            conn.send(op, &[]).await.unwrap();
+        }
+        assert_eq!(conn.unacked(), unacked);
+    }
+
+    /// The length queue holds exactly the messages `unacked` counts,
+    /// and `unacked_bytes` is their sum.
+    fn assert_in_step(ack: &AckWindow) {
+        assert_eq!(
+            ack.unacked_lengths.len() as u64,
+            ack.unacked,
+            "one length per unacknowledged message"
+        );
+        assert_eq!(
+            ack.unacked_bytes,
+            ack.unacked_lengths
+                .iter()
+                .copied()
+                .map(u64::from)
+                .sum::<u64>(),
+            "the running total is the sum of the queue"
+        );
     }
 
     async fn client_send(client: &mut DuplexStream, opcode: u16, body: &[u8]) {
@@ -805,11 +987,11 @@ mod tests {
         let mut ack = AckWindow::new(1, 2);
         ack.ack_sync(1);
         assert_eq!(ack.ack(), None, "nothing is outstanding");
-        ack.sent();
+        ack.sent(1);
         assert!(ack.window_ends.is_empty(), "a window is not yet complete");
-        ack.sent();
-        ack.sent();
-        ack.sent();
+        ack.sent(1);
+        ack.sent(1);
+        ack.sent(1);
         assert_eq!(ack.window_ends.len(), 2);
         assert!(ack.ack().is_some());
         assert!(ack.ack().is_some());
@@ -817,7 +999,7 @@ mod tests {
 
         // Before ACK_SYNC an ACK counts for nothing, lag included.
         let mut unsynced = AckWindow::new(1, 1);
-        unsynced.sent();
+        unsynced.sent(1);
         assert_eq!(unsynced.ack(), None);
         assert_eq!(unsynced.window_ends.len(), 1);
     }
@@ -825,11 +1007,11 @@ mod tests {
     #[test]
     fn ack_window_accounting() {
         let mut ack = AckWindow::new(1, 2);
-        for _ in 0..4 {
-            ack.sent();
+        for _ in 0..MAX_UNACKED_MESSAGES - 1 {
+            ack.sent(1);
         }
-        assert!(ack.may_send(), "four unacked is exactly twice the window");
-        ack.sent();
+        assert!(ack.may_send(), "one short of the ceiling");
+        ack.sent(1);
         assert!(!ack.may_send());
         ack.ack();
         assert!(!ack.may_send(), "an ACK before ACK_SYNC does not count");
@@ -842,11 +1024,86 @@ mod tests {
         ack.ack_sync(1);
         ack.ack();
         assert!(ack.may_send());
-        assert_eq!(ack.unacked, 3);
-        for _ in 0..3 {
+        assert_eq!(ack.unacked, MAX_UNACKED_MESSAGES - 2);
+        for _ in 0..MAX_UNACKED_MESSAGES {
             ack.ack();
         }
         assert_eq!(ack.unacked, 0, "acks saturate at zero");
+    }
+
+    /// The ceiling on unacknowledged messages does not move with the
+    /// window: the window chooses how often the client reports, not how
+    /// far ahead of those reports andris may run.
+    #[test]
+    fn the_message_ceiling_does_not_move_with_the_window() {
+        for window in [ACK_WINDOW, 4] {
+            let mut ack = AckWindow::new(1, window);
+            for _ in 0..MAX_UNACKED_MESSAGES - 1 {
+                ack.sent(1);
+                assert!(ack.may_send(), "under the ceiling at window {window}");
+            }
+            ack.sent(1);
+            assert_eq!(ack.unacked, MAX_UNACKED_MESSAGES);
+            assert!(!ack.may_send(), "at the ceiling at window {window}");
+        }
+    }
+
+    /// `unacked_bytes` is the exact sum of the framed lengths the
+    /// client has not acknowledged, so a cursor-sized message and a
+    /// lossless draw are not charged alike.
+    #[test]
+    fn unacked_bytes_is_the_exact_sum_of_what_is_unacknowledged() {
+        let mut ack = AckWindow::new(1, 2);
+        ack.ack_sync(1);
+        for bytes in [206, 311_245, 14, 4_096] {
+            ack.sent(bytes);
+        }
+        assert_in_step(&ack);
+        assert_eq!(ack.unacked_bytes, 206 + 311_245 + 14 + 4_096);
+
+        // Each ACK retires one window's worth, oldest first.
+        assert!(ack.ack().is_some());
+        assert_in_step(&ack);
+        assert_eq!(ack.unacked_bytes, 14 + 4_096);
+        assert!(ack.ack().is_some());
+        assert_in_step(&ack);
+        assert_eq!(ack.unacked, 0);
+        assert_eq!(ack.unacked_bytes, 0, "every window acknowledged");
+    }
+
+    /// The length queue must not drift out of step with the message
+    /// count on the paths where an `ACK` retires nothing, or less than
+    /// a window.
+    #[test]
+    fn unacked_bytes_survives_the_acks_that_retire_nothing() {
+        // An ACK before ACK_SYNC counts for nothing.
+        let mut unsynced = AckWindow::new(1, 2);
+        unsynced.sent(900);
+        unsynced.sent(10);
+        unsynced.ack();
+        assert_in_step(&unsynced);
+        assert_eq!(unsynced.unacked_bytes, 910);
+
+        // A window of zero acknowledges nothing, so nothing retires.
+        let mut zero = AckWindow::new(1, 0);
+        zero.ack_sync(1);
+        zero.sent(900);
+        zero.ack();
+        assert_in_step(&zero);
+        assert_eq!(zero.unacked_bytes, 900);
+
+        // More ACKs than windows sent empty the queue and stop there.
+        let mut over = AckWindow::new(1, 20);
+        over.ack_sync(1);
+        over.sent(900);
+        over.sent(10);
+        over.ack();
+        assert_in_step(&over);
+        assert_eq!(over.unacked, 0, "acks saturate at zero");
+        assert_eq!(over.unacked_bytes, 0);
+        over.ack();
+        assert_in_step(&over);
+        assert_eq!(over.unacked_bytes, 0);
     }
 
     #[test]
@@ -974,6 +1231,49 @@ mod tests {
         assert_eq!(got.payload(), &[1, 2, 3]);
     }
 
+    /// What `send` charges the window is the framed length it wrote,
+    /// `SET_ACK`'s own included, and the total returns to zero once the
+    /// client has acknowledged every window.
+    #[tokio::test]
+    async fn unacked_bytes_counts_framed_lengths_and_returns_to_zero() {
+        let header = MessageHeader::SIZE as u64;
+        let (mut conn, mut client) = pair::<CursorOpcode>();
+        assert_eq!(conn.unacked_bytes(), 0, "nothing counts before SET_ACK");
+        conn.start_acks(2).await.unwrap();
+        assert_eq!(conn.unacked_bytes(), header + SetAck::SIZE as u64);
+
+        // Two windows of mixed sizes: a draw-sized message, a small one
+        // and an empty one.
+        for body in [vec![0; 200_000], vec![0; 300], Vec::new()] {
+            conn.send(CursorOpcode::Set, &body).await.unwrap();
+        }
+        assert_eq!(conn.unacked(), 4);
+        assert_eq!(
+            conn.unacked_bytes(),
+            4 * header + SetAck::SIZE as u64 + 200_000 + 300
+        );
+
+        // Both windows acknowledged, read by one recv.
+        client_send_msg(
+            &mut client,
+            main_client::ACK_SYNC,
+            &AckSync { generation: 1 },
+        )
+        .await;
+        for _ in 0..2 {
+            client_send(&mut client, main_client::ACK, &[]).await;
+        }
+        client_send(&mut client, 101, &[7]).await;
+        let kept = tokio::time::timeout(WAIT, conn.recv())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(kept.payload(), &[7]);
+        assert_eq!(conn.unacked(), 0);
+        assert_eq!(conn.unacked_bytes(), 0);
+    }
+
     #[tokio::test]
     async fn wait_for_room_waits_for_acks_and_keeps_messages() {
         let (mut conn, mut client) = pair::<CursorOpcode>();
@@ -987,11 +1287,9 @@ mod tests {
                 window: 2
             }
         );
-        // SET_ACK counts: four more makes five unacked, over twice two.
-        for _ in 0..4 {
-            conn.send(CursorOpcode::Set, &[]).await.unwrap();
-        }
-        assert_eq!(conn.unacked(), 5);
+        // SET_ACK counts towards the ceiling, so it is one of the
+        // messages this fills to it.
+        send_until_unacked(&mut conn, CursorOpcode::Set, MAX_UNACKED_MESSAGES).await;
         assert!(!conn.may_send());
 
         // A channel message, then the ACK_SYNC and an ACK, arrive while
@@ -1010,7 +1308,11 @@ mod tests {
         client_send(&mut client, main_client::ACK, &[]).await;
         let mut conn = tokio::time::timeout(WAIT, waiter).await.unwrap().unwrap();
         assert!(conn.may_send());
-        assert_eq!(conn.unacked(), 3);
+        assert_eq!(
+            conn.unacked(),
+            MAX_UNACKED_MESSAGES - 2,
+            "one ACK retired the window of two"
+        );
         let kept = conn.recv().await.unwrap().unwrap();
         assert_eq!(kept.payload(), &[7], "the message that arrived is kept");
         let waits = conn.session().stats().window_wait;
@@ -1028,11 +1330,9 @@ mod tests {
         let (mut conn, mut client) = pair::<CursorOpcode>();
         conn.start_acks(1).await.unwrap();
         client_recv(&mut client).await;
-        // SET_ACK counts: four more makes five unacked, over twice one.
-        for _ in 0..4 {
-            conn.send(CursorOpcode::Set, &[]).await.unwrap();
-        }
-        assert_eq!(conn.unacked(), 5);
+        // Two over the ceiling, so that the first two ACKs each retire
+        // one message and leave the window full.
+        send_until_unacked(&mut conn, CursorOpcode::Set, MAX_UNACKED_MESSAGES + 2).await;
         assert!(!conn.may_send());
         client_send_msg(
             &mut client,
@@ -1051,13 +1351,13 @@ mod tests {
                 .await
                 .is_err()
         );
-        for expect in [4, 3] {
+        for expect in [MAX_UNACKED_MESSAGES + 1, MAX_UNACKED_MESSAGES] {
             client_send(&mut client, main_client::ACK, &[]).await;
             assert!(
                 tokio::time::timeout(slice, conn.wait_for_room())
                     .await
                     .is_err(),
-                "{expect} unacked is still over twice one"
+                "{expect} unacked is still at the ceiling"
             );
             slices += 1;
             assert_eq!(conn.unacked(), expect, "the ACK was read");
@@ -1078,7 +1378,7 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(kept.payload(), &[7]);
-        assert_eq!(conn.unacked(), 2);
+        assert_eq!(conn.unacked(), MAX_UNACKED_MESSAGES - 1);
         assert!(conn.may_send());
         let waits = conn.session().stats().window_wait;
         assert_eq!(waits.count, 1, "one episode, not none and not three");
@@ -1097,7 +1397,11 @@ mod tests {
     async fn wait_for_room_caps_what_it_keeps() {
         let (mut conn, mut client) = pair::<CursorOpcode>();
         conn.start_acks(0).await.unwrap();
-        assert!(!conn.may_send(), "SET_ACK alone exceeds a zero window");
+        send_until_unacked(&mut conn, CursorOpcode::Set, MAX_UNACKED_MESSAGES).await;
+        assert!(
+            !conn.may_send(),
+            "a zero window never retires what it sends"
+        );
         for _ in 0..=MAX_PENDING {
             client_send(&mut client, 101, &[]).await;
         }
@@ -1116,6 +1420,7 @@ mod tests {
     async fn wait_for_room_fails_if_the_client_leaves() {
         let (mut conn, client) = pair::<DisplayOpcode>();
         conn.start_acks(0).await.unwrap();
+        send_until_unacked(&mut conn, DisplayOpcode::Mark, MAX_UNACKED_MESSAGES).await;
         drop(client);
         assert!(conn.wait_for_room().await.is_err());
         assert_eq!(
@@ -1133,10 +1438,7 @@ mod tests {
         let (mut conn, mut client) = pair::<CursorOpcode>();
         conn.start_acks(1).await.unwrap();
         client_recv(&mut client).await;
-        // SET_ACK counts: four more makes five unacked, over twice one.
-        for _ in 0..4 {
-            conn.send(CursorOpcode::Set, &[]).await.unwrap();
-        }
+        send_until_unacked(&mut conn, CursorOpcode::Set, MAX_UNACKED_MESSAGES).await;
         assert!(!conn.may_send());
 
         // A wait that blocks with nothing to read, then cancelled, so a
@@ -1147,8 +1449,8 @@ mod tests {
                 .is_err()
         );
 
-        // The new generation clears it. Its SET_ACK is one message
-        // against a window of one, so there is room and nothing waits.
+        // The new generation clears it. Its SET_ACK is the only message
+        // unacknowledged, so there is room and nothing waits.
         conn.start_acks(1).await.unwrap();
         client_recv(&mut client).await;
         assert!(conn.may_send());

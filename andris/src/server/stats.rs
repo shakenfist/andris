@@ -212,6 +212,7 @@ pub struct Stats {
     scrub_tiles: AtomicU64,
     ack_lag: Timing,
     window_wait: Timing,
+    budget_wait: Timing,
     ping: Timing,
     streams_created: AtomicU64,
     streams_destroyed: AtomicU64,
@@ -300,6 +301,20 @@ impl Stats {
     /// [`ChannelConn::wait_for_room`]: super::channel::ChannelConn::wait_for_room
     pub fn window_wait(&self, wait: Duration) {
         self.window_wait.record(wait);
+    }
+
+    /// Record one wait for the display channel's byte budget to leave
+    /// room for a frame, from the moment the loop found it full to the
+    /// moment an `ACK` had retired enough bytes for a frame to fit.
+    ///
+    /// Counted apart from [`Stats::window_wait`], which is what the ack
+    /// window's message ceiling costs: a frame can be held by either
+    /// gate, and one figure covering both would not say which of them
+    /// paces a link. Nothing but a display channel with
+    /// `--display-byte-budget` set records here, so it is zero where
+    /// the budget is off.
+    pub fn budget_wait(&self, wait: Duration) {
+        self.budget_wait.record(wait);
     }
 
     /// Record a `PING` round trip.
@@ -401,6 +416,7 @@ impl Stats {
             scrub_tiles: self.scrub_tiles.load(RELAXED),
             ack_lag: self.ack_lag.read(),
             window_wait: self.window_wait.read(),
+            budget_wait: self.budget_wait.read(),
             ping: self.ping.read(),
             streams_created: self.streams_created.load(RELAXED),
             streams_destroyed: self.streams_destroyed.load(RELAXED),
@@ -470,6 +486,11 @@ pub struct StatsSnapshot {
     /// channels, so it can exceed the interval it covers; see
     /// [`Stats::window_wait`].
     pub window_wait: TimingSnapshot,
+    /// Times the display loop waited for the byte budget to leave room
+    /// for a frame, and how long: the count is the episodes, the total
+    /// the time spent waiting. Zero where the budget is off; see
+    /// [`Stats::budget_wait`].
+    pub budget_wait: TimingSnapshot,
     /// `PING` round trips.
     pub ping: TimingSnapshot,
     /// Video streams started.
@@ -563,7 +584,8 @@ impl StatsSnapshot {
                 streams_destroyed, stream_frames, stream_bytes, stream_server_drops, audio_frames,
                 audio_drops, audio_starts, audio_stops;
             optional_counters: process_cpu_us;
-            timings: capture, encode, ack_lag, window_wait, ping, stream_encode, audio_encode;
+            timings: capture, encode, ack_lag, window_wait, budget_wait, ping, stream_encode,
+                audio_encode;
             gauges: stream_target_bps, process_rss_bytes
         )
     }
@@ -603,7 +625,8 @@ impl StatsSnapshot {
              ping {} ms, scrub tiles {}, \
              changed {} of captured, streams created={} destroyed={}, stream frames {} at \
              {:.0} kbit/s, stream encode {} ms ({} ms in all), server drops {}, \
-             window waits {} for {} ms, stream target {}, audio frames {} at {:.0} kbit/s, \
+             window waits {} for {} ms, budget waits {} for {} ms, stream target {}, \
+             audio frames {} at {:.0} kbit/s, \
              opus encode {} ms, audio drops {}, audio starts={} stops={}, \
              process cpu {}% of a core, rss {} MB, clients {}",
             (self.frames + self.refreshes) as f64 / secs,
@@ -629,6 +652,8 @@ impl StatsSnapshot {
             self.stream_server_drops,
             self.window_wait.count,
             self.window_wait.total.as_millis(),
+            self.budget_wait.count,
+            self.budget_wait.total.as_millis(),
             target,
             self.audio_frames,
             self.playback_bytes as f64 * 8.0 / 1000.0 / secs,
@@ -716,6 +741,7 @@ mod tests {
         "scrub_tiles",
         "ack_lag",
         "window_wait",
+        "budget_wait",
         "ping",
         "streams_created",
         "streams_destroyed",
@@ -821,6 +847,7 @@ mod tests {
             scrub_tiles = 7,
             ack_lag = timing(3),
             window_wait = timing(3),
+            budget_wait = timing(3),
             ping = timing(3),
             streams_created = 7,
             streams_destroyed = 7,
@@ -1046,6 +1073,35 @@ mod tests {
         // An interval with no waits says so rather than omitting it.
         let line = total.since(&total).summary(Duration::from_secs(10), 1);
         assert!(line.contains("window waits 0 for 0 ms"), "{line}");
+        // The byte budget's waits are a figure of their own: nothing
+        // waited for it here, and the window's waits did not leak into
+        // it.
+        assert_eq!(total.budget_wait.count, 0);
+        assert!(line.contains("budget waits 0 for 0 ms"), "{line}");
+    }
+
+    #[test]
+    fn budget_waits_are_counted_apart_from_window_waits() {
+        let stats = Stats::default();
+        stats.budget_wait(Duration::from_millis(900));
+        let first = stats.snapshot();
+        assert_eq!(first.budget_wait.count, 1);
+        assert_eq!(first.budget_wait.total, Duration::from_millis(900));
+        // The ack window's own waits are a separate figure, so that a
+        // measurement can say which gate held a frame back.
+        assert_eq!(first.window_wait.count, 0);
+        stats.budget_wait(Duration::from_millis(100));
+        stats.window_wait(Duration::from_millis(70));
+        let total = stats.snapshot();
+        assert_eq!(total.budget_wait.count, 2);
+        assert_eq!(total.budget_wait.total, Duration::from_secs(1));
+        assert_eq!(total.window_wait.count, 1);
+        let delta = total.since(&first);
+        assert_eq!(delta.budget_wait.count, 1);
+        assert_eq!(delta.budget_wait.total, Duration::from_millis(100));
+        let line = delta.summary(Duration::from_secs(10), 1);
+        assert!(line.contains("budget waits 1 for 100 ms"), "{line}");
+        assert!(line.contains("window waits 1 for 70 ms"), "{line}");
     }
 
     #[test]
@@ -1058,7 +1114,8 @@ mod tests {
              ping 0.5 ms, scrub tiles 0, \
              changed 25.0% of captured, streams created=0 destroyed=0, stream frames 0 at \
              0 kbit/s, stream encode - ms (- ms in all), server drops 0, \
-             window waits 0 for 0 ms, stream target -, audio frames 0 at 0 kbit/s, \
+             window waits 0 for 0 ms, budget waits 0 for 0 ms, stream target -, \
+             audio frames 0 at 0 kbit/s, \
              opus encode - ms, audio drops 0, audio starts=0 stops=0, \
              process cpu -% of a core, rss - MB, clients 1"
         );
@@ -1067,6 +1124,7 @@ mod tests {
             line.ends_with(
                 "streams created=1 destroyed=0, stream frames 2 at 100 kbit/s, \
                  stream encode 3.0 ms (6 ms in all), server drops 1, window waits 0 for 0 ms, \
+                 budget waits 0 for 0 ms, \
                  stream target 1500 kbit/s, audio frames 0 at 0 kbit/s, opus encode - ms, \
                  audio drops 0, audio starts=0 stops=0, \
                  process cpu -% of a core, rss - MB, clients 1"

@@ -6,15 +6,33 @@
 //!
 //! # Frames
 //!
-//! After `SET_ACK` ([`ACK_WINDOW`]) and the client's `INIT`, damage drives
-//! everything. The channel subscribes to damage before `INIT`, and a new
-//! subscription starts with the whole desktop pending, which the first
+//! After `SET_ACK` ([`DisplayOptions::ack_window`]) and the client's
+//! `INIT`, damage drives everything. The channel subscribes to damage
+//! before `INIT`, and a new subscription starts with the whole desktop
+//! pending, which the first
 //! frame takes. A frame starts only when damage is pending, at least
 //! `frame_interval` has passed since the last one started (a cap on the
-//! rate, not a polling period), and the ack window has room. Damage that
+//! rate, not a polling period), the ack window has room, and the byte
+//! budget has room for a frame of the last one's size. Damage that
 //! arrives meanwhile merges in the subscription; pixels are never queued,
 //! so a frame always captures them fresh. A frame whose damage changed
 //! nothing sends nothing, not even `MARK`.
+//!
+//! # The byte budget
+//!
+//! The ack window counts messages, which charges a 200-byte cursor
+//! update what it charges a 300 KiB draw. So a frame also waits until
+//! the bytes the client has not yet acknowledged, plus what the last
+//! frame cost, fit `byte_budget` ([`Display::bytes_fit`]): that bounds
+//! the backlog andris can build up on a slow link in bytes, which is
+//! what the user waits behind. The question is asked once, before the
+//! capture and the encode, and never inside a frame, so the channel
+//! never stops reading its client part way through one; the per-message
+//! wait for the ack window stays as the safety net. A frame larger than
+//! the whole budget still goes: the budget delays the next frame rather
+//! than shrinking one. A budget also makes the channel ask for a
+//! smaller ack window ([`BUDGET_ACK_WINDOW`]), since the bytes it
+//! counts are only as current as the client's reports are frequent.
 //!
 //! A frame for damage of another size than the surface, or whose capture
 //! is of another size, captures the whole desktop and re-runs the start
@@ -24,8 +42,9 @@
 //! # Cancel-safety
 //!
 //! The main loop's `select!` drops every branch it does not take, so each
-//! must lose nothing when dropped: [`ChannelConn::recv`] and
-//! [`ChannelConn::wait_for_room`] keep what they read,
+//! must lose nothing when dropped: [`ChannelConn::recv`],
+//! [`ChannelConn::wait_for_room`] and [`ChannelConn::wait_for_ack`]
+//! keep what they read,
 //! [`DamageSubscription::changed`] loses nothing, the sleeps are made
 //! afresh each time round, and an interval's `tick()` is cancel-safe.
 //! Frames, refreshes, the scrub and the end of a quiet stream run in
@@ -57,8 +76,9 @@
 //! lossless one makes the tiles it covers exact. Damage a frame takes
 //! postpones the lossy tiles it touches. A refresh sends the tiles that
 //! are due losslessly from the shadow, as a frame of its own that waits
-//! for the rate cap and the ack window, behind any pending damage; it
-//! then marks them exact. So a still screen always ends up exact.
+//! for the rate cap, the ack window and the byte budget, behind any
+//! pending damage; it then marks them exact. So a still screen always
+//! ends up exact.
 //!
 //! # Video streams
 //!
@@ -113,7 +133,7 @@ use super::updates::{
     ReportVerdict, STREAM_QUIET, SURFACE_ID, Stream, StreamCaps, Streams, Update, UpdateEncoder,
     choose,
 };
-use crate::config::DEFAULT_FRAME_INTERVAL_MS;
+use crate::config::{DEFAULT_DISPLAY_BYTE_BUDGET, DEFAULT_FRAME_INTERVAL_MS};
 use crate::platform::{self, Capture, DamageSubscription, Rectangle, Region, Size, TILE};
 
 /// `SPICE_SURFACE_FLAGS_PRIMARY` (spice-protocol enums.h), which ryll's
@@ -147,6 +167,18 @@ pub const SCRUB_SLICES: u32 = 16;
 /// sent again losslessly, unless the server's options say otherwise.
 pub const LOSSLESS_DELAY: Duration = Duration::from_millis(500);
 
+/// The ack window the display channel asks for while a byte budget
+/// paces it, in place of [`ACK_WINDOW`].
+///
+/// An `ACK` is earned only by a whole window received, so the bytes a
+/// budget counts are only as current as the window is small, and a
+/// channel that stops at a window boundary cannot have fewer than a
+/// window's messages in flight. Four leaves a floor of four messages,
+/// which is under the budget for the message sizes a desktop sends, and
+/// costs an `ACK` every four messages instead of every twenty: a few
+/// tiny messages a second upstream, on a socket andris already reads.
+pub const BUDGET_ACK_WINDOW: u32 = 4;
+
 /// How a display channel paces its frames, its scrub and its lossless
 /// refreshes, and whether it may send JPEG. The server hands every
 /// display channel the same options. [`DisplayOptions::default`] gives
@@ -165,24 +197,43 @@ pub struct DisplayOptions {
     /// The quality to send JPEG at, or `None` if JPEG must not be sent
     /// (`--jpeg-quality 0`).
     pub jpeg_quality: Option<JpegQuality>,
+    /// The bytes a frame may add to what the client has not yet
+    /// acknowledged, or `None` if frames are paced on a count of
+    /// messages alone (`--display-byte-budget 0`).
+    pub byte_budget: Option<u64>,
 }
 
 impl Default for DisplayOptions {
-    /// `--frame-interval-ms` and `--jpeg-quality` at their defaults,
-    /// [`SCRUB_PERIOD`] and [`LOSSLESS_DELAY`].
+    /// `--frame-interval-ms`, `--jpeg-quality` and
+    /// `--display-byte-budget` at their defaults, [`SCRUB_PERIOD`] and
+    /// [`LOSSLESS_DELAY`].
     fn default() -> Self {
         Self {
             frame_interval: Duration::from_millis(DEFAULT_FRAME_INTERVAL_MS),
             scrub_period: SCRUB_PERIOD,
             lossless_delay: LOSSLESS_DELAY,
             jpeg_quality: Some(JpegQuality::DEFAULT),
+            byte_budget: Some(DEFAULT_DISPLAY_BYTE_BUDGET),
+        }
+    }
+}
+
+impl DisplayOptions {
+    /// The ack window the display channel asks for: often enough for a
+    /// byte budget to read what is in flight, or [`ACK_WINDOW`] when no
+    /// budget paces the channel.
+    pub fn ack_window(&self) -> u32 {
+        if self.byte_budget.is_some() {
+            BUDGET_ACK_WINDOW
+        } else {
+            ACK_WINDOW
         }
     }
 }
 
 /// Serve a display channel until the client closes it.
 pub async fn run(ctx: ChannelContext, mut conn: ChannelConn<DisplayOpcode>) -> Result<()> {
-    conn.start_acks(ACK_WINDOW).await?;
+    conn.start_acks(ctx.display.ack_window()).await?;
     // Subscribed before INIT, so that no damage reported from here on is
     // missed. The subscription starts with the whole desktop pending,
     // which the first frame takes.
@@ -205,6 +256,7 @@ pub async fn run(ctx: ChannelContext, mut conn: ChannelConn<DisplayOpcode>) -> R
         damage,
         damage_pending: false,
         next_frame: Instant::now(),
+        last_frame_bytes: 0,
         capture_retry: Instant::now(),
         scrub_top: 0,
         lossy,
@@ -230,25 +282,42 @@ pub async fn run(ctx: ChannelContext, mut conn: ChannelConn<DisplayOpcode>) -> R
         let now = Instant::now();
         let cap_open = now >= display.next_frame;
         let room = display.conn.may_send();
-        if display.damage_pending && cap_open && room {
+        let bytes_fit = display.bytes_fit();
+        if bytes_fit {
+            // The gate is the only place that can see a wait for the
+            // budget end: an `ACK` ends a wait for the ack window where
+            // it is read, but whether the bytes an `ACK` retired left
+            // room for a frame is this loop's question, not the
+            // channel's. Does nothing when nothing waited.
+            display.conn.budget_wait_over();
+        }
+        if display.damage_pending && cap_open && room && bytes_fit {
             // Boxed, as are a message's handling and a server drop,
             // because they are the largest futures the loop awaits, and a
             // debug build keeps copies of each on the stack.
-            Box::pin(display.frame()).await?;
+            Box::pin(display.send_frame()).await?;
             continue;
         }
-        // A frame due now would feed the stream, but the ack window is
-        // full: it is not captured, and damage merges meanwhile, as for
-        // draws. It counts as a server drop, once a frame interval.
-        let stream_blocked =
-            display.damage_pending && cap_open && !room && display.stream_frame_due();
+        // A frame due now would feed the stream, but either the ack
+        // window is full or the byte budget has no room for a frame of
+        // the last one's size: it is not captured, and damage merges
+        // meanwhile, as for draws. Whichever gate held it, the server
+        // could not send a frame that was due, which is what a stream's
+        // rate control is told. It counts as a server drop, once a frame
+        // interval.
+        let stream_blocked = display.damage_pending
+            && cap_open
+            && !(room && bytes_fit)
+            && display.stream_frame_due();
         if stream_blocked && now >= display.next_drop {
             Box::pin(display.server_drop(now)).await?;
         }
-        // A refresh is a frame too, but pending damage goes first.
+        // A refresh is a frame too, but pending damage goes first, and
+        // it waits on the budget as a frame does rather than jumping a
+        // queue the budget is holding back.
         let refresh_at = display.lossy.next_due();
         let refresh_due = refresh_at.is_some_and(|at| at <= now);
-        if refresh_due && cap_open && room {
+        if refresh_due && cap_open && room && bytes_fit {
             display.refresh().await?;
             continue;
         }
@@ -259,24 +328,48 @@ pub async fn run(ctx: ChannelContext, mut conn: ChannelConn<DisplayOpcode>) -> R
         // and the loop would spin.
         let pending = display.damage_pending;
         let wanted = pending || refresh_due;
-        let await_room = wanted && cap_open;
+        // A frame the window has no room for waits for the room an `ACK`
+        // makes; one the budget has no room for waits for an `ACK` to
+        // retire bytes, which leaves the window's own wait meaning what
+        // it did. Only ever one of the two: the window is the tighter
+        // gate when it is shut.
+        let wait = match (wanted && cap_open, room) {
+            (true, false) => Wait::Room,
+            (true, true) if !bytes_fit => Wait::Ack,
+            _ => Wait::Message,
+        };
+        if matches!(wait, Wait::Ack) {
+            // Marked here, where the budget is what holds the frame
+            // back, rather than inside the wait itself: the `select!`
+            // below returns as soon as any branch is ready, so a pass
+            // where the scrub tick or a timer came due need never poll
+            // the wait at all. Marking it there lost the whole episode
+            // when the `ACK` that freed the frame arrived before a pass
+            // that did poll it, leaving a frame the budget demonstrably
+            // held -- it was counted a server drop -- charged to
+            // neither counter. Does nothing when a wait is already in
+            // progress, so a wait decided on again each pass stays one
+            // episode.
+            display.conn.budget_wait_begin();
+        }
         let next_frame = display.next_frame;
         let next_drop = display.next_drop;
         let quiet_at = display.streams.live().map(Stream::quiet_at);
-        // Every branch is cancel-safe: next_incoming wraps recv() or
-        // wait_for_room(), each of which keeps whatever it read; changed()
-        // loses nothing when dropped; each sleep is made afresh each time
-        // round; and an interval's tick() is cancel-safe.
+        // Every branch is cancel-safe: next_incoming wraps recv(),
+        // wait_for_room() or wait_for_ack(), each of which keeps whatever
+        // it read; changed() loses nothing when dropped; each sleep is
+        // made afresh each time round; and an interval's tick() is
+        // cancel-safe.
         tokio::select! {
-            incoming = next_incoming(&mut display.conn, await_room) => match incoming? {
+            incoming = next_incoming(&mut display.conn, wait) => match incoming? {
                 Incoming::Message(message) => Box::pin(display.handle(&message)).await?,
                 Incoming::Closed => return Ok(()),
-                // Reached only once wait_for_room has blocked until an
-                // ACK opened the window. Nothing to do: ChannelConn
-                // records the wait the ACK ended, wherever it was taken.
-                // Waiting on wanted, and not just damage_pending, is
-                // what makes a refresh held up by the window wait here
-                // at all.
+                // Reached only once a wait has blocked until an ACK
+                // opened the window or retired bytes. Nothing to do:
+                // ChannelConn records a window wait the ACK ended,
+                // wherever it was taken. Waiting on wanted, and not just
+                // damage_pending, is what makes a refresh held up by a
+                // gate wait here at all.
                 Incoming::Room => {}
             },
             () = display.damage.changed(), if !pending => display.damage_pending = true,
@@ -321,25 +414,39 @@ enum Incoming {
     Message(ReceivedMessage),
     /// The client closed the channel.
     Closed,
-    /// The ack window has room again.
+    /// A gate on the next frame may have opened.
     Room,
 }
 
-/// Read the client: until the ack window has room if `await_room`, and
-/// otherwise until a message arrives. Cancel-safe, as
-/// [`ChannelConn::recv`] and [`ChannelConn::wait_for_room`] are.
+/// What the loop wants of the client while a frame it would send waits.
+enum Wait {
+    /// Nothing: the next message the channel has to handle.
+    Message,
+    /// Room in the ack window.
+    Room,
+    /// An `ACK`, which retires bytes the byte budget counts.
+    Ack,
+}
+
+/// Read the client: as `wait` asks. Cancel-safe, as
+/// [`ChannelConn::recv`], [`ChannelConn::wait_for_room`] and
+/// [`ChannelConn::wait_for_ack`] are.
 ///
 /// `ACK`s are consumed inside the connection and never returned by
-/// [`ChannelConn::recv`], so a channel waiting for room must read the
-/// client through [`ChannelConn::wait_for_room`], which returns once an
-/// `ACK` makes room and keeps any other message for the next `recv`.
-async fn next_incoming(
-    conn: &mut ChannelConn<DisplayOpcode>,
-    await_room: bool,
-) -> Result<Incoming> {
-    if await_room {
-        conn.wait_for_room().await?;
-        return Ok(Incoming::Room);
+/// [`ChannelConn::recv`], so a channel waiting on either gate must read
+/// the client through one of the waits, each of which returns on the
+/// `ACK` it wants and keeps any other message for the next `recv`.
+async fn next_incoming(conn: &mut ChannelConn<DisplayOpcode>, wait: Wait) -> Result<Incoming> {
+    match wait {
+        Wait::Room => {
+            conn.wait_for_room().await?;
+            return Ok(Incoming::Room);
+        }
+        Wait::Ack => {
+            conn.wait_for_ack().await?;
+            return Ok(Incoming::Room);
+        }
+        Wait::Message => {}
     }
     Ok(match conn.recv().await? {
         Some(message) => Incoming::Message(message),
@@ -369,6 +476,10 @@ struct Display {
     damage_pending: bool,
     /// The earliest the next frame may start.
     next_frame: Instant,
+    /// The framed bytes the last frame sent, which is what the byte
+    /// budget sizes the next frame by. Zero before the first frame, so
+    /// that one always goes.
+    last_frame_bytes: u64,
     /// The earliest the next capture of any kind may start, after a
     /// failed one.
     capture_retry: Instant,
@@ -593,6 +704,47 @@ impl Display {
                 Ok(None)
             }
         }
+    }
+
+    /// Whether a frame may start under the byte budget: whether what
+    /// the client has not yet acknowledged, plus what the last frame
+    /// cost, fits it. Always true without a budget
+    /// (`--display-byte-budget 0`).
+    ///
+    /// Asked by the loop's gate before a frame or a refresh, and by the
+    /// scrub before it reads a slice, and nowhere inside a frame: a
+    /// frame that has started runs to its end on the message window
+    /// alone, so the channel never stops reading its client part way
+    /// through a frame for want of bytes.
+    ///
+    /// Two states always let a frame through. Before the first frame
+    /// nothing has been measured, so it goes. And a frame goes whenever
+    /// the client owes no `ACK`, which is what keeps a frame larger than
+    /// the whole budget sendable -- the budget delays the frame after a
+    /// large one rather than shrinking it -- and what stops the channel
+    /// waiting for an `ACK` that only its own next frame could earn.
+    fn bytes_fit(&self) -> bool {
+        let Some(budget) = self.ctx.display.byte_budget else {
+            return true;
+        };
+        if !self.conn.ack_owed() {
+            return true;
+        }
+        self.conn
+            .unacked_bytes()
+            .saturating_add(self.last_frame_bytes)
+            <= budget
+    }
+
+    /// [`Display::frame`], measuring what it put on the wire: that is
+    /// the size the budget holds the next frame against. Measured here
+    /// because `frame` has several exits, and every one of them has
+    /// sent what that frame was going to send.
+    async fn send_frame(&mut self) -> Result<()> {
+        let before = self.conn.sent_bytes();
+        let result = self.frame().await;
+        self.last_frame_bytes = self.conn.sent_bytes().saturating_sub(before);
+        result
     }
 
     /// Take the pending damage, capture it, and send what changed and
@@ -901,8 +1053,9 @@ impl Display {
     }
 
     /// Count a server drop against the live stream: a frame of it was due
-    /// at `now` while the ack window was full. The next is counted a frame
-    /// interval later at the soonest.
+    /// at `now` while the ack window was full, or the byte budget had no
+    /// room for a frame. The next is counted a frame interval later at
+    /// the soonest.
     async fn server_drop(&mut self, now: Instant) -> Result<()> {
         self.next_drop = now + self.ctx.display.frame_interval;
         let Some(stream) = self.streams.live_mut() else {
@@ -1115,8 +1268,15 @@ impl Display {
     /// Re-read the scrub's next slice of the desktop, and add each tile
     /// that differs from the shadow to the pending damage, for the next
     /// frame to send. Does nothing without a surface, without room in the
-    /// ack window, or within [`CAPTURE_RETRY`] of a failed capture. A
-    /// failed capture reads the same slice next time.
+    /// ack window or the byte budget, or within [`CAPTURE_RETRY`] of a
+    /// failed capture. A failed capture reads the same slice next time.
+    ///
+    /// The budget gates it as it gates a frame: what the scrub finds
+    /// becomes damage, and so bytes, and a periodic re-read of the whole
+    /// desktop is exactly the bulk the budget exists to hold back on a
+    /// slow link. Nothing is starved by that -- the tick comes round
+    /// again, and the slice not read this time is read then, as it is
+    /// when the ack window is full.
     ///
     /// The slices are full-width bands of whole tile rows, top to bottom
     /// and wrapping, each [`SCRUB_SLICES`]th of the desktop's tile rows
@@ -1126,7 +1286,7 @@ impl Display {
         let Some(size) = self.surface else {
             return Ok(());
         };
-        if !self.conn.may_send() || Instant::now() < self.capture_retry {
+        if !self.conn.may_send() || !self.bytes_fit() || Instant::now() < self.capture_retry {
             return Ok(());
         }
         if self.scrub_top >= size.height {

@@ -426,6 +426,7 @@ impl TestServer {
             stream: SpiceStream::Plain(tcp),
             buf: ReceiveBuffer::new(),
             last_key: None,
+            received: 0,
         };
         let reply = client
             .link_with_caps(connection_id, channel_type, channel_caps)
@@ -545,6 +546,12 @@ pub struct TestClient {
     buf: ReceiveBuffer,
     /// The public key from the last successful link reply.
     last_key: Option<Vec<u8>>,
+    /// How many messages have been read from the server on this
+    /// channel, `SET_ACK` included: what a test acknowledging as ryll
+    /// does counts its windows against. Kept here because every helper
+    /// that reads a message reads it through this client, so a test
+    /// cannot lose count of the ones it read outside its own loop.
+    received: u32,
 }
 
 impl TestClient {
@@ -558,6 +565,7 @@ impl TestClient {
             stream: SpiceStream::Plain(tcp),
             buf: ReceiveBuffer::new(),
             last_key: None,
+            received: 0,
         }
     }
 
@@ -569,6 +577,7 @@ impl TestClient {
             stream: SpiceStream::Plain(tcp_from(addr, source).await),
             buf: ReceiveBuffer::new(),
             last_key: None,
+            received: 0,
         }
     }
 
@@ -593,6 +602,7 @@ impl TestClient {
             stream: SpiceStream::Tls(tls),
             buf: ReceiveBuffer::new(),
             last_key: None,
+            received: 0,
         }
     }
 
@@ -688,7 +698,7 @@ impl TestClient {
     /// message that is still arriving when `wait` runs out is kept for
     /// the next read.
     pub async fn recv_within(&mut self, wait: Duration) -> Option<ReceivedMessage> {
-        tokio::time::timeout(wait, async {
+        let message = tokio::time::timeout(wait, async {
             loop {
                 if let Some(message) = self.buf.take_message(MAX_BODY).unwrap() {
                     return message;
@@ -702,7 +712,17 @@ impl TestClient {
             }
         })
         .await
-        .ok()
+        .ok();
+        if message.is_some() {
+            self.received += 1;
+        }
+        message
+    }
+
+    /// How many messages have been read from the server on this
+    /// channel.
+    pub fn received(&self) -> u32 {
+        self.received
     }
 
     /// Wait for the server to close the connection, discarding anything

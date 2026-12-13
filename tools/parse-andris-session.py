@@ -42,6 +42,11 @@ FIGURES = (
     ('server_drops', r'\bserver drops (\d+)'),
     ('window_waits', r'\bwindow waits (\d+) for \d+ ms'),
     ('window_wait_ms', r'\bwindow waits \d+ for (\d+) ms'),
+    # The display byte budget's own waits, which the ack window's do not
+    # cover: either gate can hold a frame, and the two are told apart
+    # here as the summary tells them apart.
+    ('budget_waits', r'\bbudget waits (\d+) for \d+ ms'),
+    ('budget_wait_ms', r'\bbudget waits \d+ for (\d+) ms'),
 )
 KEYS = (
     'case', 'status', 'sessions', 'duration_s', *(name for name, _ in FIGURES), 'kb_written',

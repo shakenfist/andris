@@ -14,14 +14,15 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "${WORK}"' EXIT
 FAILURES=0
 
-# summary DISPLAY LAG JPEG WAITS WAIT_MS: the text StatsSnapshot::summary
-# makes. Other figures differ from the ones asked for, so that a figure
-# read from the wrong label shows.
+# summary DISPLAY LAG JPEG WAITS WAIT_MS BUDGET_WAITS BUDGET_WAIT_MS: the
+# text StatsSnapshot::summary makes. Other figures differ from the ones
+# asked for, so that a figure read from the wrong label shows.
 summary() {
     echo "1.0 fps (7 refreshes), draws lz4=$((${3} + 1)) bitmap=0 jpeg=$3, display $1 kbit/s, capture 2.0 ms," \
         "encode 4.0 ms, ack lag $2 ms, ping 0.5 ms, scrub tiles 0, changed 25.0% of captured," \
         "streams created=4 destroyed=3, stream frames 9 at 777 kbit/s, stream encode 3.0 ms, server drops 5," \
-        "window waits $4 for $5 ms, stream target 1500 kbit/s, audio frames 0 at 0 kbit/s, opus encode - ms," \
+        "window waits $4 for $5 ms, budget waits $6 for $7 ms, stream target 1500 kbit/s," \
+        "audio frames 0 at 0 kbit/s, opus encode - ms," \
         "audio drops 0, audio starts=0 stops=0"
 }
 
@@ -35,14 +36,14 @@ end() {
 
 mkdir -p "${WORK}/short-first" "${WORK}/silent" "${WORK}/no-log" "${WORK}/one"
 {
-    echo "${STAMP} metrics: $(summary 9999 99 99 99 99) session=1"
-    end 12.5 "$(summary 111 6.5 10 2 30)" 40
-    end 61.2 "$(summary 222 7 20 3 4000)" 1234
-    end 30.0 "$(summary 333 8 30 4 50)" 99
+    echo "${STAMP} metrics: $(summary 9999 99 99 99 99 99 99) session=1"
+    end 12.5 "$(summary 111 6.5 10 2 30 6 60)" 40
+    end 61.2 "$(summary 222 7 20 3 4000 8 8000)" 1234
+    end 30.0 "$(summary 333 8 30 4 50 9 90)" 99
     echo "${STAMP} something unrelated session=2"
 } > "${WORK}/short-first/andris.log"
-end 3.0 "$(summary 5 - 0 0 0)" 1 > "${WORK}/one/andris.log"
-printf '%s\n' "${STAMP} metrics: $(summary 9999 99 99 99 99) session=1" > "${WORK}/silent/andris.log"
+end 3.0 "$(summary 5 - 0 0 0 0 0)" 1 > "${WORK}/one/andris.log"
+printf '%s\n' "${STAMP} metrics: $(summary 9999 99 99 99 99 99 99) session=1" > "${WORK}/silent/andris.log"
 
 OUT="$(python3 -I "${SCRIPT}" "${WORK}/short-first" "${WORK}/silent" "${WORK}/no-log" "${WORK}/one")"
 echo "${OUT}"
@@ -73,12 +74,15 @@ check 1 streams_created 4
 check 1 server_drops 5
 check 1 window_waits 3
 check 1 window_wait_ms 4000
+check 1 budget_waits 8
+check 1 budget_wait_ms 8000
 check 1 kb_written 1234
 # No session end: said so, not an error.
 check 2 case "'silent'"
 check 2 status "'no-session'"
 check 2 sessions 0
 check 2 window_waits None
+check 2 budget_waits None
 # A lost session end is told from a cell that never served a frame.
 check 2 metrics_lines 1
 check 3 status "'no-log'"
@@ -87,6 +91,7 @@ check 4 metrics_lines 0
 # An unmeasured mean is a dash in the log and null in the record.
 check 4 ack_lag_ms None
 check 4 window_wait_ms 0
+check 4 budget_wait_ms 0
 # Figures taken from labels the fixture's summary() does not vary.
 check 1 ping_ms 0.5
 check 1 bitmap_draws 0

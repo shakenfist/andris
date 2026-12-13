@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 
 use andris::platform::synthetic::{SQUARE_SIZE, SQUARE_TOP};
 use andris::platform::{Frame, Rectangle, Size};
+use andris::server::channel::MAX_UNACKED_MESSAGES;
 use andris::server::display::DisplayOptions;
 use andris::server::updates::{
     CLEAN_PERIOD, HOT_FRAMES, MIN_STREAM_BITRATE_BPS, STREAM_LATENCY_BUDGET, STREAM_QUIET,
@@ -52,6 +53,10 @@ const MOVED: Rectangle = Rectangle::new(0, 192, 256, 192);
 
 /// Every row the square crosses on a [`WIDE`] desktop.
 const SQUARE_PATH: Rectangle = Rectangle::new(0, SQUARE_TOP, WIDE.width, SQUARE_SIZE);
+
+/// Every row above [`VIDEO`]: 480 KiB of pixels, which as one raw draw
+/// is nearly two byte budgets and touches no stream.
+const ABOVE_VIDEO: Rectangle = Rectangle::new(0, 0, WIDE.width, VIDEO.y);
 
 /// The most a decoded stream frame may differ from the desktop, as a mean
 /// over its pixels' red, green and blue. A frame of the video measured
@@ -139,9 +144,10 @@ struct Viewer {
     draws_while_streaming: Vec<Rect>,
     /// How many `MARK`s arrived: frames of draws.
     marks: usize,
-    /// Messages received since `SET_ACK`, for the `ACK`s.
-    received: u32,
-    /// Whether to send them.
+    /// How many of the messages the client has read are acknowledged,
+    /// which is always a whole number of windows.
+    acked: u32,
+    /// Whether to send `ACK`s at all.
     acking: bool,
 }
 
@@ -154,13 +160,19 @@ impl Viewer {
         client
             .send(display_client::ACK_SYNC, &body(&AckSync { generation: 1 }))
             .await;
-        // SET_ACK and the start sequence's four.
-        Self::resume(screen, 5)
+        // Nothing is acknowledged yet, start sequence included, which
+        // `resume` puts right.
+        Self::resume(client, screen, 0).await
     }
 
-    /// Carry on from `screen`, `received` messages after `SET_ACK`.
-    fn resume(screen: Screen, received: u32) -> Self {
-        Self {
+    /// Carry on from `screen`, with `acked` of the client's messages
+    /// already acknowledged, acknowledging at once every whole window
+    /// read before now. The start sequence and a surface replacement
+    /// are read by the test itself rather than through
+    /// [`Viewer::take`], and a client that sits on those `ACK`s holds
+    /// the channel back until it is sent something else to read.
+    async fn resume(client: &mut TestClient, screen: Screen, acked: u32) -> Self {
+        let mut viewer = Self {
             screen,
             live: HashMap::new(),
             created: Vec::new(),
@@ -172,17 +184,30 @@ impl Viewer {
             draws: Vec::new(),
             draws_while_streaming: Vec::new(),
             marks: 0,
-            received,
+            acked,
             acking: true,
+        };
+        viewer.ack_windows(client).await;
+        viewer
+    }
+
+    /// Acknowledge every whole window the client has read and not yet
+    /// acknowledged, as ryll does.
+    ///
+    /// Counted from the client's own tally of what it has read, so that
+    /// messages read outside the viewer are acknowledged like any
+    /// other. A client that owes an `ACK` and withholds it holds the
+    /// channel back, which ryll never does.
+    async fn ack_windows(&mut self, client: &mut TestClient) {
+        while self.acking && self.acked + WINDOW <= client.received() {
+            client.send(display_client::ACK, &[]).await;
+            self.acked += WINDOW;
         }
     }
 
-    /// Acknowledge `message` if it completes a window, and apply it.
+    /// Acknowledge what is owed, and apply `message`.
     async fn take(&mut self, client: &mut TestClient, message: &ReceivedMessage) {
-        self.received += 1;
-        if self.acking && self.received.is_multiple_of(WINDOW) {
-            client.send(display_client::ACK, &[]).await;
-        }
+        self.ack_windows(client).await;
         self.apply(message);
     }
 
@@ -759,7 +784,7 @@ async fn a_resize_ends_every_stream_before_the_surface() {
     let screen = expect_replaced_surface(&server, &mut client, size).await;
 
     // Another stream may start on the new surface, with the next id.
-    let mut viewer = Viewer::resume(screen, viewer.received + 5);
+    let mut viewer = Viewer::resume(&mut client, screen, viewer.acked).await;
     let (_video, second) = stream_video(&server, &mut client, &mut viewer, VIDEO).await;
     assert_eq!(second.id, first.id + 1);
 }
@@ -858,13 +883,139 @@ async fn a_client_that_stops_acknowledging_cuts_the_target() {
     let cap = video_cap();
     assert_eq!(stream_target(&server), cap);
 
-    // The ack window fills, and frames due meanwhile are server drops.
+    // A client that stops acknowledging retires nothing, so a gate
+    // shuts: the byte budget's first, while a budget paces the channel,
+    // and the message ceiling's without one. Frames due meanwhile are
+    // server drops either way, which is what this asserts.
     viewer.acking = false;
     viewer.read_for(&mut client, Duration::from_secs(1)).await;
     wait_until("the target falls", || stream_target(&server) < cap).await;
     let stats = server.handle.session().unwrap().stats();
     assert!(stats.stream_server_drops >= 2);
     assert_eq!(stats.streams_destroyed, 0, "the stream ended");
+}
+
+/// How many holds [`a_frame_the_budget_holds_back_is_a_server_drop`]
+/// drives before it gives up on one being charged to the budget. More
+/// than one because a hold is only charged once the gate opens again,
+/// and a hold the client ends promptly can be over before the display
+/// loop has reached its gate with the budget shut.
+const HOLDS: usize = 3;
+
+/// How long that test reads for, after acknowledging, while a hold is
+/// charged: long enough for the display loop to reach its gate several
+/// times over at [`INTERVAL`].
+const HOLD_RECORDED: Duration = Duration::from_millis(400);
+
+/// A frame the byte budget holds back is a server drop, as one the ack
+/// window holds back is: a stream's rate control is told that the server
+/// could not send a frame that was due, whichever gate stopped it.
+///
+/// The budget is the gate here and the window is not: one draw of the
+/// rows above the video puts nearly two budgets in flight while only a
+/// handful of messages are unacknowledged, far from the ceiling, so the
+/// window's counter stays where it was.
+#[tokio::test]
+async fn a_frame_the_budget_holds_back_is_a_server_drop() {
+    let (server, _main, mut client) = open_wide(capabilities::DEFAULT_DISPLAY).await;
+    let mut viewer = Viewer::start(&server, &mut client).await;
+    let (_video, _create) = stream_video(&server, &mut client, &mut viewer, VIDEO).await;
+    let session = server.handle.session().unwrap();
+    let before = session.stats();
+
+    // Lossless from here, so that one draw can be made larger than the
+    // budget.
+    send_compression(&mut client, image_compression::OFF).await;
+    viewer.read_for(&mut client, INTERVAL).await;
+
+    // Each hold shuts the gate with one draw bigger than the budget and
+    // opens it again with the `ACK`s the client has earned. The server
+    // drop is proven by the first hold; the wait is recorded when the
+    // gate opens, so a hold the client ends before the loop has reached
+    // its gate again leaves the counter where it was, and the next hold
+    // offers it another chance. What this asserts is that holds are
+    // charged to the budget and never to the ceiling, not that any one
+    // of them is.
+    let mut charged = false;
+    for hold in 0..HOLDS {
+        // Nothing is acknowledged from here, so none of the draw's
+        // bytes retire while the hold lasts.
+        viewer.acking = false;
+        let draws = viewer.draws.len();
+        // A shade of its own for each hold: `paint` reports the whole
+        // rectangle as damage either way, but a repaint in the colour
+        // already there leaves the encoder nothing to send, and the draw
+        // waited for below would never arrive.
+        let shade = 255 - (hold as u8) * 64;
+        server.platform.paint(ABOVE_VIDEO, (0, 0, shade)).unwrap();
+        viewer
+            .read_until(&mut client, "the draw over budget arrives", |viewer| {
+                viewer.draws.len() > draws
+            })
+            .await;
+
+        // The video plays on, so a stream frame falls due every interval
+        // with no room for one. Counted from this hold's own start, so
+        // that a second hold waits for the gate to shut again rather
+        // than reading the first hold's drop and acknowledging into an
+        // open gate.
+        let drops = session.stats().stream_server_drops;
+        wait_until("the budget costs the stream a frame", || {
+            session.stats().stream_server_drops > drops
+        })
+        .await;
+        // A handful of the 41 messages the ceiling allows are
+        // outstanding, so what held those frames was the bytes they
+        // carried. Counted once the client has read everything sent, so
+        // that messages still on their way are not mistaken for messages
+        // never sent.
+        viewer.read_for(&mut client, INTERVAL * 2).await;
+        let unacked = client.received() - viewer.acked;
+        assert!(
+            u64::from(unacked) < MAX_UNACKED_MESSAGES / 2,
+            "{unacked} messages unacknowledged, near enough the ceiling that the \
+             window could have held the frames"
+        );
+
+        // Acknowledging the windows the client has read ends the hold.
+        // The viewer's tally moves with them, so that acknowledging as
+        // ryll does from here does not acknowledge them twice.
+        let windows = unacked / WINDOW;
+        assert!(windows > 0, "a whole window has been read");
+        for _ in 0..windows {
+            client.send(display_client::ACK, &[]).await;
+        }
+        viewer.acked += windows * WINDOW;
+        viewer.acking = true;
+        // Read on while the gate opens, as ryll would: a client that
+        // stops reading here would shut the ack window instead and the
+        // next hold would be the ceiling's, not the budget's.
+        charged = viewer
+            .read_until_within(&mut client, HOLD_RECORDED, |_| {
+                session.stats().budget_wait.count > before.budget_wait.count
+            })
+            .await;
+        if charged {
+            break;
+        }
+    }
+
+    let stats = session.stats();
+    assert!(
+        charged,
+        "no hold of {HOLDS} was charged to the budget: budget_wait {} -> {}, window_wait \
+         {} -> {}, server drops {} -> {}",
+        before.budget_wait.count,
+        stats.budget_wait.count,
+        before.window_wait.count,
+        stats.window_wait.count,
+        before.stream_server_drops,
+        stats.stream_server_drops,
+    );
+    assert_eq!(
+        stats.window_wait.count, before.window_wait.count,
+        "a wait was charged to the message ceiling"
+    );
 }
 
 #[tokio::test]

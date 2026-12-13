@@ -321,7 +321,7 @@ step reports the failure text.
 | 3e | medium | sonnet | none | Confirm X11 needs no wiring, and say why where a reader will look. Under decision 2 `report` (`andris/src/platform/x11/damage.rs:101-105`) already records change by calling `hub.damage(&batch.damaged)` at `:104`, so this step changes no behaviour: verify that by test rather than by reading, since the whole point of recording by default is that it is easy to believe without checking. Leave a comment at that call site saying X11 counts damage undiffed and why -- a reader who has seen qemu's diff will wonder. The thread is not tokio's, which decision 3 explains is safe. Do not touch `platform/x11/capture.rs`. Extend the existing test around `damage.rs:266-274`. |
 | 3f | high | opus | none | Drain and make 3a pass. In `andris/src/server/display.rs` (1362 lines, 138 under the ratchet), drain the subscription's stamped changes and feed each to 3c's entry point, with its own stamp and in order, before `detect()` runs at `:999`. Read decision 5: one batch recorded under a single `now` reproduces the bug this phase exists to fix, so the per-entry stamping is the point. Do not change `frame()`'s photographic region (`:805-809`) or the send gate (`:300-310`). 3a must now pass; report its output. Then run the whole suite and report any test whose expectations the new change rate alters, with your judgement on whether each is a real regression or a test that encoded the old behaviour. |
 | 3h | medium | sonnet | none | Run one cell on kerbside's shaped-link rig and record what it shows. The cell is 150 ms / 2 Mbit busy, whose before-figure is `streams_created` 0 (`docs/performance/flow-control-baseline.md:650`). The runbook is a section of that same file -- there is no separate runbook page. Mirror phase 2's step 2a invocation, which was `PROFILES='150:2' ACTIVITIES='busy:30:3' CONFIGS='relay:0:0'` with two repeats, and record the andris, kerbside and qemu versions as that step did. Report `streams_created` before and after, and the keypress latencies beside it so a reader can see whether the stream helped or merely started. Append the cell to `docs/performance/flow-control-baseline.md` in the style of its existing sections. Do not change code. |
-| 3g | medium | sonnet | none | Verify and prepare the landing. `pre-commit run --all-files`, `make lint`, `make test`, and the `mutation-check` helper over 3c's inheritance rule and 3d's diff -- break each and prove a test fails. Document the behaviour change in `docs/` where a user would look for it: streams can now start on a link too slow to have started one before, and the two backends count change differently. Do not add plan phase or decision citations to code or docs. Draft the PR body, noting that #155 is closed by it. Do not file anything or open anything. |
+| 3g | medium | sonnet | none | Verify and prepare the landing. `pre-commit run --all-files`, `make lint`, `make test`, `make test FEATURES=qemu` -- both, since the qemu platform is behind a cargo feature the plain run does not enable -- and the `mutation-check` helper over 3c's inheritance rule and 3d's diff -- break each and prove a test fails. Document the behaviour change in `docs/` where a user would look for it: streams can now start on a link too slow to have started one before, and the two backends count change differently. Do not add plan phase or decision citations to code or docs. Draft the PR body, noting that #155 is closed by it. Do not file anything or open anything. |
 
 Steps run in sequence: all of them write to one worktree, and 3f
 depends on 3b, 3c and 3d being in it.
@@ -372,8 +372,10 @@ depends on 3b, 3c and 3d being in it.
 - [ ] Every file touched is under the ratchet's 1500 lines, by
       `python3 tools/source-size-ratchet.py` or the pre-commit
       hook.
-- [ ] `pre-commit run --all-files`, `make lint` and `make test`
-      pass.
+- [ ] `pre-commit run --all-files`, `make lint`, `make test` and
+      `make test FEATURES=qemu` all pass. Both test runs are
+      needed: the qemu platform is behind a cargo feature that
+      `make test` does not enable, and CI runs each of them.
 - [ ] Mutation testing kills a mutant of the inheritance rule and
       a mutant of qemu's diff, with the helper's output recorded.
 - [ ] #155 is closed by the pull request that lands this.
@@ -393,6 +395,13 @@ that changed, the date with its timezone, and CI results.
 - 2026-12-14 AEDT: the plan as first written had a definition-of-
   done item -- a phase 1 cell where a stream now starts -- that no
   step performed. Added as step 3h, after 3f, on Mikal's go-ahead.
+- 2026-12-14 AEDT: step 3d found that `make test` compiles none of
+  the qemu platform, which is behind a cargo feature. The runs that
+  verified steps 3a to 3c were therefore narrower than they looked,
+  though none of those steps touched qemu code. CI runs both `make
+  build test` and `make test FEATURES=qemu`, so both are now in the
+  definition of done and in step 3g's brief. `make lint` was never
+  affected: it already runs clippy with `--features qemu`.
 - 2026-12-14 AEDT: step 3b landed the shared mechanism at 1499
   lines of `platform/damage.rs`, one line under the ratchet. Review
   tightened the comments that carried derivations rather than traps,

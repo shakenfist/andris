@@ -58,7 +58,7 @@ indifferent to where the pixels came from.
 
 The X11 desktop plan built the platform boundary deliberately, and
 the qemu backend proved it holds. A backend supplies seven things
-(`platform/mod.rs:578-760`):
+(`platform/mod.rs:579-880`):
 
 | Trait | What it must do | Optional? |
 |-------|-----------------|-----------|
@@ -72,8 +72,8 @@ the qemu backend proved it holds. A backend supplies seven things
 
 Three of the seven can be declined outright, which means **a
 useful backend is much smaller than a complete one**. The qemu
-backend is 3,230 lines and supplies four of the seven. The
-synthetic backend is 2,026 lines and supplies all of them badly on
+backend is 4,554 lines and supplies four of the seven. The
+synthetic backend is 2,277 lines and supplies all of them badly on
 purpose.
 
 Two further pieces of good news, both checked rather than assumed:
@@ -95,12 +95,31 @@ Two further pieces of good news, both checked rather than assumed:
 Small, and all of it mechanical:
 
 - **`x11rb` and `platform/x11` compile unconditionally.** There is
-  no `cfg` or feature gate. A target without X11 headers cannot
-  build andris at all today. The qemu backend shows the pattern to
-  copy: an optional dependency behind a cargo feature.
-- **`config.rs:452-458` reads `/proc/self/status`** for the
+  no `cfg` or feature gate. The qemu backend shows the pattern to
+  copy: an optional dependency behind a cargo feature, though the
+  polarity has to be inverted, since andris's default build must
+  keep the X11 backend.
+
+  Corrected 2026-12-13: this entry used to say that a target
+  without X11 headers could not build andris at all. That was
+  wrong. `x11rb` is pure Rust here -- `Cargo.lock` carries no
+  `libxcb`, and x11rb depends only on `gethostname`, `rustix` and
+  `x11rb-protocol` (`Cargo.lock:2312-2323`) -- so the X11 backend
+  does not stop andris compiling for another target. What the gate
+  buys is the seam being checked by the compiler rather than
+  asserted in `ARCHITECTURE.md`, the test suite losing its
+  dependence on a display, and the genuinely non-portable code
+  becoming visible instead of being hidden behind the backend.
+  Phase 1 is still worth doing, for those reasons rather than this
+  one.
+- **`config.rs:577-581` reads `/proc/self/status`** for the
   effective uid, to refuse a world-readable ticket. Linux-only,
-  and a few lines.
+  and a few lines. A second read of `/proc` for resident memory,
+  at `server/process.rs:13-62`, is already behind
+  `#[cfg(target_os = "linux")]` with `None` fallbacks, and is the
+  repository's own precedent for gating one -- though not the
+  right precedent for the uid, which feeds a security check and
+  has no sensible absent value.
 - **`install.rs` installs a systemd user unit**, embedded from
   `packaging/systemd/andris@.service`. launchd and the Windows
   service manager are different shapes, not harder ones.
@@ -108,16 +127,28 @@ Small, and all of it mechanical:
   `scripts/build-andris-wheel-in-container.sh` produces a
   manylinux wheel. Neither other platform can use that path.
 - **No CI exists off Linux.** `ci.yml` is entirely
-  `[self-hosted, ...]` Debian 13; `release.yml` adds
+  `[self-hosted, ...]`, split between `debian-13`,
+  `debian-13-docker` and four jobs on `static`; `release.yml` adds
   `ubuntu-latest` and `ubuntu-24.04-arm`. There is no macOS or
   Windows runner in the fleet, and acquiring one is a
   fleet decision, not a code change.
 
 What is *not* a problem, and was checked: outside `platform/`,
-only `lib.rs` and `config.rs` name X11, and of the 15 integration
-tests in `andris/tests/` only `x11.rs` needs a display. The rest
-run against the synthetic platform, so the test suite is already
-portable.
+only `lib.rs` and `config.rs` name X11. The apparent hits in
+`server/keymap.rs:278` and `server/cursor.rs:173` are hex `0x11`
+literals.
+
+The test suite is less portable than this plan first recorded.
+Corrected 2026-12-13: of the 15 integration tests in
+`andris/tests/`, `x11.rs` already self-skips without
+`ANDRIS_TEST_DISPLAY` (`tests/x11.rs:92-110`) and `pulse.rs`
+self-skips on a variable of its own, but `cli.rs` spawns the real
+binary and depends on x11 being the default platform -- it passes
+`--display`, sets `DISPLAY=:99`, and probes `/tmp/.X11-unix`. Unit
+tests inside the crate name X11 too, in `config.rs` and `lib.rs`.
+And the `x11rb` dev-dependency cannot be made optional, because
+cargo has no optional dev-dependencies. Phase 1's plan has the
+inventory.
 
 ### Where the dogfood host actually is
 

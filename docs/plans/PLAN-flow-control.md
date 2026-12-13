@@ -282,6 +282,21 @@ commitment of this plan.
    `platform/`, not in `qemu/`, because #155's benefit reaches
    X11 on slow links too. Phase 3 decides what each backend
    contributes.
+
+   **Answered in phase 3's planning: the mechanism is shared, and
+   only qemu diffs pixels.** Both backends already funnel through
+   `DamageHub`, so that is where the stamped changes are
+   recorded. qemu diffs inside `Framebuffer::copy`, which has the
+   old and the new pixels in hand and so pays only for a
+   comparison in a loop that runs anyway -- and must diff,
+   because `update_from_patch` reports the whole clipped
+   rectangle whether or not a pixel differs, so counting its
+   damage would start streams on repaints that changed nothing.
+   X11 does not diff: it has no screen copy, so a diff there
+   would cost a GetImage per damage event or a held copy of the
+   screen. X11 therefore counts a redraw that changed nothing as
+   a change, which is accepted and bounded by
+   `MIN_PHOTOGRAPHIC_PERCENT`.
 6. **Where does a change's timestamp come from?** `heat.rs` uses
    `tokio::time::Instant` deliberately so tests can pause time,
    and damage arrives on threads that are not tokio's.
@@ -290,6 +305,20 @@ commitment of this plan.
    everything else. The alternative -- `heat.rs` taking a plain
    `std::time::Instant` -- would cost the pausable-time tests
    that make its behaviour testable at all.
+
+   **Answered in phase 3's planning: the platform stamps with
+   `tokio::time::Instant`, and nothing is given up.** The feared
+   trade-off does not exist. Tokio's own clock returns
+   `Instant::from_std(std::time::Instant::now())` unless
+   something in the process has paused time, and falls back to
+   the same value on a thread with no runtime even when something
+   has, so a stamp taken on qemu's D-Bus handler or X11's damage
+   thread cannot panic and is the monotonic clock in production.
+   `heat.rs` keeps its clock and every pausable-time test it has.
+   What the fallback does cost is a test that pauses time and
+   then stamps from a thread that is not tokio's: it would mix
+   wall-clock and paused stamps and pass while proving nothing,
+   so phase 3's tests inject stamps instead.
 7. **Does the cursor channel change too?** It also calls
    `start_acks(ACK_WINDOW)`, and its messages are small, so it is
    the case the message-counted window serves least badly.
@@ -332,7 +361,7 @@ document that lives in kerbside. Phase plans are written with
 |-------|------|--------|--------|
 | 1. A baseline on the shaped link | PLAN-flow-control-phase-01-baseline.md | Complete | 67e76d5 |
 | 2. Pace on bytes, not messages | PLAN-flow-control-phase-02-pacing.md | Complete | 14305a2 |
-| 3. Heat from what the platform delivers | PLAN-flow-control-phase-03-heat.md | Not started | |
+| 3. Heat from what the platform delivers | PLAN-flow-control-phase-03-heat.md | In progress | |
 | 4. Re-measure, and the spike's verdict | PLAN-flow-control-phase-04-remeasure.md | Not started | |
 | 5. Push audit | This file, below | Not started | |
 
@@ -493,12 +522,17 @@ its own screen, per open questions 5 and 6.
 
 The one part that cannot simply be moved is `photographic`.
 `HeatMap::record` takes two regions (`heat.rs:170`), and the
-photographic one is an encoder decision: `choose_encoding`
-(`updates/encode.rs:206-223`) picks JPEG when
-`looks_photographic` says so, and `frame()` then builds the
-region from the draws that came out lossy (its `is_lossy`
-filter over `update.draws`). The platform cannot make that call,
-having encoded nothing. `MIN_PHOTOGRAPHIC_PERCENT` (`heat.rs:66`)
+photographic one is an encoder decision. `choose_encoding`
+(`updates/encode.rs:394`) is handed a per-tile `photographic`
+flag, set by `compresses_poorly` and gated by
+`big_enough_for_jpeg` where the rect is cut up
+(`updates/encode.rs:270-277`); it sends JPEG only if the result
+is small enough to pay, and otherwise falls back to LZ4 or a
+bitmap. So the verdict that matters is the *outcome* rather than
+the prediction, and `frame()` reads it back from the draws that
+came out lossy (its `is_lossy` filter over `update.draws`). The
+platform cannot make that call: it has encoded nothing, and the
+call is not knowable before encoding. `MIN_PHOTOGRAPHIC_PERCENT` (`heat.rs:66`)
 is what stops a scrolling terminal or a build log from streaming,
 so it cannot be dropped. The fix splits the two inputs: change
 *times* at the platform's rate, and the photographic share still
@@ -676,6 +710,17 @@ measurement was the deliverable.
   over budget. A running maximum or an exponential average would
   reduce it. Premature until phase 4 has measured whether the
   simple prediction costs anything.
+- **Narrowing capture to the tiles that really changed.** Once
+  phase 3 has qemu diffing each update inside the copy it already
+  does, andris knows which tiles of a damaged rectangle actually
+  differ, and could capture and encode only those. Phase 3
+  deliberately does not: it keeps the diff off the path that
+  decides what reaches the client, because a diff that is wrong
+  there leaves stale pixels on the screen with nothing to correct
+  them, where the same bug in phase 3's design only mis-counts
+  heat. Worth revisiting once phase 4 has measured what the diff
+  costs and how often it fires.
+
 - **`stats.rs`'s dangling Prometheus comment.** `stats.rs:738`
   says the per-channel byte counters it leaves out of the summary
   are carried "by the Prometheus metrics". There is no Prometheus

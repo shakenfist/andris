@@ -331,7 +331,7 @@ document that lives in kerbside. Phase plans are written with
 | Phase | Plan | Status | Merged |
 |-------|------|--------|--------|
 | 1. A baseline on the shaped link | PLAN-flow-control-phase-01-baseline.md | Complete | 67e76d5 |
-| 2. Pace on bytes, not messages | PLAN-flow-control-phase-02-pacing.md | In progress | |
+| 2. Pace on bytes, not messages | PLAN-flow-control-phase-02-pacing.md | Complete | 14305a2 |
 | 3. Heat from what the platform delivers | PLAN-flow-control-phase-03-heat.md | Not started | |
 | 4. Re-measure, and the spike's verdict | PLAN-flow-control-phase-04-remeasure.md | Not started | |
 | 5. Push audit | This file, below | Not started | |
@@ -680,9 +680,9 @@ measurement was the deliverable.
   says the per-channel byte counters it leaves out of the summary
   are carried "by the Prometheus metrics". There is no Prometheus
   code and no `/metrics` endpoint in `andris/src`. Phase 2's
-  survey found it; phase 2 files it rather than fixing it, since
-  the budget reads its bytes from the ack window and not from the
-  counters.
+  survey found it and filed it as #172 rather than fixing it,
+  since the budget reads its bytes from the ack window and not
+  from the counters.
 - **#157, the JPEG fringe that is never repaired.** A sibling of
   these two from the same umbrella (#62), and genuinely separate:
   it is about the granularity at which an encoding is chosen, and

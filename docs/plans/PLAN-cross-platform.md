@@ -333,7 +333,7 @@ change how andris runs.
 
 | Phase | Plan | Status | Merged |
 |-------|------|--------|--------|
-| 1. Build without X11 | PLAN-cross-platform-phase-01-gating.md | Not started | |
+| 1. Build without X11 | [PLAN-cross-platform-phase-01-gating.md](PLAN-cross-platform-phase-01-gating.md) | In progress | |
 | 2. Wayland feasibility, on GNOME | PLAN-cross-platform-phase-02-wayland-spike.md | Not started | |
 | 3. The first non-X11 backend | PLAN-cross-platform-phase-03-backend.md | Not started | |
 | 4. macOS feasibility | PLAN-cross-platform-phase-04-macos-spike.md | Not started | |
@@ -342,21 +342,39 @@ change how andris runs.
 
 ### Phase 1: Build without X11
 
-Gate `platform/x11` and the `x11rb` dependency the way the qemu
-backend is gated, so that a build can omit them; replace the
-`/proc/self/status` read in `config.rs:452-458` with something
-portable; and reshape the platform validation in `config.rs` if
-open question 7 says it needs it. Prove it by building and testing
-with the X11 backend excluded, and by keeping the default build
-and the wheel byte-identical in behaviour.
+Planned in
+[`PLAN-cross-platform-phase-01-gating.md`](PLAN-cross-platform-phase-01-gating.md).
+
+Gate `platform/x11` and the `x11rb` dependency with a cargo
+feature, so that a build can omit them; replace the
+`/proc/self/status` read at `config.rs:577-581` with something
+portable; and reshape the platform validation in `config.rs`,
+which open question 7 turns out to need. Prove it by building and
+testing with the X11 backend excluded, and by keeping the default
+build and the wheel byte-identical in behaviour.
 
 This phase is worth doing even if every other phase ends in a
 refusal: it is the difference between "andris is a Linux program"
 and "andris has a Linux backend", and it is where the test suite
-stops silently depending on a display.
+stops silently depending on a display. That justification is now
+the whole of the phase's justification, the survey having
+retired the other one -- see the correction under *What is not
+portable yet*, where the claim that andris could not build
+without X11 headers is withdrawn.
+
+The phase plan's survey changed three things about this phase's
+scope. The feature must be default-on rather than opt-in like
+`qemu`, or the default build and the wheel change. The uid read
+wants `rustix`, which means promoting it to a non-optional
+dependency, rather than the few lines this plan assumed. And the
+test work is larger than `tests/x11.rs`: `tests/cli.rs` depends on
+x11 being the default platform, and unit tests in `config.rs` and
+`lib.rs` name X11 directly.
 
 Definition of done includes: `make test` passes with X11 excluded,
-and `tests/x11.rs` is skipped rather than broken.
+and `tests/x11.rs` is skipped rather than broken -- the latter
+already true today, so what the phase adds is that it does not
+compile when the backend is gated out.
 
 ### Phase 2: Wayland feasibility, on GNOME
 

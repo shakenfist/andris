@@ -335,7 +335,7 @@ depends on 3b, 3c and 3d being in it.
 | X11 starts streams over static content that something repaints | Accepted and recorded in decision 1. Bounded by `MIN_PHOTOGRAPHIC_PERCENT` and by a stream ending when heat decays. If it bites, the fix is the diff qemu has, and it would need a held screen copy. |
 | A test pauses tokio time and stamps from a real thread, passing while proving nothing | Decision 3. 3a injects stamps; the stamping site carries the comment; the definition of done checks it. |
 | Streams now start where they never did, and something downstream was relying on that | 3f reports every test whose expectations move, with a judgement per test rather than a blanket update. The management session decides each. |
-| `display.rs` or `damage.rs` crosses the 1500-line ratchet | Headroom stated per step in the briefs. `channel.rs` is out of scope at 1477. If a step cannot fit, it says so rather than inventing a split. |
+| `display.rs` or `damage.rs` crosses the 1500-line ratchet | Happened, at step 3b: `damage.rs` reached 1499 and review trimmed it to 1491. No later step may add to it, and `display.rs` has 138 lines for step 3f. `channel.rs` is out of scope at 1477. If a step cannot fit, it says so rather than inventing a split. |
 
 ## Definition of done
 
@@ -393,6 +393,12 @@ that changed, the date with its timezone, and CI results.
 - 2026-12-14 AEDT: the plan as first written had a definition-of-
   done item -- a phase 1 cell where a stream now starts -- that no
   step performed. Added as step 3h, after 3f, on Mikal's go-ahead.
+- 2026-12-14 AEDT: step 3b landed the shared mechanism at 1499
+  lines of `platform/damage.rs`, one line under the ratchet. Review
+  tightened the comments that carried derivations rather than traps,
+  which brought it to 1491. Nine lines is not headroom: no later
+  step in this phase may add to that file, and the next change to
+  it needs the split recorded in the master plan's Future work.
 - 2026-12-14 AEDT: step 3a found that the plan could not have
   worked as written. The acceptance test necessarily runs on the
   synthetic platform, which no step wired, so step 3f could never

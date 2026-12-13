@@ -712,6 +712,14 @@ measurement was the deliverable.
   over budget. A running maximum or an exponential average would
   reduce it. Premature until phase 4 has measured whether the
   simple prediction costs anything.
+- **Splitting `platform/damage.rs`.** Phase 3 left it at 1491
+  lines against a 1500-line ratchet, so the next change to it has
+  to split it first. The seam is visible already: the `Region` and
+  tile-grid arithmetic is half the file and has nothing to do with
+  subscriptions, waking or the hub's bookkeeping. Not done in
+  phase 3 because a split and a behaviour change in one pull
+  request is a review nobody can do properly.
+
 - **Narrowing capture to the tiles that really changed.** Once
   phase 3 has qemu diffing each update inside the copy it already
   does, andris knows which tiles of a damaged rectangle actually

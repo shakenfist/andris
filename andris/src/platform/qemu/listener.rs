@@ -74,7 +74,7 @@ use tracing::{debug, warn};
 use zbus::Fd;
 use zbus::fdo;
 
-use super::framebuffer::{Framebuffer, PixelFormat, Source};
+use super::framebuffer::{Framebuffer, PatchUpdate, PixelFormat, Source};
 use super::lag::{Lag, Lagging};
 use super::shm::Mapping;
 use crate::platform::{CursorReceiver, CursorShape, DamageHub, Rectangle, Size};
@@ -351,9 +351,12 @@ impl Shared {
         Ok(())
     }
 
-    /// Make the screen `size`, from `source`, and report it all damaged:
-    /// as a resize if the size changed. A screen from a registration
-    /// that has been replaced is dropped, as every other write is.
+    /// Make the screen `size`, from `source`, and report it all damaged
+    /// and all changed: as a resize if the size changed. The screen is
+    /// built afresh rather than copied into, so there is nothing to diff
+    /// a scanout against as [`Shared::update`] diffs a patch. A screen
+    /// from a registration that has been replaced is dropped, as every
+    /// other write is.
     fn replace(&self, registration: Registration, size: Size, source: Source<'_>) -> Result<()> {
         let resized = {
             let mut screen = self.screen()?;
@@ -378,15 +381,16 @@ impl Shared {
     }
 
     /// Copy `rect` with `copy`, and report what of it lies on the screen
-    /// as damage. An update from a registration that has been replaced
-    /// is dropped, as every other write is.
+    /// as damage, counting as change only the tiles of it whose pixels
+    /// the copy found different. An update from a registration that has
+    /// been replaced is dropped, as every other write is.
     fn update(
         &self,
         registration: Registration,
         rect: Rectangle,
-        copy: impl FnOnce(&mut Framebuffer) -> Result<Option<Rectangle>>,
+        copy: impl FnOnce(&mut Framebuffer) -> Result<Option<PatchUpdate>>,
     ) -> Result<()> {
-        let damaged = {
+        let updated = {
             let mut screen = self.screen()?;
             if !self.serves(registration) {
                 return Ok(());
@@ -396,8 +400,15 @@ impl Shared {
             };
             copy(screen)?
         };
-        match damaged {
-            Some(rect) => self.damage.damage(&[rect]),
+        match updated {
+            // The whole rectangle is damaged however little of it
+            // changed. Narrowing that to the diff would put the diff on
+            // the path that decides whether pixels reach a client, where
+            // a mistake leaves a stale picture with nothing to correct
+            // it; here it can only mis-count how busy the desktop is.
+            Some(update) => self
+                .damage
+                .damage_with_changed(&[update.damaged], &update.changed),
             None => Ok(()),
         }
     }
@@ -963,6 +974,52 @@ mod tests {
             .cursor_define(2, 2, 0, 0, ByteBuf::from(vec![0x22; 16]))
             .await;
         assert!(cursor.borrow().is_some());
+    }
+
+    /// What the guest's device flushed is not what the guest drew
+    /// differently, so an update can hold exactly the pixels already on
+    /// the screen. The rectangle is reported damaged either way, because
+    /// damage is what decides whether pixels reach a client; only the
+    /// count of how busy the desktop is follows the diff.
+    #[tokio::test]
+    async fn an_update_of_the_pixels_already_there_damages_without_changing() {
+        let shared = Arc::new(Shared::new());
+        let registration = shared.serve_next();
+        let mut map = MapListener::new(shared.clone(), registration);
+        let screen = shareable(1);
+        let (w, h) = (SCREEN.width as i32, SCREEN.height as i32);
+        map.scanout_map(
+            Fd::from(&screen),
+            0,
+            SCREEN.width,
+            SCREEN.height,
+            SCREEN.width * 4,
+            super::super::X8R8G8B8,
+        )
+        .await
+        .unwrap();
+        let subscription = shared.damage.subscribe().unwrap();
+        subscription.take().unwrap();
+        assert!(subscription.take_changes().unwrap().is_empty());
+
+        // The guest flushed an area it had redrawn with the pixels
+        // already in it.
+        map.update_map(0, 0, w, h).await.unwrap();
+        assert!(
+            !subscription.take().unwrap().is_empty(),
+            "the rectangle must still be captured"
+        );
+        assert!(
+            subscription.take_changes().unwrap().is_empty(),
+            "a flush that changed no pixel was counted as change"
+        );
+
+        // And the guest drawing something is counted.
+        use std::os::unix::fs::FileExt;
+        screen.write_all_at(&painted(2), 0).unwrap();
+        map.update_map(0, 0, w, h).await.unwrap();
+        assert!(!subscription.take().unwrap().is_empty());
+        assert_eq!(subscription.take_changes().unwrap().len(), 1);
     }
 
     #[test]

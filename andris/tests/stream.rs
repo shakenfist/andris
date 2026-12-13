@@ -400,6 +400,62 @@ async fn stream_video(
     (video, create)
 }
 
+/// How often a desktop changes where a test watches a stream start
+/// against a frame rate of its own choosing: 30 times a second, which is
+/// what a video playing on the desktop delivers.
+const CHANGE_INTERVAL: Duration = Duration::from_millis(33);
+
+/// A frame interval that cannot carry every change: four frames a
+/// second, which is what a link with little bandwidth leaves a display
+/// channel.
+const SLOW_INTERVAL: Duration = Duration::from_millis(250);
+
+/// How many changes [`stream_while_changing`] drives before concluding
+/// that no stream will start: at [`CHANGE_INTERVAL`] that is six
+/// seconds, three times the window a tile's changes count over, and time
+/// for more than the [`HOT_FRAMES`] frames a stream needs even at
+/// [`SLOW_INTERVAL`].
+const WATCHED_CHANGES: usize = 180;
+
+/// Play a video in [`VIDEO`] at [`CHANGE_INTERVAL`] on a server whose
+/// display channel sends at most one frame every `frame_interval`, and
+/// watch until a stream starts over it.
+///
+/// The desktop is changed from the test's own task, between reads,
+/// rather than from a task sleeping alongside it, so that the changes go
+/// in at their own rate whatever else the host is doing.
+///
+/// Panics with what it saw: how many changes went in, how many frames of
+/// draws came out, and how far apart those frames were, which is what
+/// decides whether the changes credited to a tile count as one run.
+async fn stream_while_changing(frame_interval: Duration) {
+    let display = DisplayOptions {
+        frame_interval,
+        ..display_options()
+    };
+    let (server, _main, mut client) = open_display_on(
+        TestServer::start_sized(WIDE, display).await,
+        capabilities::DEFAULT_DISPLAY,
+    )
+    .await;
+    let mut viewer = Viewer::start(&server, &mut client).await;
+    let started = Instant::now();
+    let mut changes = 0;
+    while viewer.created.is_empty() && changes < WATCHED_CHANGES {
+        server.platform.animate(VIDEO).unwrap();
+        changes += 1;
+        viewer.read_for(&mut client, CHANGE_INTERVAL).await;
+    }
+    let elapsed = started.elapsed();
+    let frames = viewer.marks;
+    assert!(
+        !viewer.created.is_empty(),
+        "no stream after {changes} changes over {elapsed:?}, \
+         which sent {frames} frames of draws, a mean {:?} apart",
+        elapsed / frames.max(1) as u32,
+    );
+}
+
 /// A `STREAM_REPORT` for `stream_id` with `unique_id`, of five frames, one
 /// dropped.
 fn stream_report(stream_id: u32, unique_id: u32) -> StreamReport {
@@ -509,6 +565,23 @@ async fn a_playing_video_streams_and_its_frames_decode() {
     assert_eq!(checked, 3, "too few frames were sent");
     assert_eq!(viewer.created.len(), 1);
     assert!(viewer.destroyed.is_empty());
+}
+
+/// A desktop changing far faster than the display channel can send
+/// frames is the case a stream is worth the most in, so it must still
+/// start one: what makes an area worth streaming is how often the
+/// desktop changes, not how often andris manages to send it.
+#[tokio::test]
+#[ignore = "andris counts a tile's changes once per frame it sends, so a channel sending slower than the desktop changes cannot reach the count"]
+async fn a_video_streams_while_frames_go_out_slower_than_it_changes() {
+    stream_while_changing(SLOW_INTERVAL).await;
+}
+
+/// The control for the test above: the same video, changing at the same
+/// rate, on a channel whose frames keep up with it.
+#[tokio::test]
+async fn the_same_video_streams_when_frames_keep_up() {
+    stream_while_changing(INTERVAL).await;
 }
 
 #[tokio::test]

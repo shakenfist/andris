@@ -148,8 +148,20 @@ target benefits and #155 is met rather than half-met.
 ### 2. Change counting does not touch what gets captured
 
 `DamageHub::damage` keeps its signature and its meaning: the
-rectangles that must be re-captured. A new method records verified
-changes for heat alongside it, and the backends call both.
+rectangles that must be re-captured. What changed in planning is
+who records: `damage` itself stamps and records what it is given,
+so every backend counts change by default, and qemu alone
+overrides that with a method carrying the tiles its diff proved
+changed.
+
+The first draft had each backend call a second method alongside
+`damage`, and step 3a proved that wrong before any of it was
+built. There are seven production call sites -- one in X11, two in
+qemu, four in the synthetic platform -- and the synthetic one is
+the platform every integration test runs on, so an opt-in scheme
+would have left the acceptance test unable to pass however
+correctly the rest was wired. Recording by default is also the
+only version that a fourth backend cannot silently forget.
 
 The alternative -- having qemu report only the diffed rectangles
 as damage -- is tempting, because it would also cut what the
@@ -303,10 +315,10 @@ step reports the failure text.
 | Step | Effort | Model | Isolation | Brief for sub-agent |
 |------|--------|-------|-----------|---------------------|
 | 3a | high | opus | none | Write #155's acceptance test and leave it failing. Changes arrive at 30 Hz while frames are sent at 4 Hz, and a stream starts. Drive it with paused tokio time, injecting stamps directly rather than spawning a thread -- read decision 3 for why a thread would make the test pass while proving nothing. The harness is `andris/tests/support/display.rs` and `andris/tests/stream.rs`; `heat.rs:334-555` shows the pausable-time style. Report the failure text verbatim: it must fail because the tile's history clears on the 250 ms gap (`heat.rs:181`), not because the test is miswired. Leave everything uncommitted. |
-| 3b | high | opus | none | Add the shared mechanism to `andris/src/platform/damage.rs` (1296 lines, 204 under the ratchet). A per-subscription queue of stamped changed-tile regions beside `Pending` (`:478`), drained by a sibling of `take()` (`:529`), under the existing lock; and a `DamageHub` method the backends call to record a verified change at an instant. `DamageHub::damage` (`:652`) keeps its signature and meaning untouched -- read decision 2. Cap the queue and drop the oldest on overflow, per decision 7. Stamp with `tokio::time::Instant::now()` and comment at that site why it is safe off-runtime, per decision 3. Unit tests in the file's own test module. |
+| 3b | high | opus | none | Add the shared mechanism to `andris/src/platform/damage.rs` (1296 lines, 204 under the ratchet). A per-subscription queue of stamped changed-tile regions beside `Pending` (`:478`), drained by a sibling of `take()` (`:529`), under the existing lock. `DamageHub::damage` (`:652`) keeps its signature and its meaning, and additionally stamps and records what it is given, so every backend counts change with no wiring of its own; add beside it the method qemu uses to supply damaged and changed separately. Read decision 2, including why recording is the default rather than opt-in. Cap the queue and drop the oldest on overflow, per decision 7. Stamp with `tokio::time::Instant::now()` and comment at that site why it is safe off-runtime, per decision 3. Unit tests in the file's own test module. |
 | 3c | high | opus | none | Give `HeatMap` its platform-rate entry point in `andris/src/server/updates/heat.rs`. `record` (`:170`) keeps its signature and its caller, per decision 6. The new method takes one stamp and one changed region and applies decision 4: each tile's change inherits that tile's most recent `Change.photographic`, and a tile with no history counts as not photographic. Do not change `MIN_PHOTOGRAPHIC_PERCENT`, `HOT_FRAMES`, `HOT_WINDOW` or `HOT_MAX_GAP`. Re-denominate `MAX_TILE_CHANGES` (`:78-79`) and rewrite its doc per decision 8, keeping the value at 120. The module doc (`:8-11`) says heat "records each frame it sends" and is now wrong: rewrite it rather than appending. Tests for the inheritance rule, including a tile that has never been sent. |
-| 3d | high | opus | none | Make qemu diff. In `andris/src/platform/qemu/framebuffer.rs`, `copy` (`:230`) converts pixel format row by row into `self.data`; have it also report which tiles actually changed, comparing the converted bytes against what they overwrite. A reusable scratch buffer on the `Framebuffer` is acceptable; a second pass over the whole rectangle is not. `update_from_patch` (`:213`) keeps returning the clipped rectangle for capture, unchanged. Wire the changed tiles through `Shared::update` (`platform/qemu/listener.rs:383-403`), whose damage call is at `:399-402`, to 3b's new hub method. Correctness matters more than elegance here: a diff that misses a change loses a stream, and one that invents a change invents a stream. Test with an update whose pixels are identical to the screen's, which must report no change. |
-| 3e | medium | sonnet | none | Wire X11. `report` (`andris/src/platform/x11/damage.rs:101-105`) calls `hub.damage(&batch.damaged)` at `:104`; have it also record those same rectangles as changes through 3b's new hub method, stamped at that point. X11 does not diff -- read decision 1 for why, and say so in a comment at the call site, because a reader who has seen qemu's diff will wonder. The thread is not tokio's, which decision 3 explains is safe. Do not touch `platform/x11/capture.rs`. Extend the existing test around `damage.rs:266-274`. |
+| 3d | high | opus | none | Make qemu diff. In `andris/src/platform/qemu/framebuffer.rs`, `copy` (`:230`) converts pixel format row by row into `self.data`; have it also report which tiles actually changed, comparing the converted bytes against what they overwrite. A reusable scratch buffer on the `Framebuffer` is acceptable; a second pass over the whole rectangle is not. `update_from_patch` (`:213`) keeps returning the clipped rectangle for capture, unchanged. Wire the changed tiles through `Shared::update` (`platform/qemu/listener.rs:383-403`), whose damage call is at `:399-402`, to 3b's method that takes damaged and changed separately. qemu's other call site, the full-screen damage on resize at `listener.rs:376`, keeps plain `damage`: a resize really did change every pixel, and there is nothing to diff it against. Correctness matters more than elegance here: a diff that misses a change loses a stream, and one that invents a change invents a stream. Test with an update whose pixels are identical to the screen's, which must report no change. |
+| 3e | medium | sonnet | none | Confirm X11 needs no wiring, and say why where a reader will look. Under decision 2 `report` (`andris/src/platform/x11/damage.rs:101-105`) already records change by calling `hub.damage(&batch.damaged)` at `:104`, so this step changes no behaviour: verify that by test rather than by reading, since the whole point of recording by default is that it is easy to believe without checking. Leave a comment at that call site saying X11 counts damage undiffed and why -- a reader who has seen qemu's diff will wonder. The thread is not tokio's, which decision 3 explains is safe. Do not touch `platform/x11/capture.rs`. Extend the existing test around `damage.rs:266-274`. |
 | 3f | high | opus | none | Drain and make 3a pass. In `andris/src/server/display.rs` (1362 lines, 138 under the ratchet), drain the subscription's stamped changes and feed each to 3c's entry point, with its own stamp and in order, before `detect()` runs at `:999`. Read decision 5: one batch recorded under a single `now` reproduces the bug this phase exists to fix, so the per-entry stamping is the point. Do not change `frame()`'s photographic region (`:805-809`) or the send gate (`:300-310`). 3a must now pass; report its output. Then run the whole suite and report any test whose expectations the new change rate alters, with your judgement on whether each is a real regression or a test that encoded the old behaviour. |
 | 3h | medium | sonnet | none | Run one cell on kerbside's shaped-link rig and record what it shows. The cell is 150 ms / 2 Mbit busy, whose before-figure is `streams_created` 0 (`docs/performance/flow-control-baseline.md:650`). The runbook is a section of that same file -- there is no separate runbook page. Mirror phase 2's step 2a invocation, which was `PROFILES='150:2' ACTIVITIES='busy:30:3' CONFIGS='relay:0:0'` with two repeats, and record the andris, kerbside and qemu versions as that step did. Report `streams_created` before and after, and the keypress latencies beside it so a reader can see whether the stream helped or merely started. Append the cell to `docs/performance/flow-control-baseline.md` in the style of its existing sections. Do not change code. |
 | 3g | medium | sonnet | none | Verify and prepare the landing. `pre-commit run --all-files`, `make lint`, `make test`, and the `mutation-check` helper over 3c's inheritance rule and 3d's diff -- break each and prove a test fails. Document the behaviour change in `docs/` where a user would look for it: streams can now start on a link too slow to have started one before, and the two backends count change differently. Do not add plan phase or decision citations to code or docs. Draft the PR body, noting that #155 is closed by it. Do not file anything or open anything. |
@@ -342,6 +354,10 @@ depends on 3b, 3c and 3d being in it.
 - [ ] `git diff develop...HEAD -- andris/src/server/updates/lossy.rs`
       is empty.
 - [ ] `DamageHub::damage`'s signature is unchanged from develop.
+- [ ] Every backend records change without wiring of its own: the
+      synthetic platform is not named in the diff of
+      `andris/src/platform/synthetic/`, and the acceptance test
+      passes on it regardless.
 - [ ] An update whose pixels match the screen's reports no change
       on qemu, proved by a test.
 - [ ] A tile with no encoder verdict counts as not photographic,
@@ -377,6 +393,13 @@ that changed, the date with its timezone, and CI results.
 - 2026-12-14 AEDT: the plan as first written had a definition-of-
   done item -- a phase 1 cell where a stream now starts -- that no
   step performed. Added as step 3h, after 3f, on Mikal's go-ahead.
+- 2026-12-14 AEDT: step 3a found that the plan could not have
+  worked as written. The acceptance test necessarily runs on the
+  synthetic platform, which no step wired, so step 3f could never
+  have made it pass. Decision 2 amended: recording is the default
+  inside `DamageHub::damage` and qemu overrides it, rather than
+  each backend opting in. That shrinks step 3e to a verification
+  and removes a trap a fourth backend would have fallen into.
 - 2026-12-14 AEDT: decision 3 overclaimed that a stamp taken off a
   tokio runtime "cannot panic". Reading `with_clock` shows one
   panic path, on a thread whose thread-locals have been destroyed.

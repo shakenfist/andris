@@ -895,6 +895,18 @@ async fn a_client_that_stops_acknowledging_cuts_the_target() {
     assert_eq!(stats.streams_destroyed, 0, "the stream ended");
 }
 
+/// How many holds [`a_frame_the_budget_holds_back_is_a_server_drop`]
+/// drives before it gives up on one being charged to the budget. More
+/// than one because a hold is only charged once the gate opens again,
+/// and a hold the client ends promptly can be over before the display
+/// loop has reached its gate with the budget shut.
+const HOLDS: usize = 3;
+
+/// How long that test reads for, after acknowledging, while a hold is
+/// charged: long enough for the display loop to reach its gate several
+/// times over at [`INTERVAL`].
+const HOLD_RECORDED: Duration = Duration::from_millis(400);
+
 /// A frame the byte budget holds back is a server drop, as one the ack
 /// window holds back is: a stream's rate control is told that the server
 /// could not send a frame that was due, whichever gate stopped it.
@@ -912,52 +924,97 @@ async fn a_frame_the_budget_holds_back_is_a_server_drop() {
     let before = session.stats();
 
     // Lossless from here, so that one draw can be made larger than the
-    // budget, and nothing more is acknowledged, so that none of it
-    // retires.
+    // budget.
     send_compression(&mut client, image_compression::OFF).await;
     viewer.read_for(&mut client, INTERVAL).await;
-    viewer.acking = false;
-    let draws = viewer.draws.len();
-    server.platform.paint(ABOVE_VIDEO, (0, 0, 255)).unwrap();
-    viewer
-        .read_until(&mut client, "the draw over budget arrives", |viewer| {
-            viewer.draws.len() > draws
+
+    // Each hold shuts the gate with one draw bigger than the budget and
+    // opens it again with the `ACK`s the client has earned. The server
+    // drop is proven by the first hold; the wait is recorded when the
+    // gate opens, so a hold the client ends before the loop has reached
+    // its gate again leaves the counter where it was, and the next hold
+    // offers it another chance. What this asserts is that holds are
+    // charged to the budget and never to the ceiling, not that any one
+    // of them is.
+    let mut charged = false;
+    for hold in 0..HOLDS {
+        // Nothing is acknowledged from here, so none of the draw's
+        // bytes retire while the hold lasts.
+        viewer.acking = false;
+        let draws = viewer.draws.len();
+        // A shade of its own for each hold: `paint` reports the whole
+        // rectangle as damage either way, but a repaint in the colour
+        // already there leaves the encoder nothing to send, and the draw
+        // waited for below would never arrive.
+        let shade = 255 - (hold as u8) * 64;
+        server.platform.paint(ABOVE_VIDEO, (0, 0, shade)).unwrap();
+        viewer
+            .read_until(&mut client, "the draw over budget arrives", |viewer| {
+                viewer.draws.len() > draws
+            })
+            .await;
+
+        // The video plays on, so a stream frame falls due every interval
+        // with no room for one. Counted from this hold's own start, so
+        // that a second hold waits for the gate to shut again rather
+        // than reading the first hold's drop and acknowledging into an
+        // open gate.
+        let drops = session.stats().stream_server_drops;
+        wait_until("the budget costs the stream a frame", || {
+            session.stats().stream_server_drops > drops
         })
         .await;
+        // A handful of the 41 messages the ceiling allows are
+        // outstanding, so what held those frames was the bytes they
+        // carried. Counted once the client has read everything sent, so
+        // that messages still on their way are not mistaken for messages
+        // never sent.
+        viewer.read_for(&mut client, INTERVAL * 2).await;
+        let unacked = client.received() - viewer.acked;
+        assert!(
+            u64::from(unacked) < MAX_UNACKED_MESSAGES / 2,
+            "{unacked} messages unacknowledged, near enough the ceiling that the \
+             window could have held the frames"
+        );
 
-    // The video plays on, so a stream frame falls due every interval
-    // with no room for one.
-    wait_until("the budget costs the stream a frame", || {
-        session.stats().stream_server_drops > before.stream_server_drops
-    })
-    .await;
-    // A handful of the 41 messages the ceiling allows are outstanding,
-    // so what held those frames was the bytes they carried. Counted
-    // once the client has read everything sent, so that messages still
-    // on their way are not mistaken for messages never sent.
-    viewer.read_for(&mut client, INTERVAL * 2).await;
-    let unacked = client.received() - viewer.acked;
-    assert!(
-        u64::from(unacked) < MAX_UNACKED_MESSAGES / 2,
-        "{unacked} messages unacknowledged, near enough the ceiling that the \
-         window could have held the frames"
-    );
-
-    // Acknowledging the window the client has read ends the wait, and
-    // the wait is charged to the budget and never to the ceiling.
-    let windows = unacked / WINDOW;
-    assert!(windows > 0, "a whole window has been read");
-    for _ in 0..windows {
-        client.send(display_client::ACK, &[]).await;
+        // Acknowledging the windows the client has read ends the hold.
+        // The viewer's tally moves with them, so that acknowledging as
+        // ryll does from here does not acknowledge them twice.
+        let windows = unacked / WINDOW;
+        assert!(windows > 0, "a whole window has been read");
+        for _ in 0..windows {
+            client.send(display_client::ACK, &[]).await;
+        }
+        viewer.acked += windows * WINDOW;
+        viewer.acking = true;
+        // Read on while the gate opens, as ryll would: a client that
+        // stops reading here would shut the ack window instead and the
+        // next hold would be the ceiling's, not the budget's.
+        charged = viewer
+            .read_until_within(&mut client, HOLD_RECORDED, |_| {
+                session.stats().budget_wait.count > before.budget_wait.count
+            })
+            .await;
+        if charged {
+            break;
+        }
     }
-    wait_until("the budget's wait is recorded", || {
-        session.stats().budget_wait.count > 0
-    })
-    .await;
-    assert_eq!(
-        session.stats().window_wait.count,
+
+    let stats = session.stats();
+    assert!(
+        charged,
+        "no hold of {HOLDS} was charged to the budget: budget_wait {} -> {}, window_wait \
+         {} -> {}, server drops {} -> {}",
+        before.budget_wait.count,
+        stats.budget_wait.count,
         before.window_wait.count,
-        "no wait was charged to the message ceiling"
+        stats.window_wait.count,
+        before.stream_server_drops,
+        stats.stream_server_drops,
+    );
+    assert_eq!(
+        stats.window_wait.count, before.window_wait.count,
+        "a wait was charged to the message ceiling"
     );
 }
 

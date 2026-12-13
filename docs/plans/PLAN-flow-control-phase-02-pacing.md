@@ -560,6 +560,22 @@ display byte budget.*, *Verify phase 2 and prepare the landing.*
   `a_wait_part_way_through_a_frame_is_recorded`, which is
   `:269-321`. Found by checking the briefs' premises before sending
   them rather than by the agent tripping over it.
+- **A counter's two ends have to be marked in the same kind of
+  place, found by CI on the first push, 2026-12-13.** The first
+  implementation marked the start of a budget wait inside
+  `ChannelConn::wait_for_ack` and its end in the display loop's
+  gate. A `select!` returns as soon as any one branch is ready and
+  need never poll the branch holding the wait, so a pass where the
+  scrub tick or a timer came due ended with a frame held and
+  nothing marking it; the `ACK` that freed the frame was then
+  charged to neither counter, while the drop it caused was counted.
+  `ChannelConn::budget_wait_begin` now marks the start at the gate,
+  beside the end, where the decision to wait is reached every pass
+  and cannot be skipped. The test this failed in
+  (`a_frame_the_budget_holds_back_is_a_server_drop`) drove one hold
+  and asserted on it; it drives several now and takes the first that
+  is charged, and names both counters and the drop count when none
+  is, which is the diagnosis the first failure did not carry.
 
 ## Back brief
 

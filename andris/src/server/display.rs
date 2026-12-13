@@ -338,6 +338,20 @@ pub async fn run(ctx: ChannelContext, mut conn: ChannelConn<DisplayOpcode>) -> R
             (true, true) if !bytes_fit => Wait::Ack,
             _ => Wait::Message,
         };
+        if matches!(wait, Wait::Ack) {
+            // Marked here, where the budget is what holds the frame
+            // back, rather than inside the wait itself: the `select!`
+            // below returns as soon as any branch is ready, so a pass
+            // where the scrub tick or a timer came due need never poll
+            // the wait at all. Marking it there lost the whole episode
+            // when the `ACK` that freed the frame arrived before a pass
+            // that did poll it, leaving a frame the budget demonstrably
+            // held -- it was counted a server drop -- charged to
+            // neither counter. Does nothing when a wait is already in
+            // progress, so a wait decided on again each pass stays one
+            // episode.
+            display.conn.budget_wait_begin();
+        }
         let next_frame = display.next_frame;
         let next_drop = display.next_drop;
         let quiet_at = display.streams.live().map(Stream::quiet_at);

@@ -721,12 +721,14 @@ impl<O: AckedOpcode> ChannelConn<O> {
     /// has earned never comes, and this would wait for the whole
     /// session.
     ///
-    /// The wait is marked here and recorded as one `budget_wait` by
-    /// [`ChannelConn::budget_wait_over`], never as a `window_wait`:
-    /// that counter is what the ack window's message ceiling costs a
-    /// handler, and a handler pacing itself has not been held up by the
-    /// ceiling. A wait a `select!` arm cancels and the next pass
-    /// resumes stays one episode, as the window's does.
+    /// The wait is not marked here. A handler marks it with
+    /// [`ChannelConn::budget_wait_begin`] when it decides to wait, and
+    /// [`ChannelConn::budget_wait_over`] records it as one
+    /// `budget_wait`, never as a `window_wait`: that counter is what
+    /// the ack window's message ceiling costs a handler, and a handler
+    /// pacing itself has not been held up by the ceiling. A wait a
+    /// `select!` arm cancels and the next pass resumes stays one
+    /// episode, as the window's does.
     ///
     /// Cancel-safe, as [`ChannelConn::wait_for_room`] is: a message
     /// read is kept, the wait keeps its start, and an `ACK` read is
@@ -734,19 +736,37 @@ impl<O: AckedOpcode> ChannelConn<O> {
     pub async fn wait_for_ack(&mut self) -> Result<()> {
         let until = self.acks.saturating_add(1);
         while self.acks < until {
-            self.budget_since.get_or_insert_with(Instant::now);
             self.read_while_waiting().await?;
         }
         Ok(())
     }
 
-    /// End a wait taken by [`ChannelConn::wait_for_ack`], recording it
-    /// as one `budget_wait`; do nothing if none is in progress.
+    /// Mark the start of a wait for the handler's own pacing, if none is
+    /// in progress; a second call while one is leaves its start where it
+    /// was, so a wait the handler decides on again each pass round stays
+    /// one episode.
+    ///
+    /// Called where the handler decides to wait, and not inside
+    /// [`ChannelConn::wait_for_ack`], because a `select!` returns as
+    /// soon as any one of its branches is ready and need never poll the
+    /// branch holding that call: a scrub tick or a timer that came due
+    /// in the same pass would then end the pass with the handler held up
+    /// and nothing marking it, and the `ACK` that freed it would be
+    /// charged nothing at all. The decision is reached every pass, so
+    /// marking it there cannot be skipped.
+    pub fn budget_wait_begin(&mut self) {
+        self.budget_since.get_or_insert_with(Instant::now);
+    }
+
+    /// End a wait marked by [`ChannelConn::budget_wait_begin`],
+    /// recording it as one `budget_wait`; do nothing if none is in
+    /// progress.
     ///
     /// Called by the handler once what it was pacing on has room again,
     /// rather than by the `ACK` handler as a window wait is: the
     /// condition is the handler's own, so this is the only place that
-    /// can see the wait end. An `ACK` that retires bytes without
+    /// can see the wait end, as its start is the only place that can
+    /// see the wait begin. An `ACK` that retires bytes without
     /// leaving room for a frame therefore continues one episode instead
     /// of closing it.
     pub fn budget_wait_over(&mut self) {

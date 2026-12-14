@@ -747,6 +747,35 @@ impl Display {
         result
     }
 
+    /// Record in the heat map every change the platform has reported
+    /// since the last frame, each under its own stamp and oldest first.
+    ///
+    /// The stamps are older than the frame that drains them, which is why
+    /// they go in before it records its own: a gap between two changes is
+    /// measured by saturating subtraction, so an older change recorded
+    /// after a newer one measures no gap at all, and a tile's run would
+    /// neither break where it should nor age out of its window.
+    fn record_changes(&mut self) -> Result<()> {
+        if !self.streams.enabled() {
+            // Nothing reads the heat map once streams are off, and they
+            // never come back on. The queue is capped, so leaving it to
+            // the platform costs nothing.
+            return Ok(());
+        }
+        let mut changes = self
+            .damage
+            .take_changes()
+            .context("taking the desktop's changes")?;
+        // A change is stamped before the hub takes the lock it queues
+        // under, so two platform threads reporting at once can queue
+        // theirs out of order.
+        changes.sort_by_key(|change| change.at);
+        for change in changes {
+            self.heat.record_change(change.at, &change.region);
+        }
+        Ok(())
+    }
+
     /// Take the pending damage, capture it, and send what changed and
     /// then `MARK`; or, for the first frame or after a resize, run the
     /// start sequence from a capture of the whole desktop. A failed
@@ -758,6 +787,10 @@ impl Display {
     async fn frame(&mut self) -> Result<()> {
         self.damage_pending = false;
         let taken = self.damage.take().context("taking the desktop's damage")?;
+        // Ahead of the frame's own `now`, and ahead of the exit for
+        // damage that turned out to be nothing, so that what the desktop
+        // did is counted whether or not this frame sends anything.
+        self.record_changes()?;
         if taken.is_empty() {
             return Ok(());
         }
@@ -986,14 +1019,16 @@ impl Display {
     /// Record a frame sent at `now`, which changed `changed`, of which
     /// `photographic` went out photographic, in the heat map, and start
     /// or end a stream as it says. Does nothing when streams may not be
-    /// sent, or the frame changed nothing.
+    /// sent. A frame that changed nothing is still weighed, because the
+    /// platform's own changes have gone into the map by then and may be
+    /// all the evidence a stream needs.
     async fn detect(
         &mut self,
         now: Instant,
         changed: &Region,
         photographic: &Region,
     ) -> Result<()> {
-        if !self.streams.enabled() || changed.is_empty() {
+        if !self.streams.enabled() {
             return Ok(());
         }
         self.heat.record(now, changed, photographic);

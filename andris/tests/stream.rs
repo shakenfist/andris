@@ -426,8 +426,8 @@ const WATCHED_CHANGES: usize = 180;
 /// in at their own rate whatever else the host is doing.
 ///
 /// Panics with what it saw: how many changes went in, how many frames of
-/// draws came out, and how far apart those frames were, which is what
-/// decides whether the changes credited to a tile count as one run.
+/// draws came out, and how far apart those frames were, so that a failure
+/// shows whether the channel was sending at the rate it was given.
 async fn stream_while_changing(frame_interval: Duration) {
     let display = DisplayOptions {
         frame_interval,
@@ -510,8 +510,16 @@ async fn a_playing_video_streams_and_its_frames_decode() {
 
     let started = Instant::now();
     let (video, create) = stream_video(&server, &mut client, &mut viewer, VIDEO).await;
-    // Twenty frames at least, a frame interval apart.
-    assert!(started.elapsed() >= INTERVAL * 19);
+    // A run of changes, not a single frame. A tick of the video adds at
+    // most two of the changes a tile needs -- the platform's own, and the
+    // frame that sends it -- so twenty of them cannot be in before half
+    // that many ticks.
+    let ticks = HOT_FRAMES as u32 / 2;
+    assert!(
+        started.elapsed() >= INTERVAL * (ticks - 1),
+        "a stream started after {:?}, within {ticks} ticks of the video",
+        started.elapsed()
+    );
     assert_eq!(create.dest, wire_rect(VIDEO));
     viewer
         .read_until(&mut client, "frames flow", |viewer| viewer.frames >= 3)
@@ -572,7 +580,6 @@ async fn a_playing_video_streams_and_its_frames_decode() {
 /// start one: what makes an area worth streaming is how often the
 /// desktop changes, not how often andris manages to send it.
 #[tokio::test]
-#[ignore = "andris counts a tile's changes once per frame it sends, so a channel sending slower than the desktop changes cannot reach the count"]
 async fn a_video_streams_while_frames_go_out_slower_than_it_changes() {
     stream_while_changing(SLOW_INTERVAL).await;
 }

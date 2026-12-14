@@ -79,13 +79,13 @@
       }
     },
     "tools/source-size-ratchet.py": {
-      "sha": "fa4cad633ebc6d52162fbb058b49244fd7f2658e",
-      "date": "2026-12-08",
+      "sha": "9418050c80fcc4f70fb90bf3fb696818a2bba178",
+      "date": "2026-12-11",
       "imported": {
         "repo": "shakenfist/development",
         "reviewer": "mikal",
         "path": "templates/source-size-ratchet/source-size-ratchet.py",
-        "commit": "facbd4fc8f0265cba40e81c07b8e1f718ca9d008",
+        "commit": "0935cbc7834c60bfde998472cefd4908fbfbd3b0",
         "verified": true
       }
     },

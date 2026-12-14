@@ -13,9 +13,11 @@
 //! only with a frame the display channel managed to send, through
 //! [`HeatMap::record`]. So nothing here looks at pixels, and a change
 //! that carries no verdict of its own takes the tile's last one, a tile
-//! nothing has sent yet counting as not photographic. Change is counted
-//! where it happens rather than where it is sent, because a link too
-//! slow to send often would otherwise never show a tile as hot.
+//! nothing has sent yet counting as not photographic. A frame settles
+//! its verdict on the change the platform already recorded, where there
+//! is one, so a change andris both saw and sent counts once. Change is
+//! counted where it happens rather than where it is sent, because a link
+//! too slow to send often would otherwise never show a tile as hot.
 //!
 //! A tile is *hot* when it changed at least [`HOT_FRAMES`] times
 //! within [`HOT_WINDOW`], with no gap of more than [`HOT_MAX_GAP`]
@@ -95,12 +97,17 @@ pub const MAX_TILE_CHANGES: usize =
 /// larger area: a video window that was moved or enlarged.
 pub const OUTGROWN_FACTOR: u64 = 2;
 
-/// One frame's change to one tile.
+/// One change to one tile.
 #[derive(Debug, Clone, Copy)]
 struct Change {
     at: Instant,
     /// Whether the tile went out photographic.
     photographic: bool,
+    /// Whether an encoder decided that, rather than it being inherited
+    /// from the tile's last change. A change still awaiting its verdict
+    /// takes the one the frame that sends it brings, so a change the
+    /// platform reported and andris sent counts once, not twice.
+    verdicted: bool,
 }
 
 /// An area worth streaming.
@@ -177,7 +184,10 @@ impl HeatMap {
     }
 
     /// Record a frame sent at `now`: it changed the tiles of `changed`,
-    /// and those also in `photographic` went out photographic. Regions of
+    /// and those also in `photographic` went out photographic. Where the
+    /// platform already recorded the change this frame carries, the
+    /// verdict settles that change in place; where it did not, as on the
+    /// refresh path, the frame records a change of its own. Regions of
     /// another size than the surface's record nothing.
     pub fn record(&mut self, now: Instant, changed: &Region, photographic: &Region) {
         if changed.size() != self.grid.size() {
@@ -190,7 +200,19 @@ impl HeatMap {
             };
             let verdict =
                 photographic.size() == changed.size() && photographic.contains_tile(col, row);
-            push(changes, now, Some(verdict));
+            match changes.back_mut() {
+                // Only a change still inside the run this frame belongs
+                // to takes the verdict. Further back than that the run
+                // has stopped, and a frame settling its verdict there
+                // would spend it on a change about to be cleared.
+                Some(last)
+                    if !last.verdicted && now.saturating_duration_since(last.at) <= HOT_MAX_GAP =>
+                {
+                    last.photographic = verdict;
+                    last.verdicted = true;
+                }
+                _ => push(changes, now, Some(verdict)),
+            }
         }
     }
 
@@ -314,11 +336,13 @@ fn push(changes: &mut VecDeque<Change>, now: Instant, photographic: Option<bool>
     // cleared carries none of its old character forward: a terminal
     // scrolling where a video stopped is not taken for a video until the
     // encoder has said it is one.
+    let verdicted = photographic.is_some();
     let photographic =
         photographic.unwrap_or_else(|| changes.back().is_some_and(|last| last.photographic));
     changes.push_back(Change {
         at: now,
         photographic,
+        verdicted,
     });
 }
 
@@ -715,6 +739,54 @@ mod tests {
         let interval = Duration::from_millis(150);
         let last = platform(&mut heat, sent + FRAME, 40, interval, VIDEO);
         assert!(heat.candidates(last).is_empty());
+    }
+
+    #[test]
+    fn a_change_and_the_frame_that_sends_it_are_one_entry() {
+        let mut heat = HeatMap::new(SIZE);
+        let changed = region(&[VIDEO]);
+        let at = Instant::now();
+        heat.record_change(at, &changed);
+        heat.record(at, &changed, &changed);
+        let held: Vec<usize> = heat
+            .tiles
+            .iter()
+            .map(VecDeque::len)
+            .filter(|&held| held > 0)
+            .collect();
+        assert_eq!(held, vec![1; changed.tiles().count()]);
+        assert!(
+            heat.tiles
+                .iter()
+                .flatten()
+                .all(|change| change.photographic)
+        );
+
+        // A frame the platform never reported a change for still counts:
+        // the display adds damage of its own on the refresh path.
+        let mut heat = HeatMap::new(SIZE);
+        heat.record(at, &changed, &changed);
+        assert!(heat.tiles.iter().flatten().count() > 0);
+    }
+
+    #[test]
+    fn a_sent_change_counts_once_toward_hotness() {
+        // A channel keeping up with the desktop: every change goes out in
+        // a frame of its own. Twenty ticks must still be twenty changes.
+        let mut heat = HeatMap::new(SIZE);
+        let changed = region(&[VIDEO]);
+        let start = Instant::now();
+        let mut at = start;
+        for tick in 0..19u32 {
+            at = start + FRAME * tick;
+            heat.record_change(at, &changed);
+            heat.record(at, &changed, &changed);
+        }
+        assert!(heat.candidates(at).is_empty(), "19 ticks are not enough");
+        at = start + FRAME * 19;
+        heat.record_change(at, &changed);
+        heat.record(at, &changed, &changed);
+        assert_eq!(heat.candidates(at), vec![Candidate { rect: VIDEO }]);
     }
 
     #[test]

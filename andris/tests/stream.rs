@@ -510,11 +510,10 @@ async fn a_playing_video_streams_and_its_frames_decode() {
 
     let started = Instant::now();
     let (video, create) = stream_video(&server, &mut client, &mut viewer, VIDEO).await;
-    // A run of changes, not a single frame. A tick of the video adds at
-    // most two of the changes a tile needs -- the platform's own, and the
-    // frame that sends it -- so twenty of them cannot be in before half
-    // that many ticks.
-    let ticks = HOT_FRAMES as u32 / 2;
+    // A run of changes, not a single frame. A tick of the video adds one
+    // of the changes a tile needs, whether or not a frame carries it out,
+    // so twenty of them cannot be in before twenty ticks.
+    let ticks = HOT_FRAMES as u32;
     assert!(
         started.elapsed() >= INTERVAL * (ticks - 1),
         "a stream started after {:?}, within {ticks} ticks of the video",

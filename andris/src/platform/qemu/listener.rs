@@ -74,7 +74,7 @@ use tracing::{debug, warn};
 use zbus::Fd;
 use zbus::fdo;
 
-use super::framebuffer::{Framebuffer, PixelFormat, Source};
+use super::framebuffer::{Framebuffer, PatchUpdate, PixelFormat, Source};
 use super::lag::{Lag, Lagging};
 use super::shm::Mapping;
 use crate::platform::{CursorReceiver, CursorShape, DamageHub, Rectangle, Size};
@@ -131,6 +131,18 @@ struct SharedScreen {
     mapping: Mapping,
     size: Size,
     format: u32,
+}
+
+/// What a scanout did to the platform's screen, and so what the damage
+/// hub is told once the screen's lock is free.
+enum Scanout {
+    /// A full-screen update of the screen already held, carrying the
+    /// tiles of it whose pixels differed.
+    Updated(Vec<Rectangle>),
+    /// A screen of a size the platform did not hold, or the first one.
+    /// There are no old pixels to compare against, and nothing on the
+    /// old grid worth keeping.
+    Fresh,
 }
 
 /// Marks the listener busy for as long as it lives: one screen handler's
@@ -351,42 +363,65 @@ impl Shared {
         Ok(())
     }
 
-    /// Make the screen `size`, from `source`, and report it all damaged:
-    /// as a resize if the size changed. A screen from a registration
-    /// that has been replaced is dropped, as every other write is.
+    /// Make the screen `size`, from `source`, and report it all damaged.
+    ///
+    /// A scanout of the size the screen already is is a full-screen
+    /// patch of it, so it goes through the copy that diffs: qemu pushes
+    /// the whole surface this way whenever it cannot share the screen,
+    /// and a guest doing that over a picture that stands still would
+    /// otherwise count every tile as changing at the rate it pushes. A
+    /// scanout that resizes, and the first one of all, replace the
+    /// screen instead: there is nothing to compare them against, and
+    /// nothing counts as change -- a desktop arriving has not changed,
+    /// any more than a fresh subscription's pending damage has.
+    ///
+    /// A screen from a registration that has been replaced is dropped,
+    /// as every other write is.
     fn replace(&self, registration: Registration, size: Size, source: Source<'_>) -> Result<()> {
-        let resized = {
+        let scanout = {
             let mut screen = self.screen()?;
             if !self.serves(registration) {
                 return Ok(());
             }
-            let resized = screen.as_ref().map(Framebuffer::size) != Some(size);
             match screen.as_mut() {
-                Some(screen) => screen.replace(size, source)?,
+                Some(held) if held.size() == size => {
+                    // The whole screen, so its top left pixel is the
+                    // source's own.
+                    let update = held.update_from_patch(Rectangle::full(size), source, (0, 0))?;
+                    Scanout::Updated(update.map(|update| update.changed).unwrap_or_default())
+                }
+                Some(held) => {
+                    held.replace(size, source)?;
+                    Scanout::Fresh
+                }
                 None => {
                     *screen = Some(Framebuffer::from_source(size, source)?);
                     self.first_screen.notify_all();
+                    Scanout::Fresh
                 }
             }
-            resized
         };
-        if resized {
-            self.damage.resize(size)
-        } else {
-            self.damage.damage(&[Rectangle::full(size)])
+        match scanout {
+            Scanout::Updated(changed) => self
+                .damage
+                .damage_with_changed(&[Rectangle::full(size)], &changed),
+            // Which also tells the hub the size, so a first screen must
+            // come this way however small the hub started.
+            Scanout::Fresh => self.damage.resize(size),
         }
     }
 
     /// Copy `rect` with `copy`, and report what of it lies on the screen
-    /// as damage. An update from a registration that has been replaced
-    /// is dropped, as every other write is.
+    /// as damage, counting as change only the tiles of it whose pixels
+    /// the copy found different. An update from a registration that has
+    /// been replaced is dropped, as every other write is.
     fn update(
         &self,
         registration: Registration,
         rect: Rectangle,
-        copy: impl FnOnce(&mut Framebuffer) -> Result<Option<Rectangle>>,
+        copy: impl FnOnce(&mut Framebuffer) -> Result<Option<PatchUpdate>>,
     ) -> Result<()> {
-        let damaged = {
+        let updated = {
             let mut screen = self.screen()?;
             if !self.serves(registration) {
                 return Ok(());
@@ -396,8 +431,15 @@ impl Shared {
             };
             copy(screen)?
         };
-        match damaged {
-            Some(rect) => self.damage.damage(&[rect]),
+        match updated {
+            // The whole rectangle is damaged however little of it
+            // changed. Narrowing that to the diff would put the diff on
+            // the path that decides whether pixels reach a client, where
+            // a mistake leaves a stale picture with nothing to correct
+            // it; here it can only mis-count how busy the desktop is.
+            Some(update) => self
+                .damage
+                .damage_with_changed(&[update.damaged], &update.changed),
             None => Ok(()),
         }
     }
@@ -774,12 +816,20 @@ impl MapListener {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::platform::TILE;
 
     /// The screen the listener tests share: small, and wide enough for a
     /// pixel's x to be told from its y.
     const SCREEN: Size = Size {
         width: 4,
         height: 2,
+    };
+
+    /// A screen of two tiles side by side, for the tests that need a
+    /// scanout's diff to tell one tile from another.
+    const TILES: Size = Size {
+        width: 2 * TILE,
+        height: TILE,
     };
 
     #[test]
@@ -963,6 +1013,161 @@ mod tests {
             .cursor_define(2, 2, 0, 0, ByteBuf::from(vec![0x22; 16]))
             .await;
         assert!(cursor.borrow().is_some());
+    }
+
+    /// A `TILES`-sized screen as qemu sends it: pixel (x, y) is BGRX
+    /// (x, y, 1, 0xee), with the blue byte of each of `points` bumped so
+    /// that the pixel differs without moving to another tile.
+    fn surface(points: &[(usize, usize)]) -> Vec<u8> {
+        let mut data: Vec<u8> = (0..TILES.height)
+            .flat_map(|y| (0..TILES.width).flat_map(move |x| [x as u8, y as u8, 1, 0xee]))
+            .collect();
+        for &(x, y) in points {
+            data[y * TILES.width as usize * 4 + x * 4] ^= 0x80;
+        }
+        data
+    }
+
+    /// `data`, a `TILES` screen as qemu sends it, as andris holds it:
+    /// the unused byte cleared. Worked out without either copy path, so
+    /// that it is an expectation rather than a restatement.
+    fn held(data: &[u8]) -> Vec<u8> {
+        data.as_chunks::<4>()
+            .0
+            .iter()
+            .flat_map(|pixel| [pixel[0], pixel[1], pixel[2], 0])
+            .collect()
+    }
+
+    /// Push `data` as the whole surface, as qemu does for a guest whose
+    /// screen it cannot share.
+    async fn push(listener: &mut Listener, data: &[u8]) {
+        listener
+            .scanout(
+                TILES.width,
+                TILES.height,
+                TILES.width * 4,
+                super::super::X8R8G8B8,
+                ByteBuf::from(data.to_vec()),
+            )
+            .await;
+    }
+
+    /// Every pixel of the screen the listener keeps.
+    fn screen_bytes(shared: &Shared) -> Vec<u8> {
+        let screen = shared.screen().unwrap();
+        let screen = screen.as_ref().expect("no screen");
+        let whole = screen.capture_all().unwrap().into_whole().unwrap();
+        let mut out = Vec::new();
+        for y in 0..screen.size().height {
+            out.extend_from_slice(whole.row(y).unwrap());
+        }
+        out
+    }
+
+    /// `Scanout` carries the whole surface, and qemu uses it for every
+    /// frame of a guest whose screen it cannot share. A guest pushing
+    /// the same picture again must not make the desktop look busy, so a
+    /// scanout that does not resize goes through the diffing copy -- and
+    /// must leave the same pixels as rebuilding the screen would.
+    #[tokio::test]
+    async fn a_same_size_scanout_is_diffed_against_the_screen_it_replaces() {
+        let shared = Arc::new(Shared::new());
+        let registration = shared.serve_next();
+        let mut listener = Listener::new(shared.clone(), registration);
+
+        let first = surface(&[]);
+        push(&mut listener, &first).await;
+        assert_eq!(screen_bytes(&shared), held(&first), "the first screen");
+        let subscription = shared.damage.subscribe().unwrap();
+        subscription.take().unwrap();
+        assert!(
+            subscription.take_changes().unwrap().is_empty(),
+            "the desktop arriving is not the desktop changing"
+        );
+
+        // qemu pushes the same surface again.
+        push(&mut listener, &first).await;
+        assert_eq!(
+            subscription.take().unwrap().tile_count(),
+            2,
+            "the whole screen must still be captured"
+        );
+        assert!(
+            subscription.take_changes().unwrap().is_empty(),
+            "a repeated frame was counted as change"
+        );
+        assert_eq!(
+            screen_bytes(&shared),
+            held(&first),
+            "the diffed copy left other pixels than a rebuilt screen would"
+        );
+
+        // And one that differs in its right-hand tile alone.
+        let second = surface(&[(100, 10)]);
+        push(&mut listener, &second).await;
+        assert_eq!(subscription.take().unwrap().tile_count(), 2);
+        let changes = subscription.take_changes().unwrap();
+        assert_eq!(changes.len(), 1);
+        assert!(
+            changes[0].region.contains_tile(1, 0),
+            "the tile that differs"
+        );
+        assert!(
+            !changes[0].region.contains_tile(0, 0),
+            "a tile whose pixels were pushed again unchanged"
+        );
+        assert_eq!(
+            screen_bytes(&shared),
+            held(&second),
+            "the diffed copy left other pixels than a rebuilt screen would"
+        );
+    }
+
+    /// What the guest's device flushed is not what the guest drew
+    /// differently, so an update can hold exactly the pixels already on
+    /// the screen. The rectangle is reported damaged either way, because
+    /// damage is what decides whether pixels reach a client; only the
+    /// count of how busy the desktop is follows the diff.
+    #[tokio::test]
+    async fn an_update_of_the_pixels_already_there_damages_without_changing() {
+        let shared = Arc::new(Shared::new());
+        let registration = shared.serve_next();
+        let mut map = MapListener::new(shared.clone(), registration);
+        let screen = shareable(1);
+        let (w, h) = (SCREEN.width as i32, SCREEN.height as i32);
+        map.scanout_map(
+            Fd::from(&screen),
+            0,
+            SCREEN.width,
+            SCREEN.height,
+            SCREEN.width * 4,
+            super::super::X8R8G8B8,
+        )
+        .await
+        .unwrap();
+        let subscription = shared.damage.subscribe().unwrap();
+        subscription.take().unwrap();
+        assert!(subscription.take_changes().unwrap().is_empty());
+
+        // The guest flushed an area it had redrawn with the pixels
+        // already in it.
+        map.update_map(0, 0, w, h).await.unwrap();
+        assert!(
+            !subscription.take().unwrap().is_empty(),
+            "the rectangle must still be captured"
+        );
+        assert!(
+            subscription.take_changes().unwrap().is_empty(),
+            "a flush that changed no pixel was counted as change"
+        );
+
+        // And the guest drawing something is counted.
+        use std::os::unix::fs::FileExt;
+        screen.write_all_at(&painted(2), 0).unwrap();
+        map.update_map(0, 0, w, h).await.unwrap();
+        assert!(!subscription.take().unwrap().is_empty());
+        assert_eq!(subscription.take_changes().unwrap().len(), 1);
     }
 
     #[test]

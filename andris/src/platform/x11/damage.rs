@@ -101,6 +101,9 @@ struct Batch {
 fn report(hub: &DamageHub, batch: &Batch) -> Result<()> {
     match batch.resized {
         Some(size) => hub.resize(size),
+        // Counted as change undiffed. X11's pixels are fetched on
+        // demand, so there is no copy of the screen to compare with
+        // here; each damage event stands for drawing the server did.
         None => hub.damage(&batch.damaged),
     }
 }
@@ -287,5 +290,32 @@ mod tests {
         let taken = subscription.take().unwrap();
         assert_eq!(taken.size(), larger);
         assert_eq!(taken.tile_count(), 8 * 4);
+    }
+
+    #[test]
+    fn damage_arrives_as_recorded_change_in_the_tiles_it_touches() {
+        let size = Size {
+            width: 256,
+            height: 128,
+        };
+        let hub = DamageHub::new(size);
+        let subscription = hub.subscribe().unwrap();
+        subscription.take().unwrap();
+        assert!(subscription.take_changes().unwrap().is_empty());
+
+        let batch = Batch {
+            damaged: vec![Rectangle::new(0, 0, 1, 1), Rectangle::new(200, 100, 10, 10)],
+            ..Batch::default()
+        };
+        report(&hub, &batch).unwrap();
+
+        let changes = subscription.take_changes().unwrap();
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].region.size(), size);
+        let mut tiles: Vec<_> = changes[0].region.tiles().collect();
+        tiles.sort_unstable();
+        assert_eq!(tiles, vec![(0, 0), (3, 1)]);
+        // Still damaged for capture as well.
+        assert_eq!(subscription.take().unwrap().tile_count(), 2);
     }
 }

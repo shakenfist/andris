@@ -4,13 +4,22 @@
 //!
 //! # Heat
 //!
-//! [`HeatMap`] keeps, for each [`TILE`] x [`TILE`] tile, the frames that
-//! changed it, each with its time and whether the tile went out
-//! photographic: drawn as JPEG, or as a stream's frame. The display
-//! channel records each frame it sends with [`HeatMap::record`], from what
-//! its encoder already decided, so nothing here looks at pixels.
+//! [`HeatMap`] keeps, for each [`TILE`] x [`TILE`] tile, its recent
+//! changes, each with its time and whether the tile went out
+//! photographic: drawn as JPEG, or as a stream's frame. The two come
+//! from different places, at different rates. Times come from the
+//! platform, which reports every change it delivers through
+//! [`HeatMap::record_change`]; the verdict comes from the encoder, and
+//! only with a frame the display channel managed to send, through
+//! [`HeatMap::record`]. So nothing here looks at pixels, and a change
+//! that carries no verdict of its own takes the tile's last one, a tile
+//! nothing has sent yet counting as not photographic. A frame settles
+//! its verdict on the change the platform already recorded, where there
+//! is one, so a change andris both saw and sent counts once. Change is
+//! counted where it happens rather than where it is sent, because a link
+//! too slow to send often would otherwise never show a tile as hot.
 //!
-//! A tile is *hot* when it changed in at least [`HOT_FRAMES`] frames
+//! A tile is *hot* when it changed at least [`HOT_FRAMES`] times
 //! within [`HOT_WINDOW`], with no gap of more than [`HOT_MAX_GAP`]
 //! between one change and the next, nor since the last. A longer gap
 //! starts the count again. These are spice-server's numbers for starting
@@ -34,7 +43,7 @@
 //! a candidate that outgrows it ends it.
 //!
 //! Each tile keeps at most [`MAX_TILE_CHANGES`] changes, so its history
-//! stays bounded whatever the frame interval.
+//! stays bounded whatever rate change arrives at.
 
 use std::collections::VecDeque;
 use std::time::Duration;
@@ -42,16 +51,15 @@ use std::time::Duration;
 use tokio::time::Instant;
 
 use super::stream::fits_encoder;
-use crate::config::MIN_FRAME_INTERVAL_MS;
 use crate::platform::{Rectangle, Region, Size, TILE};
 
-/// How many frames must change a tile, within [`HOT_WINDOW`], for it to
+/// How many times a tile must change, within [`HOT_WINDOW`], for it to
 /// be hot: spice-server starts a stream after 20 frames of the same box.
 pub const HOT_FRAMES: usize = 20;
 
-/// How far back a tile's changes count. At the default 30 frames a
-/// second, [`HOT_FRAMES`] frames take two thirds of this; a desktop that
-/// sends fewer than 10 frames a second never streams.
+/// How far back a tile's changes count. At 30 changes a second,
+/// [`HOT_FRAMES`] of them take two thirds of this; a desktop that changes
+/// fewer than 10 times a second never streams.
 pub const HOT_WINDOW: Duration = Duration::from_secs(2);
 
 /// The longest gap between a tile's changes that keeps its count going:
@@ -70,25 +78,36 @@ pub const MIN_PHOTOGRAPHIC_PERCENT: usize = 20;
 /// spinner, never streams.
 pub const MIN_STREAM_SIDE: u32 = 2 * TILE;
 
-/// The most changes a tile keeps: as many frames as fit in
-/// [`HOT_WINDOW`] at the shortest `--frame-interval-ms`, and a hot run
-/// more. A tile changes at most once a frame, so this only binds when
-/// frames come faster than the command line allows, as in tests, and
-/// keeps a tile's history bounded whatever the frame interval.
+/// The change rate a tile's history is sized for, in changes a second:
+/// a 60 Hz desktop. Andris imposes no such limit -- the platform reports
+/// change as fast as it happens.
+const SIZED_FOR_CHANGES_PER_SECOND: u128 = 60;
+
+/// The most changes a tile keeps: as many as [`HOT_WINDOW`] holds at
+/// `SIZED_FOR_CHANGES_PER_SECOND`. This bounds memory and nothing else.
+/// Change arrives faster than that and the oldest change makes room for
+/// the newest, which is the right way round because the newest say
+/// whether to stream now; [`HOT_FRAMES`] is far below the cap, so a tile
+/// whose history is full still streams.
 pub const MAX_TILE_CHANGES: usize =
-    (HOT_WINDOW.as_millis() / MIN_FRAME_INTERVAL_MS as u128) as usize + HOT_FRAMES;
+    (HOT_WINDOW.as_millis() * SIZED_FOR_CHANGES_PER_SECOND / 1000) as usize;
 
 /// How many times its own area a live stream's cluster may grow to
 /// before the stream ends, so that detection can start afresh over the
 /// larger area: a video window that was moved or enlarged.
 pub const OUTGROWN_FACTOR: u64 = 2;
 
-/// One frame's change to one tile.
+/// One change to one tile.
 #[derive(Debug, Clone, Copy)]
 struct Change {
     at: Instant,
     /// Whether the tile went out photographic.
     photographic: bool,
+    /// Whether an encoder decided that, rather than it being inherited
+    /// from the tile's last change. A change still awaiting its verdict
+    /// takes the one the frame that sends it brings, so a change the
+    /// platform reported and andris sent counts once, not twice.
+    verdicted: bool,
 }
 
 /// An area worth streaming.
@@ -165,7 +184,10 @@ impl HeatMap {
     }
 
     /// Record a frame sent at `now`: it changed the tiles of `changed`,
-    /// and those also in `photographic` went out photographic. Regions of
+    /// and those also in `photographic` went out photographic. Where the
+    /// platform already recorded the change this frame carries, the
+    /// verdict settles that change in place; where it did not, as on the
+    /// refresh path, the frame records a change of its own. Regions of
     /// another size than the surface's record nothing.
     pub fn record(&mut self, now: Instant, changed: &Region, photographic: &Region) {
         if changed.size() != self.grid.size() {
@@ -176,26 +198,41 @@ impl HeatMap {
             let Some(changes) = self.tiles.get_mut(index(columns, col, row)) else {
                 continue;
             };
-            if changes
-                .back()
-                .is_some_and(|last| now.saturating_duration_since(last.at) > HOT_MAX_GAP)
-            {
-                changes.clear();
+            let verdict =
+                photographic.size() == changed.size() && photographic.contains_tile(col, row);
+            match changes.back_mut() {
+                // Only a change still inside the run this frame belongs
+                // to takes the verdict. Further back than that the run
+                // has stopped, and a frame settling its verdict there
+                // would spend it on a change about to be cleared.
+                Some(last)
+                    if !last.verdicted && now.saturating_duration_since(last.at) <= HOT_MAX_GAP =>
+                {
+                    last.photographic = verdict;
+                    last.verdicted = true;
+                }
+                _ => push(changes, now, Some(verdict)),
             }
-            while changes
-                .front()
-                .is_some_and(|first| now.saturating_duration_since(first.at) > HOT_WINDOW)
-            {
-                changes.pop_front();
-            }
-            if changes.len() >= MAX_TILE_CHANGES {
-                changes.pop_front();
-            }
-            changes.push_back(Change {
-                at: now,
-                photographic: photographic.size() == changed.size()
-                    && photographic.contains_tile(col, row),
-            });
+        }
+    }
+
+    /// Record a change the platform delivered at `at`, to the tiles of
+    /// `changed`. Nothing has been encoded, so each tile's change takes
+    /// that tile's own last photographic verdict, and a tile with none
+    /// left to read counts as not photographic: a tile nothing has sent
+    /// cannot have earned a JPEG, so waiting for its first verdict can
+    /// only delay a stream, never invent one. Regions of another size
+    /// than the surface's record nothing.
+    pub fn record_change(&mut self, at: Instant, changed: &Region) {
+        if changed.size() != self.grid.size() {
+            return;
+        }
+        let columns = self.grid.grid().0;
+        for (col, row) in changed.tiles() {
+            let Some(changes) = self.tiles.get_mut(index(columns, col, row)) else {
+                continue;
+            };
+            push(changes, at, None);
         }
     }
 
@@ -272,6 +309,43 @@ impl HeatMap {
     }
 }
 
+/// Add a change at `now` to one tile's history, first dropping what no
+/// longer counts: everything, when the gap since the last change is over
+/// [`HOT_MAX_GAP`] and the count starts again; then the front while it is
+/// older than [`HOT_WINDOW`]; then the front once more at
+/// [`MAX_TILE_CHANGES`], so the cap costs the oldest change rather than
+/// the new one. A `photographic` of `None` means the caller has no
+/// verdict for the change and it takes the tile's last.
+fn push(changes: &mut VecDeque<Change>, now: Instant, photographic: Option<bool>) {
+    if changes
+        .back()
+        .is_some_and(|last| now.saturating_duration_since(last.at) > HOT_MAX_GAP)
+    {
+        changes.clear();
+    }
+    while changes
+        .front()
+        .is_some_and(|first| now.saturating_duration_since(first.at) > HOT_WINDOW)
+    {
+        changes.pop_front();
+    }
+    if changes.len() >= MAX_TILE_CHANGES {
+        changes.pop_front();
+    }
+    // An inherited verdict is read from what is left, so a run a gap
+    // cleared carries none of its old character forward: a terminal
+    // scrolling where a video stopped is not taken for a video until the
+    // encoder has said it is one.
+    let verdicted = photographic.is_some();
+    let photographic =
+        photographic.unwrap_or_else(|| changes.back().is_some_and(|last| last.photographic));
+    changes.push_back(Change {
+        at: now,
+        photographic,
+        verdicted,
+    });
+}
+
 /// The changes within [`HOT_WINDOW`] of `now`.
 fn recent(changes: &VecDeque<Change>, now: Instant) -> impl Iterator<Item = &Change> {
     changes
@@ -332,6 +406,24 @@ mod tests {
         for frame in 0..frames {
             at = start + FRAME * frame;
             heat.record(at, &changed, &photographic);
+        }
+        at
+    }
+
+    /// Record `count` platform changes from `start`, one every
+    /// `interval`, each changing `area`. Returns the time of the last.
+    fn platform(
+        heat: &mut HeatMap,
+        start: Instant,
+        count: u32,
+        interval: Duration,
+        area: Rectangle,
+    ) -> Instant {
+        let changed = region(&[area]);
+        let mut at = start;
+        for change in 0..count {
+            at = start + interval * change;
+            heat.record_change(at, &changed);
         }
         at
     }
@@ -537,6 +629,7 @@ mod tests {
         let start = Instant::now();
         for frame in 0..30u32 {
             heat.record(start + FRAME * frame, &other, &other);
+            heat.record_change(start + FRAME * frame, &other);
         }
         heat.forget(&other);
         assert!(heat.candidates(start + FRAME * 29).is_empty());
@@ -562,6 +655,173 @@ mod tests {
         );
         // Still hot.
         assert_eq!(heat.candidates(at).len(), 1);
+    }
+
+    #[test]
+    fn a_tile_with_no_verdict_yet_counts_as_not_photographic() {
+        let mut heat = HeatMap::new(SIZE);
+        let last = platform(&mut heat, Instant::now(), 100, FRAME, VIDEO);
+        assert!(heat.candidates(last).is_empty());
+    }
+
+    #[test]
+    fn a_tile_inherits_its_last_verdict() {
+        // One photographic frame sent, then change the platform reported
+        // with no encoder behind it: the tile keeps the verdict.
+        let mut heat = HeatMap::new(SIZE);
+        let start = Instant::now();
+        let sent = frames(&mut heat, start, 1, VIDEO, true);
+        let last = platform(&mut heat, sent + FRAME, 59, FRAME, VIDEO);
+        assert_eq!(heat.candidates(last), vec![Candidate { rect: VIDEO }]);
+
+        // A later frame that went out lossless turns the inheritance
+        // around, and the share falls away as the window moves on.
+        let sent = frames(&mut heat, last + FRAME, 1, VIDEO, false);
+        let last = platform(&mut heat, sent + FRAME, 59, FRAME, VIDEO);
+        assert!(heat.candidates(last).is_empty());
+    }
+
+    #[test]
+    fn changes_at_thirty_hertz_with_verdicts_at_four_hertz_stream() {
+        // The arithmetic the split exists for: the platform reports
+        // change every 33 ms while the link carries a frame only every
+        // 250 ms, so one change in eight has a verdict of its own. That
+        // is under MIN_PHOTOGRAPHIC_PERCENT by itself; the share holds up
+        // because the other seven inherit it.
+        let mut heat = HeatMap::new(SIZE);
+        let changed = region(&[VIDEO]);
+        let start = Instant::now();
+        let mut at = start;
+        for change in 0..60u32 {
+            at = start + FRAME * change;
+            if change % 8 == 7 {
+                heat.record(at, &changed, &changed);
+            } else {
+                heat.record_change(at, &changed);
+            }
+        }
+        assert_eq!(heat.candidates(at), vec![Candidate { rect: VIDEO }]);
+
+        // The verdicts still decide it: the same changes under lossless
+        // frames never stream.
+        let mut heat = HeatMap::new(SIZE);
+        for change in 0..60u32 {
+            at = start + FRAME * change;
+            if change % 8 == 7 {
+                heat.record(at, &changed, &Region::empty(SIZE));
+            } else {
+                heat.record_change(at, &changed);
+            }
+        }
+        assert!(heat.candidates(at).is_empty());
+    }
+
+    #[test]
+    fn platform_changes_obey_the_gap_and_the_window() {
+        let mut heat = HeatMap::new(SIZE);
+        let start = Instant::now();
+        // A verdict first, so that inherited change can stream at all.
+        let sent = frames(&mut heat, start, 1, VIDEO, true);
+        // 15 changes, a pause over the gap, then 15 more: the run is 15
+        // long, and 5 more finish it. The cleared run inherits nothing,
+        // so the frame that resumes it brings the verdict again.
+        let last = platform(&mut heat, sent + FRAME, 15, FRAME, VIDEO);
+        let resumed = frames(&mut heat, last + Duration::from_millis(250), 1, VIDEO, true);
+        let last = platform(&mut heat, resumed + FRAME, 14, FRAME, VIDEO);
+        assert!(heat.candidates(last).is_empty());
+        let last = platform(&mut heat, last + FRAME, 5, FRAME, VIDEO);
+        assert_eq!(heat.candidates(last).len(), 1);
+
+        // One change every 150 ms: 20 of them take 2.85 s, so at most 14
+        // fall within any 2 s.
+        let mut heat = HeatMap::new(SIZE);
+        let sent = frames(&mut heat, start, 1, VIDEO, true);
+        let interval = Duration::from_millis(150);
+        let last = platform(&mut heat, sent + FRAME, 40, interval, VIDEO);
+        assert!(heat.candidates(last).is_empty());
+    }
+
+    #[test]
+    fn a_change_and_the_frame_that_sends_it_are_one_entry() {
+        let mut heat = HeatMap::new(SIZE);
+        let changed = region(&[VIDEO]);
+        let at = Instant::now();
+        heat.record_change(at, &changed);
+        heat.record(at, &changed, &changed);
+        let held: Vec<usize> = heat
+            .tiles
+            .iter()
+            .map(VecDeque::len)
+            .filter(|&held| held > 0)
+            .collect();
+        assert_eq!(held, vec![1; changed.tiles().count()]);
+        assert!(
+            heat.tiles
+                .iter()
+                .flatten()
+                .all(|change| change.photographic)
+        );
+
+        // A frame the platform never reported a change for still counts:
+        // the display adds damage of its own on the refresh path.
+        let mut heat = HeatMap::new(SIZE);
+        heat.record(at, &changed, &changed);
+        assert!(heat.tiles.iter().flatten().count() > 0);
+    }
+
+    #[test]
+    fn a_sent_change_counts_once_toward_hotness() {
+        // A channel keeping up with the desktop: every change goes out in
+        // a frame of its own. Twenty ticks must still be twenty changes.
+        let mut heat = HeatMap::new(SIZE);
+        let changed = region(&[VIDEO]);
+        let start = Instant::now();
+        let mut at = start;
+        for tick in 0..19u32 {
+            at = start + FRAME * tick;
+            heat.record_change(at, &changed);
+            heat.record(at, &changed, &changed);
+        }
+        assert!(heat.candidates(at).is_empty(), "19 ticks are not enough");
+        at = start + FRAME * 19;
+        heat.record_change(at, &changed);
+        heat.record(at, &changed, &changed);
+        assert_eq!(heat.candidates(at), vec![Candidate { rect: VIDEO }]);
+    }
+
+    #[test]
+    fn a_cleared_run_carries_no_verdict_forward() {
+        // A video, a pause long enough to clear the run, then a terminal
+        // scrolling over the same tiles. Eight changes arrive before the
+        // first frame of text is sent, as a 250 ms frame interval leaves
+        // at 30 Hz; were they to inherit the video's verdict they would
+        // be two fifths of the twenty a tile needs, and the text would
+        // stream.
+        let mut heat = HeatMap::new(SIZE);
+        let video = frames(&mut heat, Instant::now(), 30, VIDEO, true);
+        let resumed = video + Duration::from_millis(250);
+        let last = platform(&mut heat, resumed, 8, FRAME, VIDEO);
+        let sent = frames(&mut heat, last + FRAME, 1, VIDEO, false);
+        let last = platform(&mut heat, sent + FRAME, 11, FRAME, VIDEO);
+        assert!(heat.candidates(last).is_empty());
+    }
+
+    #[test]
+    fn platform_changes_keep_a_bounded_history() {
+        // A change every millisecond, far faster than a display delivers
+        // them, for longer than the window.
+        let mut heat = HeatMap::new(SIZE);
+        let sent = frames(&mut heat, Instant::now(), 1, VIDEO, true);
+        let millisecond = Duration::from_millis(1);
+        let last = platform(&mut heat, sent + FRAME, 3000, millisecond, VIDEO);
+        assert_eq!(MAX_TILE_CHANGES, 120);
+        assert!(
+            heat.tiles
+                .iter()
+                .all(|changes| changes.len() <= MAX_TILE_CHANGES)
+        );
+        // Still hot, and still photographic.
+        assert_eq!(heat.candidates(last).len(), 1);
     }
 
     #[test]

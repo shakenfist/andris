@@ -16,10 +16,17 @@
 //! virtio-gpu and std-vga use in their 32-bit modes, so those copy
 //! straight across. [`PixelFormat`] converts the other packed RGB
 //! formats of 16, 24 and 32 bits a pixel, and refuses anything else.
+//!
+//! An update qemu sends may hold the pixels already on the screen: it
+//! describes what the guest's device flushed, not what the guest drew
+//! differently. So the copy compares each tile's converted bytes with
+//! the ones they would overwrite, writes only the tiles that differ, and
+//! reports those as [`PatchUpdate::changed`]. What must be captured
+//! again is the whole rectangle either way.
 
 use anyhow::{Context, Result, bail, ensure};
 
-use crate::platform::{Capture, Frame, Patch, Rectangle, Size};
+use crate::platform::{Capture, Frame, Patch, Rectangle, Size, TILE};
 
 /// pixman's `PIXMAN_TYPE_ARGB`: channels packed from the least
 /// significant bit as blue, green, red, then alpha.
@@ -165,11 +172,31 @@ pub struct Source<'a> {
     pub format: u32,
 }
 
+/// What one update of the screen leaves for the platform to report.
+///
+/// The two sets mean different things and must not be swapped:
+/// `damaged` decides what is captured and sent, and `changed` only how
+/// busy the desktop is counted to be.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PatchUpdate {
+    /// The part of the update's rectangle that lies on the screen, all
+    /// of which must be captured again.
+    pub damaged: Rectangle,
+    /// The tiles within it whose pixels the update really changed, each
+    /// named once, clipped to the screen.
+    pub changed: Vec<Rectangle>,
+}
+
 /// The platform's copy of the guest's screen: BGRX, with no row padding.
 #[derive(Debug, Clone)]
 pub struct Framebuffer {
     size: Size,
     data: Vec<u8>,
+    /// One converted row, so that the copy can hold a row's new pixels
+    /// beside the ones they would overwrite without allocating per
+    /// update. Grows to the widest row copied and is never read between
+    /// copies.
+    scratch: Vec<u8>,
 }
 
 impl Framebuffer {
@@ -180,6 +207,7 @@ impl Framebuffer {
         Ok(Self {
             size,
             data: vec![0; size.width as usize * size.height as usize * 4],
+            scratch: Vec::new(),
         })
     }
 
@@ -201,6 +229,9 @@ impl Framebuffer {
     /// for the image.
     pub fn from_source(size: Size, source: Source<'_>) -> Result<Self> {
         let mut screen = Framebuffer::new(size)?;
+        // What differs from the black screen this started as says
+        // nothing about the guest: a whole screen is reported damaged
+        // and counted as change by its caller.
         screen.copy(Rectangle::full(size), source, (0, 0))?;
         Ok(screen)
     }
@@ -209,25 +240,36 @@ impl Framebuffer {
     /// `origin` is `rect`'s top left: (0, 0) unless the image holds more
     /// than the rectangle, as when qemu's rectangle started off the top
     /// or left of the screen and was cut. Returns the part of `rect` that
-    /// lies on the screen, which may be empty.
+    /// lies on the screen, with the tiles of it the copy changed, or
+    /// `None` if no pixel of it is on the screen.
     pub fn update_from_patch(
         &mut self,
         rect: Rectangle,
         source: Source<'_>,
         origin: (u32, u32),
-    ) -> Result<Option<Rectangle>> {
+    ) -> Result<Option<PatchUpdate>> {
         let Some(clipped) = rect.clip(self.size) else {
             return Ok(None);
         };
         // Clipping to the screen keeps the top left corner, so `origin`
         // still names its pixel.
-        self.copy(clipped, source, origin)?;
-        Ok(Some(clipped))
+        let changed = self.copy(clipped, source, origin)?;
+        Ok(Some(PatchUpdate {
+            damaged: clipped,
+            changed,
+        }))
     }
 
     /// Copy `rect`, which lies on the screen, from `source`, whose pixel
-    /// `origin` is the rectangle's top left pixel.
-    fn copy(&mut self, rect: Rectangle, source: Source<'_>, origin: (u32, u32)) -> Result<()> {
+    /// `origin` is the rectangle's top left pixel. Returns the tiles of
+    /// `rect` whose pixels this changed: a copy of the pixels already
+    /// there changes none, and writes none.
+    fn copy(
+        &mut self,
+        rect: Rectangle,
+        source: Source<'_>,
+        origin: (u32, u32),
+    ) -> Result<Vec<Rectangle>> {
         let format = PixelFormat::from_pixman(source.format)?;
         let src_row_bytes = rect.width as usize * format.bytes_per_pixel();
         let (left, top) = (origin.0 as usize, origin.1 as usize);
@@ -248,15 +290,53 @@ impl Framebuffer {
         );
         let dst_stride = self.size.width as usize * 4;
         let dst_row_bytes = rect.width as usize * 4;
+        if self.scratch.len() < dst_row_bytes {
+            self.scratch.resize(dst_row_bytes, 0);
+        }
+        // Split, so that a row's new pixels and the screen can be held
+        // at once.
+        let Self {
+            size,
+            data,
+            scratch,
+        } = self;
+        let converted = &mut scratch[..dst_row_bytes];
+        // The tile columns the rectangle spans, and which of them a row
+        // of it has changed. Rows are copied top down, so a row's tile
+        // row is this one until it moves on, and each tile is reported
+        // as that happens.
+        let first_col = rect.x / TILE;
+        let last_col = (rect.x + rect.width - 1) / TILE;
+        let mut dirty = vec![false; (last_col - first_col + 1) as usize];
+        let mut tile_row = rect.y / TILE;
+        let mut changed = Vec::new();
         for row in 0..rect.height as usize {
+            let y = rect.y + row as u32;
+            if y / TILE != tile_row {
+                take_tiles(*size, tile_row, first_col, &mut dirty, &mut changed);
+                tile_row = y / TILE;
+            }
             let src_start = (top + row) * source.stride + left * format.bytes_per_pixel();
-            let dst_start = (rect.y as usize + row) * dst_stride + rect.x as usize * 4;
+            let dst_start = y as usize * dst_stride + rect.x as usize * 4;
             format.convert_row(
                 &source.data[src_start..src_start + src_row_bytes],
-                &mut self.data[dst_start..dst_start + dst_row_bytes],
+                converted,
             );
+            for (index, marked) in dirty.iter_mut().enumerate() {
+                let col = first_col + index as u32;
+                // This tile column's span of the row, as bytes from its
+                // start.
+                let from = ((col * TILE).max(rect.x) - rect.x) as usize * 4;
+                let to = (((col + 1) * TILE).min(rect.x + rect.width) - rect.x) as usize * 4;
+                let screen = &mut data[dst_start + from..dst_start + to];
+                if screen != &converted[from..to] {
+                    screen.copy_from_slice(&converted[from..to]);
+                    *marked = true;
+                }
+            }
         }
-        Ok(())
+        take_tiles(*size, tile_row, first_col, &mut dirty, &mut changed);
+        Ok(changed)
     }
 
     /// The screen's pixels in `rect`, which must lie on it.
@@ -289,6 +369,36 @@ impl Framebuffer {
     }
 }
 
+/// Append the tiles of tile row `row` whose columns `marked` marks,
+/// counted from `first_col`, to `changed`, clipped to a `size` screen
+/// and with neighbouring columns joined into one rectangle. Clears the
+/// marks, so a tile is never reported twice.
+fn take_tiles(
+    size: Size,
+    row: u32,
+    first_col: u32,
+    marked: &mut [bool],
+    changed: &mut Vec<Rectangle>,
+) {
+    let mut run: Option<u32> = None;
+    // One past the end as well, so a run reaching the last column ends.
+    for index in 0..=marked.len() {
+        match (run, marked.get(index) == Some(&true)) {
+            (None, true) => run = Some(first_col + index as u32),
+            (Some(from), false) => {
+                let to = first_col + index as u32;
+                // Each tile of a screen andris accepts starts within it
+                // (see `Size::check`), so these fit a u32.
+                let tiles = Rectangle::new(from * TILE, row * TILE, (to - from) * TILE, TILE);
+                changed.extend(tiles.clip(size));
+                run = None;
+            }
+            _ => {}
+        }
+    }
+    marked.fill(false);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -315,6 +425,201 @@ mod tests {
         let row = frame.row(y).unwrap();
         let at = x as usize * 4;
         row[at..at + 4].try_into().unwrap()
+    }
+
+    /// What an update reported damaged, for the tests that care about
+    /// nothing else of it.
+    fn damaged(update: Option<PatchUpdate>) -> Option<Rectangle> {
+        update.map(|update| update.damaged)
+    }
+
+    /// A screen three tiles wide and two tall, for the tests that need
+    /// the copy's diff to tell one tile from another.
+    const TILED: Size = Size {
+        width: 3 * TILE,
+        height: 2 * TILE,
+    };
+
+    /// `data`, an x8r8g8b8 image of `size` whose rows are `stride` bytes
+    /// apart, as a screen holding it reads: packed rows with the unused
+    /// byte cleared. Worked out without the copy, so that it is an
+    /// expectation rather than a restatement.
+    fn as_screen(size: Size, stride: usize, data: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        for y in 0..size.height as usize {
+            for x in 0..size.width as usize {
+                let at = y * stride + x * 4;
+                out.extend_from_slice(&[data[at], data[at + 1], data[at + 2], 0]);
+            }
+        }
+        out
+    }
+
+    /// Every pixel the screen holds.
+    fn screen_pixels(fb: &Framebuffer) -> Vec<u8> {
+        let whole = fb.capture_all().unwrap().into_whole().unwrap();
+        let mut out = Vec::new();
+        for y in 0..fb.size().height {
+            out.extend_from_slice(whole.row(y).unwrap());
+        }
+        out
+    }
+
+    /// `TILED`'s image, with the blue byte of pixel (`x`, `y`) bumped,
+    /// and the whole of it as one source.
+    fn with_pixel_changed(points: &[(usize, usize)]) -> Vec<u8> {
+        let stride = TILED.width as usize * 4;
+        let mut data = image(TILED, stride);
+        for &(x, y) in points {
+            data[y * stride + x * 4] ^= 0x80;
+        }
+        data
+    }
+
+    fn whole_of(data: &[u8]) -> Source<'_> {
+        Source {
+            data,
+            stride: TILED.width as usize * 4,
+            format: X8R8G8B8,
+        }
+    }
+
+    /// The tile at column `col`, row `row` of `TILED`.
+    fn tile(col: u32, row: u32) -> Rectangle {
+        Rectangle::new(col * TILE, row * TILE, TILE, TILE)
+    }
+
+    /// A `TILED` screen holding its image, and that image.
+    fn tiled() -> (Framebuffer, Vec<u8>) {
+        let data = image(TILED, TILED.width as usize * 4);
+        let mut fb = Framebuffer::new(TILED).unwrap();
+        fb.replace(TILED, whole_of(&data)).unwrap();
+        (fb, data)
+    }
+
+    /// qemu's updates describe what the guest's device flushed, not what
+    /// it drew differently, so an update may hold exactly the pixels
+    /// already on the screen. It must still be captured -- the hub's
+    /// damage decides that -- but counting it as change would call the
+    /// desktop busy while it stands still.
+    #[test]
+    fn an_identical_update_damages_and_changes_nothing() {
+        let (mut fb, data) = tiled();
+        let before = screen_pixels(&fb);
+        let update = fb
+            .update_from_patch(Rectangle::full(TILED), whole_of(&data), (0, 0))
+            .unwrap()
+            .expect("the whole screen lies on the screen");
+        assert_eq!(update.damaged, Rectangle::full(TILED));
+        assert!(
+            update.changed.is_empty(),
+            "a repaint of the same pixels was counted as change: {:?}",
+            update.changed
+        );
+        assert_eq!(
+            screen_pixels(&fb),
+            as_screen(TILED, TILED.width as usize * 4, &data),
+            "the copy left the pixels an unconditional one would have"
+        );
+        assert_eq!(screen_pixels(&fb), before);
+    }
+
+    /// Heat is counted per tile, so a pixel is reported as its whole
+    /// tile -- and only the tiles holding a differing pixel are
+    /// reported, each of them once however many of its rows differ.
+    #[test]
+    fn only_the_tiles_holding_a_differing_pixel_are_reported() {
+        let (mut fb, data) = tiled();
+        // One pixel in the top right tile, and three rows of a tile of
+        // the bottom row, which must still be named once.
+        let changed = with_pixel_changed(&[(140, 3), (10, 70), (10, 71), (10, 72)]);
+        let update = fb
+            .update_from_patch(Rectangle::full(TILED), whole_of(&changed), (0, 0))
+            .unwrap()
+            .unwrap();
+        assert_eq!(update.damaged, Rectangle::full(TILED));
+        assert_eq!(update.changed, vec![tile(2, 0), tile(0, 1)]);
+        assert_eq!(
+            screen_pixels(&fb),
+            as_screen(TILED, TILED.width as usize * 4, &changed),
+            "the copy left the pixels an unconditional one would have"
+        );
+
+        // Pixels going back to what they held before is change too: the
+        // comparison is against the screen, not against an original.
+        let update = fb
+            .update_from_patch(Rectangle::full(TILED), whole_of(&data), (0, 0))
+            .unwrap()
+            .unwrap();
+        assert_eq!(update.changed, vec![tile(2, 0), tile(0, 1)]);
+    }
+
+    /// A scanout of the size the screen already is is put through the
+    /// update path rather than rebuilding the screen, so the two must
+    /// land the same bytes: were they ever to differ, that swap would
+    /// corrupt the picture a client is sent.
+    #[test]
+    fn a_full_screen_update_lands_what_building_the_screen_afresh_would() {
+        let (mut fb, _) = tiled();
+        let next = with_pixel_changed(&[(10, 3), (100, 100)]);
+        fb.update_from_patch(Rectangle::full(TILED), whole_of(&next), (0, 0))
+            .unwrap()
+            .unwrap();
+        let rebuilt = Framebuffer::from_source(TILED, whole_of(&next)).unwrap();
+        assert_eq!(screen_pixels(&fb), screen_pixels(&rebuilt));
+        assert_eq!(
+            screen_pixels(&fb),
+            as_screen(TILED, TILED.width as usize * 4, &next),
+            "and both hold the source, worked out without either path"
+        );
+    }
+
+    /// The hub rounds a rectangle out to tiles, so joining a row's
+    /// neighbouring tiles costs nothing and keeps a full-screen update
+    /// to a rectangle a tile row rather than one a tile.
+    #[test]
+    fn neighbouring_changed_tiles_of_a_row_join() {
+        let (mut fb, _) = tiled();
+        let changed = with_pixel_changed(&[(10, 3), (70, 3), (140, 3)]);
+        let update = fb
+            .update_from_patch(Rectangle::full(TILED), whole_of(&changed), (0, 0))
+            .unwrap()
+            .unwrap();
+        assert_eq!(update.changed, vec![Rectangle::new(0, 0, 3 * TILE, TILE)]);
+    }
+
+    /// A rectangle need not start on a tile boundary, and the tiles it
+    /// reports are of the screen's grid rather than its own.
+    #[test]
+    fn a_partial_rectangle_reports_the_screens_tiles() {
+        let (mut fb, data) = tiled();
+        let stride = TILED.width as usize * 4;
+        let mut changed = data.clone();
+        // A rectangle spanning three tile columns, with a pixel in the
+        // first and last of them differing and the middle one untouched.
+        let rect = Rectangle::new(60, 10, 70, 2);
+        for (x, y) in [(60, 10), (129, 11)] {
+            changed[y * stride + x * 4] ^= 0x80;
+        }
+        let update = fb
+            .update_from_patch(
+                rect,
+                Source {
+                    data: &changed[10 * stride + 60 * 4..],
+                    stride,
+                    format: X8R8G8B8,
+                },
+                (0, 0),
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(update.damaged, rect);
+        assert_eq!(update.changed, vec![tile(0, 0), tile(2, 0)]);
+        assert_eq!(
+            screen_pixels(&fb),
+            as_screen(TILED, stride, &changed),
+            "the copy left the pixels an unconditional one would have"
+        );
     }
 
     #[test]
@@ -401,16 +706,18 @@ mod tests {
         let screen = image(SIZE, 16);
         let rect = Rectangle::new(1, 1, 2, 2);
         assert_eq!(
-            fb.update_from_patch(
-                rect,
-                Source {
-                    data: &screen,
-                    stride: 16,
-                    format: X8R8G8B8,
-                },
-                (1, 1),
-            )
-            .unwrap(),
+            damaged(
+                fb.update_from_patch(
+                    rect,
+                    Source {
+                        data: &screen,
+                        stride: 16,
+                        format: X8R8G8B8,
+                    },
+                    (1, 1),
+                )
+                .unwrap()
+            ),
             Some(rect)
         );
         let whole = fb.capture_all().unwrap().into_whole().unwrap();
@@ -444,13 +751,17 @@ mod tests {
             format: X8R8G8B8,
         };
         assert_eq!(
-            fb.update_from_patch(Rectangle::new(3, 2, 5, 5), source, (3, 2))
-                .unwrap(),
+            damaged(
+                fb.update_from_patch(Rectangle::new(3, 2, 5, 5), source, (3, 2))
+                    .unwrap()
+            ),
             Some(Rectangle::new(3, 2, 1, 1))
         );
         assert_eq!(
-            fb.update_from_patch(Rectangle::new(9, 9, 1, 1), source, (0, 0))
-                .unwrap(),
+            damaged(
+                fb.update_from_patch(Rectangle::new(9, 9, 1, 1), source, (0, 0))
+                    .unwrap()
+            ),
             None
         );
         // With padded rows, the last row needs only its pixels: 56 bytes

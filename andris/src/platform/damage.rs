@@ -16,6 +16,11 @@
 //!   channel. It accumulates damage until [`DamageSubscription::take`]
 //!   takes it, and [`DamageSubscription::changed`] waits for it without
 //!   polling.
+//! - [`Change`] is one moment at which the platform reported the desktop
+//!   changing, and the tiles it changed then. The hub stamps every
+//!   report and queues it on each subscription, where
+//!   [`DamageSubscription::take_changes`] drains it, so a consumer sees
+//!   how often the desktop changed, not how often it captured.
 //!
 //! # Taking damage
 //!
@@ -32,10 +37,12 @@
 //! replaced by a new client's cannot take damage the new one needs, and
 //! a new subscription starts with the whole desktop damaged.
 
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 use anyhow::{Result, anyhow};
 use tokio::sync::Notify;
+use tokio::time::Instant;
 
 use super::{Gone, Size};
 
@@ -473,10 +480,29 @@ impl Region {
     }
 }
 
+/// One moment at which the platform reported the desktop changing, and
+/// the tiles that changed then. The region is of the desktop's size as
+/// the hub knew it, so a consumer whose grid has moved can tell.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Change {
+    pub at: Instant,
+    pub region: Region,
+}
+
+/// How many changes a subscription queues before the oldest is dropped,
+/// so a consumer that stops draining cannot grow it without bound. The
+/// oldest goes rather than the newest being refused: the newest stamps
+/// say whether an area is changing fast enough to stream now. Several
+/// seconds at a video's rate.
+const MAX_CHANGES: usize = 256;
+
 /// What a subscription holds.
 #[derive(Debug)]
 struct Pending {
     region: Region,
+    /// The changes reported since the consumer last drained them, oldest
+    /// first.
+    changes: VecDeque<Change>,
     /// Why the desktop is gone, once it is.
     gone: Option<String>,
 }
@@ -533,6 +559,19 @@ impl DamageSubscription {
         }
         let empty = Region::empty(pending.region.size());
         Ok(std::mem::replace(&mut pending.region, empty))
+    }
+
+    /// Take the changes reported since this was last called, oldest
+    /// first, leaving none queued. Each carries the moment it was
+    /// reported, so a consumer kept from capturing still sees how often
+    /// the desktop changed while it waited. Never blocks. Fails with
+    /// [`Gone`] once the desktop has gone.
+    pub fn take_changes(&self) -> Result<Vec<Change>> {
+        let mut pending = self.shared.pending()?;
+        if let Some(why) = &pending.gone {
+            return Err(anyhow::Error::new(Gone(why.clone())));
+        }
+        Ok(pending.changes.drain(..).collect())
     }
 
     /// Put `region` back into the pending damage, as after a capture of
@@ -640,6 +679,9 @@ impl DamageHub {
         let shared = Arc::new(Shared {
             pending: Mutex::new(Pending {
                 region: Region::full(hub.size),
+                // Subscribing is not the desktop changing: it all
+                // needs capturing, but nothing has happened to count.
+                changes: VecDeque::new(),
                 gone: None,
             }),
             wake: Notify::new(),
@@ -648,16 +690,56 @@ impl DamageHub {
         Ok(DamageSubscription { shared })
     }
 
-    /// Report `rects` as damaged to every subscription, and wake each.
+    /// Report `rects` as damaged to every subscription, record them as
+    /// changed, and wake each. A platform that cannot tell a repaint
+    /// from a change reports both with this, and so counts change
+    /// without wiring of its own.
     pub fn damage(&self, rects: &[Rectangle]) -> Result<()> {
-        if rects.is_empty() {
+        self.report(rects, rects)
+    }
+
+    /// Report `damaged` as needing capture while recording only
+    /// `changed`, for a platform that can tell the two apart: a
+    /// framebuffer patch may be byte-identical to the pixels it
+    /// overwrites, and counting that as change would count a desktop as
+    /// busy while it stands still. `changed` is expected to be within
+    /// `damaged`; an empty `changed` records nothing and still damages.
+    pub fn damage_with_changed(&self, damaged: &[Rectangle], changed: &[Rectangle]) -> Result<()> {
+        self.report(damaged, changed)
+    }
+
+    fn report(&self, damaged: &[Rectangle], changed: &[Rectangle]) -> Result<()> {
+        if damaged.is_empty() {
             return Ok(());
         }
-        for shared in self.hub()?.live() {
+        // Stamped on whichever thread the platform reports from, none
+        // of them tokio's: `Instant::now()` is `std`'s wrapped until
+        // something pauses the clock, and a thread with no runtime gets
+        // `std`'s even then. The paused flag is process-global, so a
+        // test that pauses time and reports from a thread of its own
+        // mixes the two clocks and passes proving nothing.
+        let at = Instant::now();
+        let mut hub = self.hub()?;
+        // At the desktop's size, since a consumer discards a region
+        // whose grid is not its own.
+        let change = (!changed.is_empty()).then(|| {
+            let mut region = Region::empty(hub.size);
+            for &rect in changed {
+                region.add(rect);
+            }
+            Change { at, region }
+        });
+        for shared in hub.live() {
             {
                 let mut pending = shared.pending()?;
-                for &rect in rects {
+                for &rect in damaged {
                     pending.region.add(rect);
+                }
+                if let Some(change) = change.clone() {
+                    if pending.changes.len() >= MAX_CHANGES {
+                        pending.changes.pop_front();
+                    }
+                    pending.changes.push_back(change);
                 }
             }
             shared.wake.notify_one();
@@ -671,7 +753,14 @@ impl DamageHub {
         let mut hub = self.hub()?;
         hub.size = size;
         for shared in hub.live() {
-            shared.pending()?.region = Region::full(size);
+            {
+                let mut pending = shared.pending()?;
+                pending.region = Region::full(size);
+                // The queued changes are of tiles on the old grid, which
+                // a consumer would discard unread, and the whole desktop
+                // is pending anyway.
+                pending.changes.clear();
+            }
             shared.wake.notify_one();
         }
         Ok(())
@@ -683,7 +772,13 @@ impl DamageHub {
     pub fn gone(&self, why: String) -> Result<()> {
         let mut hub = self.hub()?;
         for shared in hub.live() {
-            shared.pending()?.gone = Some(why.clone());
+            {
+                let mut pending = shared.pending()?;
+                pending.gone = Some(why.clone());
+                // Nothing can be drained from here, so queued changes
+                // would be held until the subscription is dropped.
+                pending.changes.clear();
+            }
             shared.wake.notify_one();
         }
         hub.gone = Some(why);
@@ -1292,5 +1387,105 @@ mod tests {
         assert!(!subscription.touches(rect(128, 0, 64, 64)));
         // Still pending.
         assert_eq!(subscription.take().unwrap().tile_count(), 1);
+    }
+
+    #[tokio::test]
+    async fn damage_records_a_change_on_every_subscription() {
+        let hub = DamageHub::new(SIZE);
+        let first = hub.subscribe().unwrap();
+        let second = hub.subscribe().unwrap();
+        hub.damage(&[rect(70, 70, 1, 1)]).unwrap();
+        for subscription in [&first, &second] {
+            let changes = subscription.take_changes().unwrap();
+            assert_eq!(changes.len(), 1);
+            assert_eq!(changes[0].region, tiles(&["....", ".#..", "...."]));
+            // A consumer discards a region of another size, so a change
+            // recorded at the wrong size would count for nothing.
+            assert_eq!(changes[0].region.size(), SIZE);
+        }
+    }
+
+    #[tokio::test]
+    async fn taking_changes_leaves_the_queue_empty() {
+        let hub = DamageHub::new(SIZE);
+        let subscription = hub.subscribe().unwrap();
+        hub.damage(&[rect(0, 0, 1, 1)]).unwrap();
+        hub.damage(&[rect(0, 0, 1, 1)]).unwrap();
+        assert_eq!(subscription.take_changes().unwrap().len(), 2);
+        assert!(subscription.take_changes().unwrap().is_empty());
+        // Nothing damaged is nothing changed.
+        hub.damage(&[]).unwrap();
+        assert!(subscription.take_changes().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_queue_drops_its_oldest_change() {
+        let hub = DamageHub::new(SIZE);
+        let subscription = hub.subscribe().unwrap();
+        for _ in 0..MAX_CHANGES {
+            hub.damage(&[rect(0, 0, 1, 1)]).unwrap();
+        }
+        // One more than the queue holds, of a tile of its own, so that
+        // the newest can be told from the oldest.
+        hub.damage(&[rect(200, 130, 1, 1)]).unwrap();
+        let changes = subscription.take_changes().unwrap();
+        assert_eq!(changes.len(), MAX_CHANGES);
+        let first = tiles(&["#...", "....", "...."]);
+        let last = tiles(&["....", "....", "...#"]);
+        assert_eq!(changes.first().unwrap().region, first);
+        assert_eq!(changes.last().unwrap().region, last);
+        assert_eq!(changes.iter().filter(|c| c.region == last).count(), 1);
+        assert!(changes.windows(2).all(|pair| pair[0].at <= pair[1].at));
+    }
+
+    #[tokio::test]
+    async fn a_repaint_damages_without_recording_a_change() {
+        let hub = DamageHub::new(SIZE);
+        let subscription = hub.subscribe().unwrap();
+        subscription.take().unwrap();
+        hub.damage_with_changed(&[rect(70, 70, 1, 1)], &[]).unwrap();
+        assert!(subscription.take_changes().unwrap().is_empty());
+        assert_eq!(
+            subscription.take().unwrap(),
+            tiles(&["....", ".#..", "...."])
+        );
+
+        // Part of a report changing: all of it is captured, and only the
+        // part that changed is recorded.
+        hub.damage_with_changed(&[rect(0, 0, 128, 1)], &[rect(70, 0, 1, 1)])
+            .unwrap();
+        let changes = subscription.take_changes().unwrap();
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].region, tiles(&[".#..", "....", "...."]));
+        assert_eq!(
+            subscription.take().unwrap(),
+            tiles(&["##..", "....", "...."])
+        );
+    }
+
+    #[tokio::test]
+    async fn a_resize_clears_the_queue_and_moves_the_grid() {
+        let hub = DamageHub::new(SIZE);
+        let subscription = hub.subscribe().unwrap();
+        hub.damage(&[rect(0, 0, 1, 1)]).unwrap();
+        let bigger = Size {
+            width: 320,
+            height: 200,
+        };
+        hub.resize(bigger).unwrap();
+        assert!(subscription.take_changes().unwrap().is_empty());
+        hub.damage(&[rect(0, 0, 1, 1)]).unwrap();
+        let changes = subscription.take_changes().unwrap();
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].region.size(), bigger);
+    }
+
+    #[tokio::test]
+    async fn changes_cannot_be_taken_once_the_desktop_has_gone() {
+        let hub = DamageHub::new(SIZE);
+        let subscription = hub.subscribe().unwrap();
+        hub.damage(&[rect(0, 0, 1, 1)]).unwrap();
+        hub.gone("the desktop went".to_string()).unwrap();
+        assert!(is_gone(&subscription.take_changes().unwrap_err()));
     }
 }

@@ -339,44 +339,44 @@ depends on 3b, 3c and 3d being in it.
 
 ## Definition of done
 
-- [ ] #155's acceptance test exists and passes: changes at 30 Hz
+- [x] #155's acceptance test exists and passes: changes at 30 Hz
       with frames at 4 Hz start a stream.
-- [ ] That test failed before the implementation, and the failure
+- [x] That test failed before the implementation, and the failure
       text is recorded in the execution notes.
-- [ ] A cell from phase 1 in which a stream now starts and did not
+- [x] A cell from phase 1 in which a stream now starts and did not
       before. The before-figure is `streams_created` 0 on the
       150 ms / 2 Mbit busy cell
       (`docs/performance/flow-control-baseline.md:650`).
-- [ ] `grep -n 'MIN_PHOTOGRAPHIC_PERCENT\|HOT_FRAMES\|HOT_WINDOW\|HOT_MAX_GAP' andris/src/server/updates/heat.rs`
+- [x] `grep -n 'MIN_PHOTOGRAPHIC_PERCENT\|HOT_FRAMES\|HOT_WINDOW\|HOT_MAX_GAP' andris/src/server/updates/heat.rs`
       shows all four values unchanged from develop.
-- [ ] `git diff develop...HEAD -- andris/src/server/channel.rs`
+- [x] `git diff develop...HEAD -- andris/src/server/channel.rs`
       is empty.
-- [ ] `git diff develop...HEAD -- andris/src/server/updates/lossy.rs`
+- [x] `git diff develop...HEAD -- andris/src/server/updates/lossy.rs`
       is empty.
-- [ ] `DamageHub::damage`'s signature is unchanged from develop.
-- [ ] Every backend records change without wiring of its own: the
+- [x] `DamageHub::damage`'s signature is unchanged from develop.
+- [x] Every backend records change without wiring of its own: the
       synthetic platform is not named in the diff of
       `andris/src/platform/synthetic/`, and the acceptance test
       passes on it regardless.
-- [ ] An update whose pixels match the screen's reports no change
+- [x] An update whose pixels match the screen's reports no change
       on qemu, proved by a test.
-- [ ] A tile with no encoder verdict counts as not photographic,
+- [x] A tile with no encoder verdict counts as not photographic,
       proved by a test.
-- [ ] No new test both pauses tokio time and takes a stamp on a
+- [x] No new test both pauses tokio time and takes a stamp on a
       thread that is not tokio's; the stamping site in
       `platform/damage.rs` says why that would be wrong.
-- [ ] `heat.rs`'s module doc no longer says heat records each frame
+- [x] `heat.rs`'s module doc no longer says heat records each frame
       it sends.
-- [ ] `choose_encoding`'s location and signature are stated
+- [x] `choose_encoding`'s location and signature are stated
       correctly wherever the plan files state them.
-- [ ] Every file touched is under the ratchet's 1500 lines, by
+- [x] Every file touched is under the ratchet's 1500 lines, by
       `python3 tools/source-size-ratchet.py` or the pre-commit
       hook.
-- [ ] `pre-commit run --all-files`, `make lint`, `make test` and
+- [x] `pre-commit run --all-files`, `make lint`, `make test` and
       `make test FEATURES=qemu` all pass. Both test runs are
       needed: the qemu platform is behind a cargo feature that
       `make test` does not enable, and CI runs each of them.
-- [ ] Mutation testing kills a mutant of the inheritance rule and
+- [x] Mutation testing kills a mutant of the inheritance rule and
       a mutant of qemu's diff, with the helper's output recorded.
 - [ ] #155 is closed by the pull request that lands this.
 
@@ -423,6 +423,62 @@ that changed, the date with its timezone, and CI results.
   own tests do instant arithmetic instead of reading a clock, and
   `DID_PAUSE_CLOCK` is process-global, so the fallback path is
   live in the library test binary.
+
+- 2026-12-14 AEDT: step 3a's acceptance test failed as the plan
+  required, but a red commit would break the repository's rule that
+  every commit builds and passes. It was committed `#[ignore]`d,
+  with the failure recorded verbatim, and step 3f removed the
+  marker. The failure was: `no stream after 180 changes over
+  6.157873814s, which sent 24 frames of draws, a mean 256.578075ms
+  apart` -- twenty-four frames for a hundred and eighty changes,
+  each gap over the 200 ms that clears a tile's run.
+- 2026-12-14 AEDT: step 3c's first attempt read a tile's inherited
+  verdict before pruning, so a verdict survived the gap that should
+  have cleared it. Sent back: a video, then a pause, then a
+  terminal scrolling in the same tiles would have inherited
+  `photographic` for enough of the run to pass the 20% gate and
+  stream a scrolling terminal, which is the case that threshold
+  exists to prevent. Resolved inside `push`, and pinned by a test.
+- 2026-12-14 AEDT: a verification harness used here piped `make
+  test` into `tail`, so under `set -e` the shell reported `tail`'s
+  status and a failing suite would have been committed as passing.
+  Every run after it used `set -euo pipefail` and kept full logs.
+  The figures that run reported were re-taken, not trusted.
+- 2026-12-14 AEDT: step 3e's brief claimed `listener.rs:376` was
+  qemu's resize path. It is not, and the agent corrected it:
+  `Shared::replace` sends a true resize to `hub.resize` exactly as
+  X11 does. Reviewing that correction found a real gap the plan had
+  missed -- a same-size scanout reached the hub undiffed, so a
+  guest on the non-shared-memory path would have had every tile
+  counted as changing at the scanout rate. Fixed in `39b565c`.
+- 2026-12-14 AEDT: draining the platform's changes revealed that a
+  change andris also sent was counted twice, once by the platform
+  and once by the encoder's `record`, halving the effective
+  threshold on links that were already keeping up. Decision 6 had
+  kept `record` pushing a change without considering that the
+  platform would now push one too. Fixed in `0e0f873`: a change
+  carries whether it has a verdict yet, and a frame settles the
+  verdict on the tile's most recent open change instead of adding
+  one. The freshness bound on that settling was not reasoned into
+  existence -- the unbounded rule failed
+  `platform_changes_obey_the_gap_and_the_window`.
+- 2026-12-14 AEDT: mutation checks, by `~/bin/mutation-check` on
+  copies of the tree, never in place. Four mutants, each killed:
+  the inherited verdict forced to `false` (4 tests); the freshness
+  bound on settling a verdict removed (1 test, exactly
+  `platform_changes_obey_the_gap_and_the_window`); qemu's pixel
+  comparison forced to "changed" (6 tests); `take_tiles`'s reset of
+  its marks removed (2 tests). The two qemu mutants need `make test
+  FEATURES=qemu`; under the plain target they are never compiled
+  and read as survivors.
+- 2026-12-14 AEDT: step 3h ran the 150 ms / 2 Mbit busy cell at
+  `5b56837`, two repeats. A stream started in both, where phase 1
+  measured none, and keypress-to-draw fell from a median of 6157 ms
+  to 191 ms over 80 samples. The run cannot separate this phase
+  from phase 2's byte budget: the binary carries both and every
+  earlier figure for the cell predates the budget. Figures, limits
+  and the invocation are in `docs/performance/flow-control-
+  baseline.md`.
 
 ## Back brief
 

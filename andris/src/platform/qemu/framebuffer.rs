@@ -554,6 +554,26 @@ mod tests {
         assert_eq!(update.changed, vec![tile(2, 0), tile(0, 1)]);
     }
 
+    /// A scanout of the size the screen already is is put through the
+    /// update path rather than rebuilding the screen, so the two must
+    /// land the same bytes: were they ever to differ, that swap would
+    /// corrupt the picture a client is sent.
+    #[test]
+    fn a_full_screen_update_lands_what_building_the_screen_afresh_would() {
+        let (mut fb, _) = tiled();
+        let next = with_pixel_changed(&[(10, 3), (100, 100)]);
+        fb.update_from_patch(Rectangle::full(TILED), whole_of(&next), (0, 0))
+            .unwrap()
+            .unwrap();
+        let rebuilt = Framebuffer::from_source(TILED, whole_of(&next)).unwrap();
+        assert_eq!(screen_pixels(&fb), screen_pixels(&rebuilt));
+        assert_eq!(
+            screen_pixels(&fb),
+            as_screen(TILED, TILED.width as usize * 4, &next),
+            "and both hold the source, worked out without either path"
+        );
+    }
+
     /// The hub rounds a rectangle out to tiles, so joining a row's
     /// neighbouring tiles costs nothing and keeps a full-screen update
     /// to a rectangle a tile row rather than one a tile.

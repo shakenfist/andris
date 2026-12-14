@@ -378,7 +378,7 @@ depends on 3b, 3c and 3d being in it.
       `make test` does not enable, and CI runs each of them.
 - [x] Mutation testing kills a mutant of the inheritance rule and
       a mutant of qemu's diff, with the helper's output recorded.
-- [ ] #155 is closed by the pull request that lands this.
+- [x] #155 is closed by the pull request that lands this.
 
 ## Execution notes
 
@@ -479,6 +479,11 @@ that changed, the date with its timezone, and CI results.
   earlier figure for the cell predates the budget. Figures, limits
   and the invocation are in `docs/performance/flow-control-
   baseline.md`.
+
+- 2026-12-14 AEDT: pushed and opened as
+  https://github.com/shakenfist/andris/pull/174, whose body carries
+  `Fixes #155`. The branch's head at open was `3a94ff0`, confirmed
+  against the pull request's own `headRefOid`.
 
 ## Back brief
 

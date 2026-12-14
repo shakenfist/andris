@@ -363,8 +363,8 @@ document that lives in kerbside. Phase plans are written with
 |-------|------|--------|--------|
 | 1. A baseline on the shaped link | PLAN-flow-control-phase-01-baseline.md | Complete | 67e76d5 |
 | 2. Pace on bytes, not messages | PLAN-flow-control-phase-02-pacing.md | Complete | 14305a2 |
-| 3. Heat from what the platform delivers | PLAN-flow-control-phase-03-heat.md | In progress | |
-| 4. Re-measure, and the spike's verdict | PLAN-flow-control-phase-04-remeasure.md | Not started | |
+| 3. Heat from what the platform delivers | PLAN-flow-control-phase-03-heat.md | Complete | 545ace9 |
+| 4. Re-measure, and the spike's verdict | [PLAN-flow-control-phase-04-remeasure.md](PLAN-flow-control-phase-04-remeasure.md) | In progress | |
 | 5. Push audit | This file, below | Not started | |
 
 ### Phase 1: A baseline on the shaped link
@@ -549,11 +549,22 @@ pull request that lands this.
 ### Phase 4: Re-measure, and the spike's verdict
 
 Re-run the phase 1 cells at the new commit, with the flag from
-open question 8 both ways where that is cheap, and record the
-result in andris's `docs/performance/` and in kerbside's
+open question 8 both ways, and record the result in andris's
+`docs/performance/` and in kerbside's
 `docs/performance/dbus-display-spike.md`, which is where the
 verdict being tested lives. The kerbside change is a pull request
 against kerbside, opened from this plan and reviewed there.
+
+Two things about "both ways" that phase 4's planning established
+and this section originally had wrong. The flag turns phase 2 off
+and nothing else: phase 3's counting is unconditional, so
+budget-off still carries it, and what the comparison isolates is
+the budget against a phase-3 baseline rather than new against old.
+Recovering the pre-plan condition at all needs an older sha
+through `ANDRIS_REF`. And it cannot be done in one matrix run:
+`ANDRIS_ARGS` is read once per invocation and applies to every
+helper display in it, so both ways is two runs at roughly double
+the wall clock.
 
 The spike set the bar: the latency criterion passes if the helper
 is no longer worse than `streaming-video=off` in any cell. If it
@@ -579,10 +590,23 @@ kerbside pull request owes, beyond the verdict itself. In
   can see. Two repositories asserting opposite things about the
   same mechanism is worse than a stale figure, so this is the
   first thing the kerbside pull request should fix.
-- `:42`, `:165` and `:333` describe andris as paced on the socket,
-  which was never how it worked and is a different framing from
-  the message count it actually used. Worth correcting in the same
-  pass.
+- `:460` calls andris's pacing "socket pacing", which was never
+  how it worked and is a different framing from the message count
+  it actually used. Worth correcting in the same pass.
+
+  This entry originally named `:42`, `:165` and `:333`. Phase 4's
+  survey found none of the three is about andris -- `:42` is the
+  transcoder, `:165` compares the transcoder against the relay,
+  and `:333` is a recommendation made to the D-Bus spike -- and
+  found `:460`, which the list had missed.
+
+Phase 4's survey found three more stale statements, all in
+`dbus-display-spike.md` and all owed by the same pull request:
+`:42-45` and `:166-179`, which say heat is recorded on the frames
+andris sends and cite `heat.rs` at `440b782`, and `:181-189`,
+which says andris paces on an ACK window counted in messages. The
+first two are what phase 3 fixed and the third is what phase 2
+fixed.
 
 Nothing in ryll's docs states andris's ack window or its pacing,
 so ryll needs no change on this account.

@@ -1245,7 +1245,9 @@ dashboard sample. So:
 The endpoint serves eight connections at once, gives each 30 seconds
 to send its request and 60 in all; a ninth is closed rather than
 queued, so a client that opens connections and never reads can hold
-the desktop's file descriptors only for a minute at a time.
+the desktop's file descriptors only for a minute at a time. Andris
+closes each connection after answering, so a scraper reconnects for
+every scrape.
 
 Andris is one process per X display -- `andris@10.service` exports
 `:10` -- so each instance needs an address of its own. `andris.env` is
@@ -1286,7 +1288,7 @@ frame rate. Divide by `andris_sessions_live` for a per-client figure.
 | `andris_sessions_total` | counter | Sessions begun since andris started |
 | `andris_sessions_live` | gauge | Sessions holding the desktop right now |
 | `andris_process_cpu_seconds_total` | counter | CPU andris has used, user and system. Read from `/proc` in 10 ms ticks, so an idle andris reports no movement at all |
-| `andris_process_resident_bytes` | gauge | Andris's resident memory |
+| `andris_process_resident_memory_bytes` | gauge | Andris's resident memory |
 
 The per-encoding and per-channel byte counters are the figures the
 session summary leaves out: it gives display and playback bytes as

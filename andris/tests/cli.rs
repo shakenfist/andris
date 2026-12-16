@@ -104,16 +104,25 @@ fn wait_for_exit(child: &mut Child, what: &str) -> std::process::ExitStatus {
 /// How long any one wait in these tests may take.
 const WAIT: Duration = Duration::from_secs(20);
 
-/// A port nothing is listening on. Bound and released, so the kernel
-/// chooses one that was free a moment ago; andris may still lose a race
-/// for it, which is why the test waits for the log line that says it
+/// `N` distinct ports nothing is listening on. All the probe listeners
+/// are held until every port is chosen, so the kernel cannot hand one
+/// port out twice; andris may still lose a race for one after they are
+/// released, which is why the tests wait for the log line that says it
 /// bound rather than assuming it did.
-fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0")
-        .expect("a loopback port is free")
-        .local_addr()
-        .expect("the listener has an address")
-        .port()
+fn free_ports<const N: usize>() -> [u16; N] {
+    let probes: Vec<TcpListener> = (0..N)
+        .map(|_| TcpListener::bind("127.0.0.1:0").expect("a loopback port is free"))
+        .collect();
+    let ports: Vec<u16> = probes
+        .iter()
+        .map(|probe| {
+            probe
+                .local_addr()
+                .expect("the listener has an address")
+                .port()
+        })
+        .collect();
+    ports.try_into().expect("one port per probe")
 }
 
 /// Andris's stderr, line by line, on a thread of its own so that a line
@@ -147,8 +156,8 @@ fn wait_for_line(child: &mut Child, logged: &mpsc::Receiver<String>, what: &str)
 }
 
 /// `GET path` on andris's metrics endpoint, as a scraper would: the
-/// status line and the body.
-fn scrape(port: u16, path: &str) -> (String, String) {
+/// status line, the whole head and the body.
+fn scrape(port: u16, path: &str) -> (String, String, String) {
     let mut stream =
         TcpStream::connect(("127.0.0.1", port)).expect("the metrics endpoint is listening");
     stream
@@ -168,6 +177,7 @@ fn scrape(port: u16, path: &str) -> (String, String) {
         .expect("a header and a body");
     (
         head.lines().next().expect("a status line").to_string(),
+        head.to_string(),
         body.to_string(),
     )
 }
@@ -183,7 +193,7 @@ fn scrape(port: u16, path: &str) -> (String, String) {
 #[test]
 fn metrics_address_serves_an_endpoint_on_the_running_server() {
     let ticket = ticket_file(b"a-ticket-for-metrics\n");
-    let (spice, metrics) = (free_port(), free_port());
+    let [spice, metrics] = free_ports();
     let mut child = Command::new(env!("CARGO_BIN_EXE_andris"))
         .args([
             "--ticket-file",
@@ -207,8 +217,13 @@ fn metrics_address_serves_an_endpoint_on_the_running_server() {
         "the line names the port it bound: {said}"
     );
 
-    let (status, body) = scrape(metrics, "/metrics");
+    let (status, head, body) = scrape(metrics, "/metrics");
     assert!(status.starts_with("HTTP/1.1 200"), "{status}");
+    assert!(
+        head.to_ascii_lowercase()
+            .contains("content-type: text/plain; version=0.0.4"),
+        "the exposition is served as Prometheus text: {head}"
+    );
     for series in [
         "andris_draw_bytes_total{encoding=\"lz4\"} 0",
         "andris_channel_bytes_total{channel=\"display\"} 0",
@@ -222,7 +237,7 @@ fn metrics_address_serves_an_endpoint_on_the_running_server() {
     }
 
     // Not the metrics under another name.
-    let (status, body) = scrape(metrics, "/");
+    let (status, _, body) = scrape(metrics, "/");
     assert!(status.starts_with("HTTP/1.1 404"), "{status}");
     assert!(body.is_empty(), "{body}");
 
@@ -239,7 +254,7 @@ fn metrics_address_serves_an_endpoint_on_the_running_server() {
 #[test]
 fn without_the_option_no_metrics_port_is_opened() {
     let ticket = ticket_file(b"a-ticket-without-metrics\n");
-    let (spice, metrics) = (free_port(), free_port());
+    let [spice, metrics] = free_ports();
     let mut child = Command::new(env!("CARGO_BIN_EXE_andris"))
         .args([
             "--ticket-file",

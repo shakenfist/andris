@@ -436,6 +436,7 @@ impl Server {
                     .local_addr()
                     .context("the metrics listener has no address")?;
                 tokio::spawn(metrics::serve(listener, self.shared.registry.clone()));
+                info!(%addr, "metrics listener ready");
                 Some(addr)
             }
             None => None,

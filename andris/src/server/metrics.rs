@@ -37,7 +37,7 @@ use prometheus::{
 use shakenfist_spice_protocol::ChannelType;
 use tokio::net::TcpListener;
 use tokio::sync::Semaphore;
-use tracing::{debug, info, warn};
+use tracing::{debug, warn};
 
 use super::ACCEPT_ERROR_PAUSE;
 use super::process;
@@ -251,7 +251,7 @@ impl Metrics {
             ),
             resident_bytes: gauge(
                 &registry,
-                "andris_process_resident_bytes",
+                "andris_process_resident_memory_bytes",
                 "Andris's resident set size",
             ),
             draws: labelled(
@@ -514,6 +514,8 @@ pub(super) async fn serve(listener: TcpListener, sessions: Arc<SessionRegistry>)
             let _permit = permit;
             let serve = service_fn(move |req| handle(req, sessions.clone()));
             let connection = http1::Builder::new()
+                // One request per connection: a scraper holds its slot
+                // only for the one scrape, and the cap counts scrapes.
                 .keep_alive(false)
                 // Without a timer hyper applies no timeout at all, so
                 // a scraper that connects and says nothing would hold
@@ -535,7 +537,6 @@ pub(super) async fn bind(addr: SocketAddr) -> Result<TcpListener> {
     let listener = TcpListener::bind(addr)
         .await
         .with_context(|| format!("--metrics-address {addr} cannot be bound"))?;
-    info!(%addr, "metrics listener ready");
     Ok(listener)
 }
 
@@ -745,7 +746,7 @@ mod tests {
             "andris_frames_total",
             "andris_sessions_total",
             "andris_sessions_live",
-            "andris_process_resident_bytes",
+            "andris_process_resident_memory_bytes",
         ] {
             assert!(text.contains(name), "{name} is not in the exposition");
         }

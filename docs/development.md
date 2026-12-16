@@ -862,8 +862,9 @@ described in
 The files in scope are listed in `.vscode/review-scope.toml`, and
 `REVIEWS.md` is generated from the review state, never edited by hand.
 
-`./tools/review-tracking.sh next` offers the next file to read in the
-order of [the reading guide](reading-guide.md), which says what each
-file is for and what to look at. Review sessions land as pull requests
+`./tools/review-tracking.sh next` offers the next unreviewed in-scope
+file: the top-level documents first, then source and tests in path
+order. [The reading guide](reading-guide.md) says what each file is for
+and what to look at. Review sessions land as pull requests
 from a `reviews` branch. The `review-coverage` audit keeps an issue
 open while five or more in-scope files need review.

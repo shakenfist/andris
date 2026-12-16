@@ -4,17 +4,19 @@
 # directory separators. An empty include list would mean all tracked
 # files.
 #
-# The include list is explicit paths first, then globs, and
-# `order = 'listed'` makes `next` offer files in include order. The
-# explicit paths are the top-level documents and the build and packaging
-# files. Source and tests are reached by glob: '*' crosses '/', and the
-# first pattern that matches a file fixes its position, so one pattern
-# per tree is all that can matter and `next` offers those files in path
-# order rather than in the order docs/reading-guide.md describes them. A
-# file added later lands under a glob, so scope stays complete. A file
-# the glob list cannot catch, having no extension, needs an entry of its
-# own; it goes after the globs so that it queues where a glob would have
-# put it.
+# `order = 'listed'` makes `next` offer files in include order, and the
+# first pattern that matches a file fixes its position. The list runs:
+# the top-level documents, the source and test globs, the build and
+# packaging files by path, the catch-all globs, then the extensionless
+# entries. '*' crosses '/', so one glob per tree is all that matters and
+# `next` offers source and tests in path order, not the order of
+# docs/reading-guide.md. An explicit list of source files had to be kept
+# in step with that guide by hand and silently fell out of step (it
+# omitted files the guide covers, and others it does not); a glob cannot
+# drift, so order is traded for completeness. A file added later lands
+# under a glob, so scope stays complete. A file the globs cannot catch,
+# having no extension, needs an entry of its own after them, so that it
+# queues where a glob would have put it.
 #
 # Rust, shell and Python are the executable artifacts, tests included:
 # much of andris's behaviour is pinned only by its tests, and
@@ -30,8 +32,9 @@
 # Makefile are the build entry points, and .gitignore is included
 # because what it hides is a security property. .devcontainer/ is
 # included by directory, since it is the build environment rather than
-# a file type; its requirements.txt is reached by that glob, and a
-# human chose the packages in it even though Renovate edits the hashes.
+# a file type; its wheel requirements.txt is also listed explicitly,
+# and a human chose the packages in it even though Renovate edits the
+# hashes.
 #
 # The review tooling's own state files -- REVIEWS.md, this file, and
 # the .vscode/<user>.weaudit pair -- are excluded by the helper itself

@@ -50,10 +50,7 @@ opus = "0.4"
 # The process-wide counters the `/metrics` endpoint serves. Default
 # features are off, as in kerbside's proxy: andris serves only the text
 # exposition format, so the protobuf one and the `protobuf` crate it
-# needs stay out of the tree and out of the wheel. (Kerbside's copy of
-# this comment cites GHSA-2gh3-rmm4-6rq5 as the reason; that advisory
-# is fixed in protobuf 3.7.2, which is the floor prometheus 0.14 asks
-# for, so it is no longer one.)
+# needs stay out of the tree and out of the wheel.
 prometheus = { version = "0.14", default-features = false }
 # 0.10. shakenfist-spice-protocol (and rsa, through num-bigint-dig)
 # still use 0.8, so two rands are built until they move.

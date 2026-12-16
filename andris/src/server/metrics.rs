@@ -461,7 +461,7 @@ async fn handle(
     let response = match gather_text(&sessions) {
         Ok(body) => Response::builder()
             .status(StatusCode::OK)
-            .header("content-type", "text/plain; version=0.0.4")
+            .header("content-type", TextEncoder::new().format_type())
             .body(Full::new(Bytes::from(body)))
             .expect("a status, one header and a body make a valid response"),
         Err(error) => {
@@ -509,6 +509,7 @@ pub(super) async fn serve(listener: TcpListener, sessions: Arc<SessionRegistry>)
             let _permit = permit;
             let serve = service_fn(move |req| handle(req, sessions.clone()));
             if let Err(error) = http1::Builder::new()
+                .keep_alive(false)
                 // Without a timer hyper applies no timeout at all, so
                 // a scraper that connects and says nothing would hold
                 // its slot for as long as it liked.

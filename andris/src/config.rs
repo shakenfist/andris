@@ -160,7 +160,7 @@ pub struct Args {
     /// Allow `--metrics-address` to bind an address other than
     /// loopback. The exposition is unauthenticated, so this says the
     /// network it binds is one where only a scraper can reach it.
-    #[arg(long)]
+    #[arg(long, requires = "metrics_address")]
     pub metrics_allow_remote: bool,
 
     /// The TLS certificate chain, as PEM.
@@ -836,6 +836,23 @@ mod tests {
             .validate()
             .is_ok()
         );
+    }
+
+    /// A permission with nothing to apply to is a mistyped address
+    /// option, which clap refuses rather than starting without metrics.
+    #[test]
+    fn allowing_remote_metrics_needs_an_address() {
+        let ticket = ticket_file(b"secret", 0o600);
+        let path = ticket.path().to_str().unwrap();
+        let refused = Args::try_parse_from([
+            "andris",
+            "--ticket-file",
+            path,
+            "--platform",
+            "synthetic",
+            "--metrics-allow-remote",
+        ]);
+        assert!(refused.is_err());
     }
 
     /// Andris serves no metrics unless an address asks for them, so a

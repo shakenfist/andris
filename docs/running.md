@@ -450,6 +450,10 @@ SPICE sends the ticket over the connection, andris refuses to start
 with a `--listen` address that is not a loopback address (`127.0.0.0/8`
 or `::1`) unless a TLS listener is also configured.
 
+The [Prometheus metrics](#prometheus-metrics) endpoint is a listener of
+its own: it follows its own loopback rule (`--metrics-allow-remote`
+lifts it) and TLS does not apply to it.
+
 To serve beyond the local machine, add a TLS listener:
 
 ```bash
@@ -1257,6 +1261,11 @@ scrape with a value of zero. None is labelled by session: a session id
 is random and a desktop sees many, so a label of one would grow the
 series set without bound, and the per-session figures are in the
 summary above.
+
+With more than one client each session counts its own frames, draws and
+bytes, so a rate over `andris_frames_total`, `andris_draws_total` or
+`andris_channel_bytes_total` is work sent to clients, not the desktop's
+frame rate. Divide by `andris_sessions_live` for a per-client figure.
 
 | Metric | Type | Meaning |
 |--------|------|---------|

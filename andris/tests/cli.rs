@@ -4,8 +4,7 @@
 // allow-unwrap-in-tests covers only #[test] functions themselves.
 #![allow(clippy::unwrap_used)]
 
-use std::io::Read;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::ops::Range;
 use std::os::linux::net::SocketAddrExt;
@@ -152,6 +151,9 @@ fn wait_for_line(child: &mut Child, logged: &mpsc::Receiver<String>, what: &str)
 fn scrape(port: u16, path: &str) -> (String, String) {
     let mut stream =
         TcpStream::connect(("127.0.0.1", port)).expect("the metrics endpoint is listening");
+    stream
+        .set_read_timeout(Some(WAIT))
+        .expect("a read timeout is set");
     write!(
         stream,
         "GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"

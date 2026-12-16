@@ -46,9 +46,10 @@ use super::stats::{CHANNELS, ENCODINGS, channel_slot, encoding_slot};
 use super::updates::Encoding;
 
 /// How many connections the endpoint serves at once. A scraper needs
-/// one; the cap is what keeps a peer that opens many and reads none
-/// from holding a descriptor each. A refused connection is closed
-/// rather than queued, as a refused SPICE link is.
+/// one. The cap bounds the descriptors a peer can hold; it is
+/// [`SCRAPE_TIMEOUT`] that stops a peer holding all of them for good.
+/// A refused connection is closed rather than queued, as a refused
+/// SPICE link is.
 const MAX_SCRAPES: usize = 8;
 
 /// How long a scraper has to send its request head. hyper has a
@@ -56,6 +57,10 @@ const MAX_SCRAPES: usize = 8;
 /// says so through a `warn!` that is compiled out here -- so without
 /// the timer below there is no timeout at all.
 const SCRAPE_HEAD_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// How long one connection may live in all, so a peer that sends a
+/// request and then never reads the response gives its slot back.
+const SCRAPE_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// The `encoding` label's values, in [`encoding_slot`] order.
 const ENCODING_LABELS: [&str; ENCODINGS] = ["lz4", "bitmap", "jpeg"];
@@ -508,17 +513,18 @@ pub(super) async fn serve(listener: TcpListener, sessions: Arc<SessionRegistry>)
         tokio::spawn(async move {
             let _permit = permit;
             let serve = service_fn(move |req| handle(req, sessions.clone()));
-            if let Err(error) = http1::Builder::new()
+            let connection = http1::Builder::new()
                 .keep_alive(false)
                 // Without a timer hyper applies no timeout at all, so
                 // a scraper that connects and says nothing would hold
                 // its slot for as long as it liked.
                 .timer(TokioTimer::new())
                 .header_read_timeout(SCRAPE_HEAD_TIMEOUT)
-                .serve_connection(TokioIo::new(stream), serve)
-                .await
-            {
-                debug!(%peer, %error, "a metrics connection ended early");
+                .serve_connection(TokioIo::new(stream), serve);
+            match tokio::time::timeout(SCRAPE_TIMEOUT, connection).await {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => debug!(%peer, %error, "a metrics connection ended early"),
+                Err(_) => debug!(%peer, "a metrics connection was dropped at its deadline"),
             }
         });
     }
@@ -863,5 +869,50 @@ mod tests {
         let (status, body) = get(addr, "/metrics").await;
         assert!(status.starts_with("HTTP/1.1 200"), "{status}");
         assert!(body.contains("andris_draw_bytes_total"), "{body}");
+    }
+
+    /// The cap holds: with every slot taken by a connection that says
+    /// nothing, the next is closed unanswered, and a freed slot serves.
+    #[tokio::test]
+    async fn connections_beyond_the_cap_are_closed_unanswered() {
+        let _scraping = SCRAPE.lock().await;
+        let listener = bind("127.0.0.1:0".parse().expect("a valid address"))
+            .await
+            .expect("a loopback port is free");
+        let addr = listener.local_addr().expect("the listener has an address");
+        tokio::spawn(serve(listener, registry()));
+
+        let mut held = Vec::new();
+        for _ in 0..MAX_SCRAPES {
+            held.push(TcpStream::connect(addr).await.expect("the endpoint is up"));
+        }
+        // The accept loop is single-threaded in order, so once a probe
+        // beyond the cap is closed every held slot has been taken.
+        let mut refused = TcpStream::connect(addr)
+            .await
+            .expect("the kernel accepts it");
+        // Prompt closure is the point: a probe that was admitted would
+        // sit until the head timeout.
+        let mut drained = Vec::new();
+        tokio::time::timeout(Duration::from_secs(5), refused.read_to_end(&mut drained))
+            .await
+            .expect("the refused connection was held rather than closed")
+            .expect("the refused connection is readable");
+        assert!(
+            drained.is_empty(),
+            "a refused scrape was answered: {drained:?}"
+        );
+
+        drop(held.pop());
+        // The permit returns when the server notices the close.
+        let mut status = String::new();
+        for _ in 0..50 {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            status = get(addr, "/metrics").await.0;
+            if status.starts_with("HTTP/1.1 200") {
+                break;
+            }
+        }
+        assert!(status.starts_with("HTTP/1.1 200"), "{status}");
     }
 }

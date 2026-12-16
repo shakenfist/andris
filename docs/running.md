@@ -1242,10 +1242,10 @@ dashboard sample. So:
 - Where a fleet is scraped through `node_exporter` rather than
   per-process, a loopback bind and a relay is the safer arrangement.
 
-The endpoint serves eight connections at once and gives each 30
-seconds to send its request; a ninth is closed rather than queued, so
-a client that opens connections and never reads cannot hold the
-desktop's file descriptors.
+The endpoint serves eight connections at once, gives each 30 seconds
+to send its request and 60 in all; a ninth is closed rather than
+queued, so a client that opens connections and never reads can hold
+the desktop's file descriptors only for a minute at a time.
 
 Andris is one process per X display -- `andris@10.service` exports
 `:10` -- so each instance needs an address of its own. `andris.env` is

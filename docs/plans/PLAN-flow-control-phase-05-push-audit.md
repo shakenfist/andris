@@ -247,6 +247,120 @@ parallel within themselves but both write reports only. 5e needs 5b, 5c and
 - [ ] No source line numbers are cited in any document this phase
       writes; functions, constants and file names instead.
 
+## Execution notes
+
+**Run on 2026-12-17, AEDT (UTC+1100).** Back brief answered before any
+step ran: decision 4 stands, the phase may push and open its own pull
+request, and the findings pull request is in scope for the same
+session. The plan was pulled into v0.2.0 with `release-mode finish`
+before planning, which cleared the blocker holding it for the release.
+
+Steps ran in the planned order. 5a gated on the partition and passed
+unchanged. 5b's wave 1 passed in full, so 5c and 5d were worth
+spending on: `pre-commit run --all-files` 14 hooks, `make lint`
+clean for both the default and the qemu feature, `make test` and
+`make test FEATURES=qemu` at 18 `test result: ok` lines each and no
+failures, 832 tests under the qemu feature. No `timeout` fired.
+Nothing was attributed to `develop` rather than to the plan, because
+nothing failed.
+
+### Triage (step 5e), in the management session
+
+Every finding below was re-checked against `develop` by the
+management session rather than accepted from its agent's report, and
+two did not survive that check. `already-fixed` names the commit that
+fixed it, as the step required.
+
+**Not sustained.** The mechanical scan reported that the baseline
+page cites plan phase numbers, quoting three sentences. None of the
+three exists in that file: the scan was reading the whole patch,
+which carries the `docs/plans` files the convention exempts. The
+underlying finding is real but belongs to the documentation agent,
+which scoped it correctly, and it is already fixed; see below. The
+same scan reported that the snapshot field's doc comment had been
+rewritten to drop "zero where the budget is off". It had not. The
+code-quality agent found the surviving copy, and it is a finding.
+
+**Already fixed on `develop`.** The patch added plan phase citations
+to `docs/performance/flow-control-baseline.md`, which `AGENTS.md`
+forbids outside `docs/plans/`. They were reworded by the consistency
+fixes in #182 -- `51444e7`, `bd09a9e` and `2019597` -- which landed
+the morning this audit ran. A handful of plan-flavoured phrases
+survive there (`this plan`, `this change`, a task-brief artefact and
+the `step-4b` scratch paths), and they are folded into the
+documentation findings rather than counted again here.
+
+**Findings against the plan, still present.** Severity is this
+session's judgement, not an agent's.
+
+| # | Severity | Where | What |
+|---|---|---|---|
+| P1 | high | `ARCHITECTURE.md`, *The stream path* | Says each frame the display channel sends feeds the heat map, and that a stream needs change in enough recent frames. Phase 3 moved that counting to the rate the platform delivers damage; the frame now supplies only the verdict. The phase edited this file for the byte budget and left standing the one sentence it had just made false -- against a success criterion of its own plan. |
+| P2 | high | `docs/reading-guide.md`, the heat map entry | The same send-rate framing, "the recent frames that changed it", and no mention of the platform-reported change set. |
+| P3 | medium | `docs/running.md`, *Pacing a slow link* | The new subsection was added inside *Options* ahead of paragraphs that are not about pacing -- signal handling, the desktop going away, options being checked together -- and the exit-code table, all of which now read as part of it. `ARCHITECTURE.md` deep-links to the heading. |
+| P4 | medium | `docs/performance/flow-control-baseline.md` | A reader cannot reproduce the figures: the phase 4 invocations use session scratch paths the page itself says were reaped, an undefined guest variable, and a build reference that predates the budget, so following the runbook does not measure current code. Several earlier-phase statements were left standing after a later phase measured against them. |
+| P5 | medium | `docs/performance/flow-control-baseline.md` | Phase 4's prose contradicts its own tables: it calls the helper the only one of three displays that draws at all on the slowest heavy cell, where the table gives `streaming-video=all` a figure. Found independently by the andris and kerbside documentation agents. |
+| P6 | low | `andris/src/server/stats.rs`, `StatsSnapshot::budget_wait` | "Zero where the budget is off" documents a state phase 4 abolished. The recorder's own doc beside it was rewritten correctly and the snapshot field's was missed. |
+| P7 | low | `andris/src/platform/qemu/framebuffer.rs`, `from_source` | Says a whole screen is counted as change by its caller. The caller resizes the hub instead, which clears the queue, so a fresh scanout counts as no change. The listener's comment is right and this one contradicts it. |
+| P8 | low | `andris/src/server/display.rs`, `refresh` | `last_frame_bytes` is only assigned on the frame path, and `refresh` sends its draws directly, so the budget's prediction is stale after a large lossless refresh. |
+| P9 | low | `andris/src/server/channel.rs`, `AckWindow::ack` | An `ACK` retires a window without checking a window was sent, which is deliberate and documented. What is not intended is the consequence for the evidence: a client that over-acknowledges switches both gates off and makes `server_drops` read zero in precisely the case where the channel is outrunning it. The accounting itself is sound -- saturating throughout, nothing out of range -- so this is about the counter, not memory safety. |
+| P10 | low | `andris/tests`, the budget gate | No test names `bytes_fit`, `ack_owed` or `wait_for_ack`; the gate is covered end to end and far from its boundary. "Dropped rather than queued" is asserted by counter only, and the drop test loops over several holds to hedge a metric race its own comment admits. |
+| P11 | low | `andris/tests/stream.rs` | A test comment still distinguishes the budget's gate from the message ceiling's "without one", a branch the display channel no longer has. The window parameter of two helpers is now passed the same value by every caller, the deleted test having been its only other user. |
+| P12 | low | `docs/development.md` | The pre-commit hook this plan added is not in the page that enumerates them. |
+
+**Not findings.** Three surfaces the agents raised and this session
+declined to count. The budget is not a hard bound on the backlog --
+up to three messages of any size precede it, so the real bound is the
+budget plus three draws -- which is deliberate, is what keeps a frame
+larger than the budget sendable, and is already #169. A client can
+inflate `window_wait`'s total by withholding acknowledgements and
+then sending one; the figure is accurate and the behaviour is
+documented. The display channel's gate reads are a snapshot that a
+message sent between the read and the wait can stale, which
+self-heals because the message re-earns the window.
+
+**Predates the plan, so an issue rather than a finding.** A display
+channel parked waiting for an acknowledgement is not reaped: a client
+that answers main-channel pings while withholding display
+acknowledgements freezes its own display and holds a session slot.
+The reaping machinery is outside these slices and the behaviour is
+unchanged from before phase 2.
+
+**Findings in kerbside**, which land in that repository's pull
+request rather than this one. The JPEG fringe is described as open in
+**two** pages, not the one this phase pre-committed: the transcoding
+spike says so twice, in its body and its forward list, and the
+D-Bus display spike's forward list says it too. `docs/index.md` still
+describes the helper as not productised yet, which the verdict
+revision contradicts, and the spike's opening still says it argues
+from two sources without re-measuring anything. The cost row still
+reads "Passes" on October's figures while the verdict heading reads
+"on the December re-measurement", and the JPEG warm-up figure is
+cited to a page that does not contain it -- it exists only in andris's
+plan files.
+
+**`dbus-helper-measurements.md`: phase 4's judgement was wrong.**
+Phase 4 left that page alone and recorded, as a definition-of-done
+item passing on a stated judgement, that it records a measured
+configuration rather than claiming current behaviour. The audit
+refutes that. The page states its ack-window claim in the present
+tense and as a cause, names the measured commit only in its procedure
+while its opening gives the date alone, and is linked from the spike
+as one of its two sources -- so a reader arriving from a "go" verdict
+reaches what reads as a current finding that the helper loses. The
+correction is one sentence and a table cell, and it goes in the
+kerbside pull request. Recorded here because the phase that made the
+judgement is the phase this audit is auditing.
+
+### What the audit did not cover
+
+Wave 2 read the patches, not the current tree, except where a
+documentation claim had to be checked against code. Mutation testing
+was not run, so step 5d's claims about which assertions would survive
+a deleted clause are by reading. The qemu and X11 platform paths
+cannot be exercised on CI as built, which is a lane rather than a
+test and is reported as such.
+
 ## Back brief
 
 Before executing any step of this plan, please back brief the

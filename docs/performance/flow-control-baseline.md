@@ -1072,8 +1072,8 @@ at 80 ms / 5 Mbit heavy, and 511 ms against 97 ms at 80 ms / 10 Mbit
 heavy -- and the worst keypress follows the backlog rather than the
 median: at 150 ms / 2 Mbit heavy it is 2940 ms and 2715 ms in the two
 repeats with the budget off, against 658 ms and 624 ms with it, and
-and about half as much again at 80 ms / 5 Mbit heavy, where the p95 is
-180 ms against 123 ms. `server drops` moves the same way from the other side, falling
+about half as much again at 80 ms / 5 Mbit heavy, where the p95 is 180 ms
+against 123 ms. `server drops` moves the same way from the other side, falling
 from 147 to 88 at 150 ms / 2 Mbit heavy and from 47 to 0 at
 80 ms / 5 Mbit heavy: with no byte budget the stream is allowed to hand
 frames to a channel that then holds them, instead of dropping them and

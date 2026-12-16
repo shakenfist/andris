@@ -472,74 +472,10 @@ async fn a_frame_after_one_tile_starts_at_once() {
     assert_eq!(stats.window_wait.count, 0, "and nothing for the window");
 }
 
-/// A frame larger than the whole budget is still sent, and so is the
-/// The budget's own value decides, not the size of a frame. Every
-/// other test here holds a whole desktop against the default budget,
-/// which leaves it open whether the gate reads the budget at all or
-/// merely notices large frames. A budget smaller than any real frame
-/// holds a single tile, which nothing the default budget does could
-/// show.
-#[tokio::test]
-async fn a_small_budget_holds_a_frame_the_default_budget_would_pass() {
-    const SMALL: u64 = 4096;
-    let tuned = TestServer::start_tuned(DisplayOptions {
-        frame_interval: INTERVAL,
-        byte_budget: SMALL,
-        ..DisplayOptions::default()
-    })
-    .await;
-    let (server, _main, mut client) = open_display_on(tuned, capabilities::DEFAULT_DISPLAY).await;
-    let mut screen = start(&server, &mut client, image_compression::OFF).await;
-    tokio::time::sleep(INTERVAL).await;
-    client
-        .send(display_client::ACK_SYNC, &body(&AckSync { generation: 1 }))
-        .await;
-    client.send(display_client::ACK, &[]).await;
-    let session = server.handle.session().unwrap();
-    wait_until("the ACK is read", || session.stats().ack_lag.count == 1).await;
-
-    // Two tiles, which is a window of messages and so an `ACK` owed.
-    // Under a window the budget is not consulted at all, whatever its
-    // value, which is what keeps a frame larger than the whole budget
-    // sendable.
-    let tile = lossless_frame(&server, &mut client, &mut screen, ONE_TILE, 1).await;
-    lossless_frame(&server, &mut client, &mut screen, ONE_TILE, 2).await;
-    assert!(
-        tile > SMALL,
-        "the budget has to be under one tile for this to say anything:          {tile} against {SMALL}"
-    );
-    assert!(
-        tile * 3 < DEFAULT_DISPLAY_BYTE_BUDGET,
-        "and three tiles under the default, so that budget would not hold          the next frame at all: {tile}"
-    );
-
-    // So the next tile waits, where under the default budget it would
-    // have gone at once.
-    server.platform.paint(ONE_TILE, (3, 0, 0)).unwrap();
-    expect_quiet(&mut client).await;
-    assert_eq!(
-        session.stats().window_wait.count,
-        0,
-        "four messages in, the message ceiling is nowhere near reached"
-    );
-
-    // And one `ACK` releases it.
-    client.send(display_client::ACK, &[]).await;
-    assert_eq!(
-        expect_frame(&mut client, &mut screen).await,
-        vec![wire_rect(ONE_TILE)]
-    );
-    screen.assert_shows(&server.platform.desktop().unwrap());
-    assert_eq!(
-        session.stats().budget_wait.count,
-        1,
-        "one wait, and it was the budget's"
-    );
-}
-
-/// one after it: the budget delays a frame behind what is in flight and
-/// never refuses one for its own size, so a desktop whose every frame
-/// is over budget keeps moving instead of deadlocking.
+/// A frame larger than the whole budget is still sent, and so is the one
+/// after it: the budget delays a frame behind what is in flight and never
+/// refuses one for its own size, so a desktop whose every frame is over
+/// budget keeps moving instead of deadlocking.
 #[tokio::test]
 async fn a_frame_larger_than_the_whole_budget_is_still_sent() {
     // 960 KiB of pixels, nearly four budgets, in one draw.
@@ -586,6 +522,71 @@ async fn a_frame_larger_than_the_whole_budget_is_still_sent() {
     let stats = session.stats();
     assert_eq!(stats.budget_wait.count, 0, "neither frame waited");
     assert_eq!(stats.window_wait.count, 0, "nor did the window hold one");
+}
+
+/// The budget's own value decides, not the size of a frame. Every
+/// other test here holds a whole desktop against the default budget,
+/// which leaves it open whether the gate reads the budget at all or
+/// merely notices large frames. A budget smaller than any real frame
+/// holds a single tile, which nothing the default budget does could
+/// show.
+#[tokio::test]
+async fn a_small_budget_holds_a_frame_the_default_budget_would_pass() {
+    const SMALL: u64 = 4096;
+    let tuned = TestServer::start_tuned(DisplayOptions {
+        frame_interval: INTERVAL,
+        byte_budget: SMALL,
+        ..DisplayOptions::default()
+    })
+    .await;
+    let (server, _main, mut client) = open_display_on(tuned, capabilities::DEFAULT_DISPLAY).await;
+    let mut screen = start(&server, &mut client, image_compression::OFF).await;
+    tokio::time::sleep(INTERVAL).await;
+    client
+        .send(display_client::ACK_SYNC, &body(&AckSync { generation: 1 }))
+        .await;
+    client.send(display_client::ACK, &[]).await;
+    let session = server.handle.session().unwrap();
+    wait_until("the ACK is read", || session.stats().ack_lag.count == 1).await;
+
+    // Two tiles, which is a window of messages and so an `ACK` owed.
+    // Under a window the budget is not consulted at all, whatever its
+    // value, which is what keeps a frame larger than the whole budget
+    // sendable.
+    let tile = lossless_frame(&server, &mut client, &mut screen, ONE_TILE, 1).await;
+    lossless_frame(&server, &mut client, &mut screen, ONE_TILE, 2).await;
+    assert!(
+        tile > SMALL,
+        "the budget has to be under one tile for this to say anything: {tile} against {SMALL}"
+    );
+    assert!(
+        tile * 3 < DEFAULT_DISPLAY_BYTE_BUDGET,
+        "and three tiles under the default, so that budget would not hold \
+         the next frame at all: {tile}"
+    );
+
+    // So the next tile waits, where under the default budget it would
+    // have gone at once.
+    server.platform.paint(ONE_TILE, (3, 0, 0)).unwrap();
+    expect_quiet(&mut client).await;
+    assert_eq!(
+        session.stats().window_wait.count,
+        0,
+        "four messages in, the message ceiling is nowhere near reached"
+    );
+
+    // And one `ACK` releases it.
+    client.send(display_client::ACK, &[]).await;
+    assert_eq!(
+        expect_frame(&mut client, &mut screen).await,
+        vec![wire_rect(ONE_TILE)]
+    );
+    screen.assert_shows(&server.platform.desktop().unwrap());
+    assert_eq!(
+        session.stats().budget_wait.count,
+        1,
+        "one wait, and it was the budget's"
+    );
 }
 
 #[tokio::test]

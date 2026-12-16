@@ -94,8 +94,9 @@ tile when it changed and whether it went out as JPEG, and the two come
 from different places: the change times are the platform's, drained from
 the damage hub at the rate the platform reports them, while each frame
 the display channel sends supplies the JPEG verdict, settling in place
-the change the platform had already recorded. Only the lossless refresh,
-which no platform damage precedes, records a change of its own. Counting
+the change the platform had already recorded. A frame records
+a change of its own only where no platform damage preceded it: the tiles
+the scrub found, and the first frame of a new or resized surface. Counting
 the changes rather than the frames is what lets a desktop changing faster
 than andris can send start a stream at all. A cluster of tiles that has
 changed often enough within the window without a long gap, partly as

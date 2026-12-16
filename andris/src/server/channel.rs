@@ -303,6 +303,13 @@ impl AckWindow {
     fn ack_owed(&self) -> bool {
         self.synced && self.window != 0 && self.unacked >= u64::from(self.window)
     }
+
+    /// Whether an `ACK` arriving now would retire a window nobody
+    /// completed. Unsynced or windowless channels do not count windows,
+    /// so none of their `ACK`s is unearned.
+    fn ack_unearned(&self) -> bool {
+        self.synced && self.window != 0 && !self.ack_owed()
+    }
 }
 
 /// One message read from the client.
@@ -606,7 +613,7 @@ impl<O: ServerOpcode> ChannelConn<O> {
                 // client is only removing its own protection -- but an
                 // operator reading a suspiciously clean session wants
                 // to know.
-                if self.ack.as_ref().is_some_and(|ack| !ack.ack_owed()) {
+                if self.ack.as_ref().is_some_and(AckWindow::ack_unearned) {
                     debug!(
                         session = self.session.id(),
                         "an ACK arrived with no window outstanding"

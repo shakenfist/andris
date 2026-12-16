@@ -34,7 +34,10 @@ use super::opcodes::{AckedOpcode, ServerOpcode};
 use super::session::{ClosedFirst, Session, SessionRegistry};
 use crate::platform::Platform;
 
-/// The ack window display and cursor ask for, as spice-server does.
+/// The ack window the cursor channel asks for, as spice-server does. The
+/// display channel asks for a smaller one
+/// ([`DISPLAY_ACK_WINDOW`][super::display::DISPLAY_ACK_WINDOW]), because
+/// its byte budget needs frequent reports.
 pub const ACK_WINDOW: u32 = 20;
 
 /// The most messages a channel may have unacknowledged, whatever ack

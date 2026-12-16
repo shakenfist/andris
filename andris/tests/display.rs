@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 use andris::config::DEFAULT_DISPLAY_BYTE_BUDGET;
 use andris::platform::synthetic::{SQUARE_SIZE, SQUARE_TOP};
 use andris::platform::{Frame, Rectangle, Region, Size, TILE};
-use andris::server::channel::{ACK_WINDOW, MAX_UNACKED_MESSAGES};
+use andris::server::channel::MAX_UNACKED_MESSAGES;
 use andris::server::display::{CAPTURE_RETRY, DisplayOptions, MAX_CAPTURE_FAILURES};
 use andris::server::updates::{JpegQuality, MAX_RECTS_PER_FRAME};
 use shakenfist_spice_protocol::constants::image_compression;
@@ -522,57 +522,6 @@ async fn a_frame_larger_than_the_whole_budget_is_still_sent() {
     let stats = session.stats();
     assert_eq!(stats.budget_wait.count, 0, "neither frame waited");
     assert_eq!(stats.window_wait.count, 0, "nor did the window hold one");
-}
-
-/// With the byte budget off (`--display-byte-budget 0`) the display
-/// channel is paced on messages alone, as it was before the budget: it
-/// asks the client for the plain ack window, and a frame starts with
-/// twice a budget's worth of bytes unacknowledged.
-#[tokio::test]
-async fn without_a_budget_the_window_is_twenty_and_no_frame_waits_for_bytes() {
-    let display = DisplayOptions {
-        frame_interval: INTERVAL,
-        byte_budget: None,
-        ..display_options()
-    };
-    let (server, _main, mut client) = open_display_on(
-        TestServer::start_tuned(display).await,
-        capabilities::DEFAULT_DISPLAY,
-    )
-    .await;
-    let mut screen =
-        start_with_window(&server, &mut client, image_compression::OFF, ACK_WINDOW).await;
-    let session = server.handle.session().unwrap();
-    let size = server.platform.desktop().unwrap().size();
-
-    // Synced but never acknowledged, so an `ACK` is owed from the
-    // twentieth message on and a budget would have something to hold.
-    client
-        .send(display_client::ACK_SYNC, &body(&AckSync { generation: 1 }))
-        .await;
-    tokio::time::sleep(INTERVAL).await;
-
-    // Nine tiles and the whole desktop: 25 messages, well under the
-    // ceiling of 41, carrying more than two budgets' worth of bytes.
-    // Nothing has been acknowledged, so every byte the channel has sent
-    // is a byte in flight.
-    for shade in 1..=9 {
-        lossless_frame(&server, &mut client, &mut screen, ONE_TILE, shade).await;
-    }
-    let whole = lossless_frame(&server, &mut client, &mut screen, Rectangle::full(size), 10).await;
-    let unacked = display_bytes(&server);
-    assert!(
-        unacked + whole > 2 * DEFAULT_DISPLAY_BYTE_BUDGET,
-        "{unacked} bytes in flight and another {whole} byte frame expected \
-         is not far enough over the budget to prove the gate is open"
-    );
-
-    // And the next frame starts regardless.
-    lossless_frame(&server, &mut client, &mut screen, ONE_TILE, 11).await;
-    screen.assert_shows(&server.platform.desktop().unwrap());
-    let stats = session.stats();
-    assert_eq!(stats.budget_wait.count, 0, "no gate to wait at");
-    assert_eq!(stats.window_wait.count, 0, "and the window had room");
 }
 
 #[tokio::test]

@@ -24,7 +24,7 @@ SPICE.
 | Session registry | `server/session.rs` | Holds the sessions being served, up to `--max-clients`. A main-channel link that authenticates begins a session; at the cap it evicts the one quiet longest, whose main channel tells its client why before the session ends; secondary channels must name the session's id. The session carries the mouse mode and a cancel signal every channel task races against, and holds one channel of each type: a new link of a type replaces the old channel |
 | Channel framing | `server/channel.rs`, `opcodes.rs` | Mini-header message framing, the messages every channel shares, and the ack window. Each channel sends only variants of its own opcode enum |
 | Main channel | `server/main_channel.rs`, `server/agent.rs` | `INIT`, the channel list, mouse mode and pings. `agent.rs` plays the guest agent on the main channel, since andris runs inside the desktop it exports: agent flow control, the clipboard (`CLIPBOARD` as UTF-8 text, both ways, and from one client to the others through each session's own mailbox, since the desktop cannot report back text andris put there) and monitors config, which becomes a resize request to the platform, refused while more than one client holds the desktop |
-| Display channel | `server/display.rs`, `stats.rs` | The primary surface; the loop that turns damage into frames under the frame-rate cap and the ack window; the scrub; the lossless refresh of JPEG areas; the video stream's lifecycle; the client's compression preference; and the per-session metrics |
+| Display channel | `server/display.rs`, `stats.rs` | The primary surface; the loop that turns damage into frames under the frame-rate cap, the ack window and the byte budget (see `docs/running.md#pacing-a-slow-link`); the scrub; the lossless refresh of JPEG areas; the video stream's lifecycle; the client's compression preference; and the per-session metrics |
 | Updates | `server/updates/` | Keeps a shadow of what the client was last sent, compares each capture with it tile by tile, merges the changed tiles into a capped number of rectangles, splits any too large to draw in one message, cuts a rectangle along its tiles where their content differs so that no draw sends text as part of a photograph, and encodes each part from the shadow as JPEG (photographic areas, when the client leaves the choice to the server), LZ4 or an uncompressed bitmap. Its heat map finds the area that keeps changing like a photograph, and its stream module owns the H.264 stream for that area: the frames, the encoder and its rate control. [`docs/running.md`](docs/running.md) has the tile size and the caps |
 | Inputs channel | `server/inputs.rs`, `keymap.rs` | Decodes set-1 scancodes to evdev codes, tracks lock keys, applies pointer events according to the mouse mode |
 | Cursor channel | `server/cursor.rs` | Sends each cursor shape the platform reports as an alpha cursor |
@@ -58,7 +58,8 @@ planning template and the pre-push audit runbook.
    the pending region; pixels are never queued.
 2. **When to capture.** The display channel starts a frame only when
    damage is pending, at least `--frame-interval-ms` has passed since
-   the last frame, and the ack window has room. A still desktop
+   the last frame, the ack window has room, and the byte budget has room
+   for a frame of the last one's size. A still desktop
    captures no frames.
 3. **Capture.** It captures the region's rectangles through
    `ScreenSource`, on a blocking thread, as BGRX: with `ShmGetImage`

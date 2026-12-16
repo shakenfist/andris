@@ -363,8 +363,8 @@ document that lives in kerbside. Phase plans are written with
 |-------|------|--------|--------|
 | 1. A baseline on the shaped link | PLAN-flow-control-phase-01-baseline.md | Complete | 67e76d5 |
 | 2. Pace on bytes, not messages | PLAN-flow-control-phase-02-pacing.md | Complete | 14305a2 |
-| 3. Heat from what the platform delivers | PLAN-flow-control-phase-03-heat.md | In progress | |
-| 4. Re-measure, and the spike's verdict | PLAN-flow-control-phase-04-remeasure.md | Not started | |
+| 3. Heat from what the platform delivers | PLAN-flow-control-phase-03-heat.md | Complete | 545ace9 |
+| 4. Re-measure, and the spike's verdict | [PLAN-flow-control-phase-04-remeasure.md](PLAN-flow-control-phase-04-remeasure.md) | In progress | |
 | 5. Push audit | This file, below | Not started | |
 
 ### Phase 1: A baseline on the shaped link
@@ -549,11 +549,22 @@ pull request that lands this.
 ### Phase 4: Re-measure, and the spike's verdict
 
 Re-run the phase 1 cells at the new commit, with the flag from
-open question 8 both ways where that is cheap, and record the
-result in andris's `docs/performance/` and in kerbside's
+open question 8 both ways, and record the result in andris's
+`docs/performance/` and in kerbside's
 `docs/performance/dbus-display-spike.md`, which is where the
 verdict being tested lives. The kerbside change is a pull request
 against kerbside, opened from this plan and reviewed there.
+
+Two things about "both ways" that phase 4's planning established
+and this section originally had wrong. The flag turns phase 2 off
+and nothing else: phase 3's counting is unconditional, so
+budget-off still carries it, and what the comparison isolates is
+the budget against a phase-3 baseline rather than new against old.
+Recovering the pre-plan condition at all needs an older sha
+through `ANDRIS_REF`. And it cannot be done in one matrix run:
+`ANDRIS_ARGS` is read once per invocation and applies to every
+helper display in it, so both ways is two runs at roughly double
+the wall clock.
 
 The spike set the bar: the latency criterion passes if the helper
 is no longer worse than `streaming-video=off` in any cell. If it
@@ -579,10 +590,23 @@ kerbside pull request owes, beyond the verdict itself. In
   can see. Two repositories asserting opposite things about the
   same mechanism is worse than a stale figure, so this is the
   first thing the kerbside pull request should fix.
-- `:42`, `:165` and `:333` describe andris as paced on the socket,
-  which was never how it worked and is a different framing from
-  the message count it actually used. Worth correcting in the same
-  pass.
+- `:460` calls andris's pacing "socket pacing", which was never
+  how it worked and is a different framing from the message count
+  it actually used. Worth correcting in the same pass.
+
+  This entry originally named `:42`, `:165` and `:333`. Phase 4's
+  survey found none of the three is about andris -- `:42` is the
+  transcoder, `:165` compares the transcoder against the relay,
+  and `:333` is a recommendation made to the D-Bus spike -- and
+  found `:460`, which the list had missed.
+
+Phase 4's survey found three more stale statements, all in
+`dbus-display-spike.md` and all owed by the same pull request:
+`:42-45` and `:166-179`, which say heat is recorded on the frames
+andris sends and cite `heat.rs` at `440b782`, and `:181-189`,
+which says andris paces on an ACK window counted in messages. The
+first two are what phase 3 fixed and the third is what phase 2
+fixed.
 
 Nothing in ryll's docs states andris's ack window or its pacing,
 so ryll needs no change on this account.
@@ -591,6 +615,44 @@ Definition of done includes: the kerbside pull request open or
 merged, with the figures; andris's own page saying what changed,
 on what host, on what date; and the two `transcoding-spike.md`
 corrections above.
+
+**What the re-measurement found**, on 2026-12-16 at `9e09301`,
+recorded in full in
+[docs/performance/flow-control-baseline.md](../performance/flow-control-baseline.md):
+
+- **The latency criterion passes, so the verdict becomes go.** In
+  each of the five cells the spike's pass condition names, the
+  helper's pooled p50 beats `streaming-video=off` in the same cell
+  of the same run: 105.9 ms against 2072.8 at 80 ms / 10 Mbit
+  heavy, 108.5 against 369.4 at 80 ms / 5 Mbit busy, 104.3 against
+  4964.6 at 80 ms / 5 Mbit heavy, 192.2 against 836.0 at
+  150 ms / 2 Mbit busy, and 194.9 against no draw at all at
+  150 ms / 2 Mbit heavy. Four of those five had the helper losing
+  in October. The other two criteria are unchanged, so the verdict
+  is go, "narrowly" still belonging to reachable sources.
+- The three phase 1 control cells are unmoved: +1.2%, +6.6% and
+  -0.6%, each inside 10% or 5 ms.
+- The two changes compose rather than overlap. With the budget off
+  and heat counting still in place the helper still draws at
+  193 ms on the slowest cell, so phase 3 is what moves the median;
+  the budget is what bounds the backlog, cutting the ack lag five
+  to six times on the heavy slow cells and the worst keypress at
+  150 ms / 2 Mbit heavy from 2940 ms to 658 ms. Neither shows in
+  the other's figures.
+- The budget is no worse than the budget off in any cell, by at
+  most 3.9 ms and in the budget's favour, so open question 8 is
+  answered the first way: `--display-byte-budget` is removed and
+  the budget becomes unconditional.
+- A stream starts on every link now, every helper case creating
+  exactly one stream and sending zero bitmap draws. The spike's
+  warm-up worry is bounded rather than measured: the metrics
+  interval in which the stream was created carried 3 to 12 JPEG
+  draws across the five criterion cells, and some of those may
+  have followed the stream rather than preceded it.
+- Found and not fixed: `streaming-video=all` is now far the slower
+  of the two on the hardest cells, 7299 ms against the helper's
+  195. Nothing in this plan touched spice-server. It is under
+  *Future work*.
 
 ### Phase 5: Push audit
 
@@ -710,8 +772,13 @@ measurement was the deliverable.
   alternates a small cursor frame with a large draw: the draw is
   admitted on the cursor frame's prediction, one frame's worth
   over budget. A running maximum or an exponential average would
-  reduce it. Premature until phase 4 has measured whether the
-  simple prediction costs anything.
+  reduce it. Phase 4 measured whether the simple prediction costs
+  anything and found nothing the rig can resolve: the budget on is
+  within 3.9 ms of the budget off in every cell, and the helper
+  stays within a few milliseconds of `streaming-video=all` at the
+  fast end. So this is no longer gated on a measurement, and it is
+  no longer urgent either -- it stays here as a known
+  imprecision rather than as a cost anyone has observed.
 - **Splitting `platform/damage.rs`.** Phase 3 left it at 1491
   lines against a 1500-line ratchet, so the next change to it has
   to split it first. The seam is visible already: the `Region` and
@@ -728,8 +795,12 @@ measurement was the deliverable.
   decides what reaches the client, because a diff that is wrong
   there leaves stale pixels on the screen with nothing to correct
   them, where the same bug in phase 3's design only mis-counts
-  heat. Worth revisiting once phase 4 has measured what the diff
-  costs and how often it fires.
+  heat. Phase 4's control cells say the diff costs nothing
+  measurable -- the three are within 10% or 5 ms of their phase 1
+  figures, with the diff running in all of them -- so what is left
+  to establish before narrowing capture is how often it fires and
+  whether its verdict is reliable enough to decide what reaches the
+  client.
 
 - **`stats.rs`'s dangling Prometheus comment.** `stats.rs:738`
   says the per-channel byte counters it leaves out of the summary
@@ -742,12 +813,41 @@ measurement was the deliverable.
   these two from the same umbrella (#62), and genuinely separate:
   it is about the granularity at which an encoding is chosen, and
   its fix is measured against a JPEG corpus rather than against a
-  shaped link.
-- **The first twenty frames.** Even with phase 3 landed, a stream
-  starts only after `HOT_FRAMES` frames, and on a 2 Mbit link
-  those frames go as JPEG. The spike flagged that it never
-  measured the warm-up; if phase 4's numbers still fail at
-  150 ms / 2 Mbit, this is the first place to look.
+  shaped link. Kerbside's transcoding spike raised it as the
+  visible artefact at the edges of moving content, and nothing in
+  this plan addresses it: the byte budget decides when a frame
+  goes, not how its area is cut, so the fringe survives every
+  change here untouched.
+- **`streaming-video=all` on a starved link.** Phase 4 measured
+  spice-server's own streaming beside the helper and found it the
+  slower of the two by a wide margin on the hardest cells: 7299 ms
+  against the helper's 195 at 150 ms / 2 Mbit heavy, and a p95 of
+  681 ms and a worst sample of 1522 ms against 123 and 145 at
+  80 ms / 5 Mbit heavy. The helper is still a few milliseconds
+  behind it at the fast end, so what changed is the bottom end.
+  Nothing in this plan touched spice-server, so this is a property
+  of the two designs under a starved link rather than a regression
+  anywhere -- and why it degrades there is open, and is not
+  andris's to close.
+- **The fourth corner of the comparison.** Phase 1 measured
+  neither change, phase 4's run A both and its run B the byte
+  budget off with heat counting on. Budget on with heat counting
+  off is the corner nobody has run as a full matrix: phase 2
+  measured two of its cells at `22c9f8d` on 2026-12-13 and no
+  more. Phase 4's decision 4 left a third run unscheduled because
+  the comparison does not turn on it, which is still true; what it
+  would buy is a per-cell attribution between the two changes
+  rather than the aggregate one the counters give.
+- **The first twenty frames.** A stream starts only after
+  `HOT_FRAMES` changes, and the frames before it go as JPEG. The
+  spike flagged that it never measured the warm-up and named this
+  as the first place to look if the slow cells still failed; they
+  do not, so the trigger has not fired. The warm-up itself is
+  still not measured directly, only bounded: at 150 ms / 2 Mbit
+  the interval in which the stream was created carried 3 and 8
+  JPEG draws, which is an upper bound on it. Measuring it would
+  need a counter of what went before the stream started, which
+  nothing records.
 - **BBR on the dogfood path.** `proxy-backpressure.md` and
   `quic-transport-bench.md` both found Cubic costly under loss.
   That is a host and kerbside question, not an andris one.

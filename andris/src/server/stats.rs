@@ -310,9 +310,8 @@ impl Stats {
     /// Counted apart from [`Stats::window_wait`], which is what the ack
     /// window's message ceiling costs: a frame can be held by either
     /// gate, and one figure covering both would not say which of them
-    /// paces a link. Nothing but a display channel with
-    /// `--display-byte-budget` set records here, so it is zero where
-    /// the budget is off.
+    /// paces a link. Nothing but a display channel records here, since
+    /// the budget paces no other channel.
     pub fn budget_wait(&self, wait: Duration) {
         self.budget_wait.record(wait);
     }

@@ -464,9 +464,10 @@ struct Display {
     damage_pending: bool,
     /// The earliest the next frame may start.
     next_frame: Instant,
-    /// The framed bytes the last frame sent, which is what the byte
-    /// budget sizes the next frame by. Zero before the first frame, so
-    /// that one always goes.
+    /// The framed bytes the last send put on the wire, which is what
+    /// the byte budget sizes the next frame by. A lossless refresh
+    /// counts, being bytes the client has to take like any other. Zero
+    /// before the first frame, so that one always goes.
     last_frame_bytes: u64,
     /// The earliest the next capture of any kind may start, after a
     /// failed one.
@@ -724,7 +725,8 @@ impl Display {
     /// [`Display::frame`], measuring what it put on the wire: that is
     /// the size the budget holds the next frame against. Measured here
     /// because `frame` has several exits, and every one of them has
-    /// sent what that frame was going to send.
+    /// sent what that frame was going to send. [`Display::refresh`]
+    /// measures itself the same way, for the same reason.
     async fn send_frame(&mut self) -> Result<()> {
         let before = self.conn.sent_bytes();
         let result = self.frame().await;
@@ -991,6 +993,7 @@ impl Display {
             draws = draws.len(),
             "sending lossy tiles again losslessly"
         );
+        let before = self.conn.sent_bytes();
         self.send_draws(&draws).await?;
         // Every tile of the region was sent losslessly, whether or not a
         // draw covered it wholly.
@@ -998,6 +1001,10 @@ impl Display {
         if !draws.is_empty() {
             self.mark_frame(true).await?;
         }
+        // A refresh is bytes on the wire like any frame, and a lossless
+        // one is large, so the budget sizes the next frame by it rather
+        // than by a frame two sends ago.
+        self.last_frame_bytes = self.conn.sent_bytes().saturating_sub(before);
         Ok(())
     }
 

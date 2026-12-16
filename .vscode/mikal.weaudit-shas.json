@@ -1,10 +1,6 @@
 {
   "version": 1,
   "files": {
-    "andris/Cargo.toml": {
-      "sha": "9620e272e798003b4a7d1ded29b5eee3e08b9753",
-      "date": "2026-12-14"
-    },
     "andris/pyproject.toml": {
       "sha": "e549ee07e9e012d5eb8cc9d240544067749e4e17",
       "date": "2026-12-14"
@@ -137,10 +133,6 @@
       "sha": "3410745e351984fb72d1db0b4f5684a69ccded3e",
       "date": "2026-12-15"
     },
-    "andris/src/server/mod.rs": {
-      "sha": "41389abb5bfa766781e9167c1cebed0bb22ec817",
-      "date": "2026-12-15"
-    },
     "andris/src/server/opcodes.rs": {
       "sha": "3a3c07d5f4f410e8a86b5e5eeac0be54abd9034d",
       "date": "2026-12-15"
@@ -151,10 +143,6 @@
     },
     "andris/src/server/process.rs": {
       "sha": "0331586731e034cf32d53e6b92433512fd69bb06",
-      "date": "2026-12-15"
-    },
-    "andris/src/server/session.rs": {
-      "sha": "429e08604ccc8be754d42d4a3464864ac7267b30",
       "date": "2026-12-15"
     },
     "andris/src/server/tls.rs": {
@@ -195,10 +183,6 @@
     },
     "andris/tests/agent.rs": {
       "sha": "9bbaff9ad614efe4c448cb6fed1a3956e1e83421",
-      "date": "2026-12-16"
-    },
-    "andris/tests/cli.rs": {
-      "sha": "6ce07358c23b2304a74b19f95c75789f1f13437e",
       "date": "2026-12-16"
     },
     "andris/tests/inputs.rs": {
@@ -247,10 +231,6 @@
     },
     "docs/own-session.md": {
       "sha": "3225d0a7d91cefd4fdf8c00bca6158a5243cae4a",
-      "date": "2026-12-16"
-    },
-    "docs/performance.md": {
-      "sha": "6d76f0dcffcefcd959b83bfe9200dc2d6497e32d",
       "date": "2026-12-16"
     },
     "docs/releasing.md": {

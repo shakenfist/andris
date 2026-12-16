@@ -9,10 +9,6 @@
       "author": "mikal"
     },
     {
-      "path": "andris/Cargo.toml",
-      "author": "mikal"
-    },
-    {
       "path": "andris/src/install.rs",
       "author": "mikal"
     },
@@ -181,10 +177,6 @@
       "author": "mikal"
     },
     {
-      "path": "andris/src/server/mod.rs",
-      "author": "mikal"
-    },
-    {
       "path": "andris/src/server/opcodes.rs",
       "author": "mikal"
     },
@@ -197,10 +189,6 @@
       "author": "mikal"
     },
     {
-      "path": "andris/src/server/session.rs",
-      "author": "mikal"
-    },
-    {
       "path": "andris/src/server/tls.rs",
       "author": "mikal"
     },
@@ -210,10 +198,6 @@
     },
     {
       "path": "andris/tests/agent.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "andris/tests/cli.rs",
       "author": "mikal"
     },
     {
@@ -258,10 +242,6 @@
     },
     {
       "path": "docs/own-session.md",
-      "author": "mikal"
-    },
-    {
-      "path": "docs/performance.md",
       "author": "mikal"
     },
     {

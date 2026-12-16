@@ -32,7 +32,7 @@ could remove from andris's blocking thread pool, and a looser upper
 bound on the CPU it could save. Do not read it as a CPU saving.
 
 The process CPU figure (`process cpu`, in the [metrics
-line](running.md#metrics)) is real CPU: andris reads its own `utime`
+line](running.md#the-session-summary)) is real CPU: andris reads its own `utime`
 and `stime` from `/proc/self/stat`. In every pass the rig reads the
 same two fields for the same process from outside and fails the pass
 if the two disagree. That is a check on the interval arithmetic and
@@ -263,7 +263,7 @@ The rig never touches a display it did not start: `DISPLAY`,
   above: several points a client at modest rates, tens at 25 frames a
   second over a large area.
 * **Measure your own desktop.** The `fps`, `display`, `process cpu`
-  and `clients` fields on the [metrics line](running.md#metrics) give
+  and `clients` fields on the [metrics line](running.md#the-session-summary) give
   you the same numbers from the live process. Compare a quiet minute
   with a busy one, and divide the CPU difference between a busy minute
   with one client and with several.

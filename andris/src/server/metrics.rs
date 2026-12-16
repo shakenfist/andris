@@ -197,7 +197,7 @@ impl Metrics {
             streams_destroyed: counter(
                 &registry,
                 "andris_streams_destroyed_total",
-                "Video streams ended, whether the area cooled or the session went",
+                "Video streams ended",
             ),
             stream_frames: counter(
                 &registry,
@@ -656,37 +656,72 @@ mod tests {
         }
     }
 
-    /// Every `Stats` method forwards to the process's counters. The
-    /// figures are only compared with themselves, since another test
-    /// may move them in between.
+    /// A `Stats` call, and the process counter it must move.
+    type Forwarding<'a> = (
+        &'a str,
+        &'a IntCounter,
+        &'a dyn Fn(&super::super::stats::Stats),
+    );
+
+    /// Every `Stats` method that counts forwards to the process's
+    /// counters. The figures are only compared with themselves, since
+    /// another test may move them in between.
     #[test]
     fn stats_methods_reach_the_process_counters() {
-        let stats = super::super::stats::Stats::default();
-        let before = (
-            METRICS.frames.get(),
-            METRICS.audio_starts.get(),
-            METRICS.streams_created.get(),
-            METRICS.stream_frames.get(),
-        );
-        stats.frame_sent(false);
-        stats.audio_started();
-        stats.stream_created(1_000);
-        stats.stream_frame_sent(64);
+        use super::super::stats::Stats;
+        let stats = Stats::default();
+        let checks: [Forwarding; 12] = [
+            ("frame_sent", &METRICS.frames, &|s| s.frame_sent(false)),
+            ("frame_sent(refresh)", &METRICS.refreshes, &|s| {
+                s.frame_sent(true)
+            }),
+            (
+                "draw_sent",
+                &METRICS.draws[encoding_slot(Encoding::Jpeg)],
+                &|s| s.draw_sent(Encoding::Jpeg, 7),
+            ),
+            (
+                "draw_sent bytes",
+                &METRICS.draw_bytes[encoding_slot(Encoding::Jpeg)],
+                &|s| s.draw_sent(Encoding::Jpeg, 7),
+            ),
+            (
+                "bytes_sent",
+                &METRICS.channel_bytes[channel_slot(ChannelType::Display).unwrap()],
+                &|s| s.bytes_sent(ChannelType::Display, 7),
+            ),
+            ("stream_created", &METRICS.streams_created, &|s| {
+                s.stream_created(1_000)
+            }),
+            ("stream_destroyed", &METRICS.streams_destroyed, &|s| {
+                s.stream_destroyed()
+            }),
+            ("stream_frame_sent", &METRICS.stream_frames, &|s| {
+                s.stream_frame_sent(64)
+            }),
+            ("stream_server_drop", &METRICS.stream_server_drops, &|s| {
+                s.stream_server_drop()
+            }),
+            ("audio_frame_sent", &METRICS.audio_frames, &|s| {
+                s.audio_frame_sent()
+            }),
+            ("audio_dropped", &METRICS.audio_drops, &|s| {
+                s.audio_dropped(3)
+            }),
+            ("audio_started", &METRICS.audio_starts, &|s| {
+                s.audio_started()
+            }),
+        ];
+        for (name, counter, call) in checks {
+            let before = counter.get();
+            call(&stats);
+            assert!(counter.get() > before, "{name} did not forward");
+        }
+        let before = METRICS.audio_stops.get();
+        stats.audio_stopped();
         assert!(
-            METRICS.frames.get() > before.0,
-            "frame_sent did not forward"
-        );
-        assert!(
-            METRICS.audio_starts.get() > before.1,
-            "audio_started did not forward"
-        );
-        assert!(
-            METRICS.streams_created.get() > before.2,
-            "stream_created did not forward"
-        );
-        assert!(
-            METRICS.stream_frames.get() > before.3,
-            "stream_frame_sent did not forward"
+            METRICS.audio_stops.get() > before,
+            "audio_stopped did not forward"
         );
     }
 

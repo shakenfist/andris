@@ -321,7 +321,7 @@ So a run names the path it measures, with `--workload`:
   `--video 320x240` is there for that.
 
 Each pass then, before it samples anything: waits for andris to report
-in its own [metrics](running.md#metrics) line that exactly N sessions
+in its own [metrics](running.md#the-session-summary) line that exactly N sessions
 are live, and fails if the count never settles there, since ryll opens
 two connections per reconnect attempt and counting ryll processes is
 not counting sessions; waits for every session to show the mode's path

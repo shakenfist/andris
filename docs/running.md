@@ -97,7 +97,7 @@ the bytes it has sent that the client has not yet acknowledged, plus
 what the last frame cost, fit within it. A frame larger than the whole
 budget is still sent; the budget delays the frame after it. Every wait
 for room is counted in the summary lines' `budget waits` (see
-[Metrics](#metrics)). None of this is configurable.
+[Metrics](#the-session-summary)). None of this is configurable.
 
 The budget is also why the display channel asks for an
 acknowledgement window of 4 messages where the cursor channel asks for
@@ -971,7 +971,7 @@ ending a video stream session=1 stream=0 why=it has been still
 The reasons are `it has been still`, `a changing area has outgrown it`,
 `the client cannot decode it` and `encoding failed`, with the error.
 At debug, the display channel also logs each client report and each
-bitrate change. The [metrics](#metrics) line counts streams.
+bitrate change. The [metrics](#the-session-summary) line counts streams.
 
 **Patents.** The H.264 encoder is Cisco's openh264, whose code is
 BSD-2-Clause. Andris builds it from source, as ryll does, and a build
@@ -1110,7 +1110,7 @@ the client again, and so on without end. Run the client elsewhere, or
 give it no sound server of its own. `make e2e` points ryll at an
 unreachable `PULSE_SERVER` for this reason.
 
-The [metrics](#metrics) line counts audio frames, their bitrate, how
+The [metrics](#the-session-summary) line counts audio frames, their bitrate, how
 long Opus took to encode them, how many were dropped, and how many
 times the stream started and stopped.
 
@@ -1305,7 +1305,7 @@ more than one session can have a stream. Read those in the log.
 
 On a still desktop andris should use very little: no frames are
 captured, and the only work is the scrub's. If it uses more, or a busy
-desktop uses more than you expect, look at the [metrics](#metrics)
+desktop uses more than you expect, look at the [metrics](#the-session-summary)
 line and the startup log:
 
 - The startup log says how the screen is captured. `GetImage` means

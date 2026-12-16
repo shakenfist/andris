@@ -402,6 +402,136 @@ rather than assumed.
 `:654`). A step that checks only the andris one will call a dead qemu
 a clean run.
 
+**4b, the verdict run, 2026-12-16, 15:16:59 to 16:18:03 AEDT
+(UTC+1100).** Forty-eight cases in 1 h 01 m against an estimate of two
+and a half hours; `timeout 4h` did not fire. The estimate was wrong by
+an hour and a half because it priced three displays at the cost of the
+slowest, and the helper finishes the slow cells in a fifth of a second
+where `off` takes five seconds a sample. Results in
+`/srv/nobackups/claude-tmp/claude-1000/s/795910338709/scratchpad/step-4b/results`,
+with the invocation in `run.sh` beside it. Host load averaged 1.93 over
+sixty-three one-minute samples, from 0.35 to 13.04, with the two spikes
+to 13 being another session's cargo build at the start and something
+inside the 150 ms cells at the end.
+
+Pooled p50 / p95 / max in milliseconds, 80 samples a cell, recomputed by
+the management session from the raw `keydraw.csv` files rather than
+taken from `summarise.py`:
+
+| Cell | `off` | `all` | helper |
+|---|---|---|---|
+| 20 ms / 50 Mbit busy | 128.0 / 168.8 / 205.6 | 34.8 / 50.0 / 52.1 | 42.5 / 56.4 / 57.7 |
+| 20 ms / 50 Mbit heavy | 250.4 / 319.7 / 365.4 | 40.1 / 56.0 / 58.0 | 43.7 / 54.6 / 57.9 |
+| 80 ms / 10 Mbit busy | 183.5 / 225.8 / 249.9 | 101.1 / 112.5 / 120.2 | 106.4 / 121.0 / 122.9 |
+| 80 ms / 10 Mbit heavy | 2072.8 / 2431.0 / 2456.3 | 120.8 / 295.8 / 359.0 | 105.9 / 122.0 / 217.3 |
+| 80 ms / 5 Mbit busy | 369.4 / 458.3 / 466.9 | 115.2 / 134.0 / 155.5 | 108.5 / 124.3 / 125.9 |
+| 80 ms / 5 Mbit heavy | 4964.6 / 5283.4 / 5343.5 | 110.4 / 681.1 / 1521.9 | 104.3 / 123.3 / 145.2 |
+| 150 ms / 2 Mbit busy | 836.0 / 1156.1 / 1222.0 | 187.8 / 272.7 / 340.4 | 192.2 / 207.9 / 209.5 |
+| 150 ms / 2 Mbit heavy | no draw | 7299.4 / 7874.8 / 8036.0 | 194.9 / 431.0 / 658.4 |
+
+**The latency criterion passes, so the verdict becomes go.** Decision
+7's rule, applied by the management session to the five cells the
+spike's pass condition names:
+
+| Cell | `off` p50 | helper p50 | |
+|---|---|---|---|
+| 80 ms / 10 Mbit heavy | 2072.8 | 105.9 | helper 19.6x faster |
+| 80 ms / 5 Mbit busy | 369.4 | 108.5 | 3.4x |
+| 80 ms / 5 Mbit heavy | 4964.6 | 104.3 | 47.6x |
+| 150 ms / 2 Mbit busy | 836.0 | 192.2 | 4.3x |
+| 150 ms / 2 Mbit heavy | no draw | 194.9 | `off` fails, helper draws |
+
+These are not narrow margins, and four of the five cells had the helper
+*losing* in October -- 3492, 3263, 6931 ms and no draw at all. The two
+criteria the spike already passed are unchanged by anything measured
+here, so the verdict is go, and "narrowly" still belongs to reachable
+sources: Shaken Fist can attach a helper, Nova and oVirt cannot.
+
+**The spice-server figures reproduce October's almost exactly, which
+settles decision 1 against its own premise.** Neither reference display
+runs andris, so the fourteen `off` and `all` figures are a control on
+the rig and the host rather than a measurement of this plan:
+
+| Cell | `off` Oct / now | `all` Oct / now |
+|---|---|---|
+| 20 ms / 50 Mbit busy | 135 / 128 | 38 / 35 |
+| 20 ms / 50 Mbit heavy | 250 / 250 | 39 / 40 |
+| 80 ms / 10 Mbit busy | 184 / 184 | 101 / 101 |
+| 80 ms / 10 Mbit heavy | 2039 / 2073 | 113 / 121 |
+| 80 ms / 5 Mbit busy | 371 / 369 | 118 / 115 |
+| 80 ms / 5 Mbit heavy | 4952 / 4965 | 112 / 110 |
+| 150 ms / 2 Mbit busy | 869 / 836 | 185 / 188 |
+| 150 ms / 2 Mbit heavy | over 15 s / no draw | 7315 / 7299 |
+
+Every pair agrees within a few per cent, including 7315 against 7299 on
+the slowest cell in the matrix, taken five weeks apart under load
+averages of 5 to 21 and of 1.93. Decision 1 refused to compare against
+October on the grounds that those margins were the kind a load average
+of 5 to 21 can manufacture. They are not: this rig's spice-server
+figures are stable to a few per cent across hosts' moods. So the two
+hours bought a confirmation rather than a correction, and the honest
+record is that the comparison against October would have been sound.
+What it did buy that nothing else could is a same-run pair in every
+cell, and a resolution of 150 ms / 2 Mbit heavy, which October could
+not call because both sides failed to draw.
+
+**The controls are unmoved, so the delay confound 4a flagged is
+empirically absent.** The helper at 20 ms / 50 Mbit busy is 42.5 ms
+against phase 1's 42, at 20 ms / 50 Mbit heavy 43.7 against 41, and at
+80 ms / 10 Mbit busy 106.4 against 107: +1.2%, +6.6% and -0.6%, each
+inside decision 8's 10%-or-5 ms threshold. The helper-only arm at the
+rig's default delays that 4a's notes held in reserve as a bridge is
+therefore unnecessary, and the fifty minutes was not asked for.
+
+**`150 ms / 2 Mbit heavy` with streaming off produced no sample, and
+wrote no marker.** Both repeats ended with `keydraw-latency.py` exiting
+1 on "the probe key press drew nothing in the key box within 15s",
+which `summarise.py` counts as *failed* rather than *died*. Nothing
+crashed, so none of the three marker files appears anywhere in the
+results and a step that checked markers alone would call the run wholly
+clean. The per-case sample counts are what catch it. Decision 7
+anticipated exactly this: a side that fails to draw counts as a failure
+for that side.
+
+**spice-server's own streaming is now the slower of the two on the
+hardest cells, by a wide margin.** `all` is 7299 ms at 150 ms / 2 Mbit
+heavy against the helper's 195, and at 80 ms / 5 Mbit heavy its p95 is
+681 ms and its worst sample 1522 ms against the helper's 123 and 145.
+The helper is still a few milliseconds behind `all` at the fast end --
+7.7 ms at 20 ms / 50 Mbit busy, 3 to 5 ms in three other cells, the
+same shape phase 1 found -- so what changed is the bottom end, not the
+top. Phases 1 to 3 touched nothing inside spice-server, so this is a
+property of the two designs under a starved link rather than a
+regression anywhere, and 4d records it as a finding rather than
+explaining it.
+
+**The counters say what the two changes each contributed.** All
+sixteen helper cases created exactly one video stream and sent zero
+bitmap draws, which is phase 3: the stream starts on every link, where
+in October it did not start at all on the slow ones. None recorded a
+single window wait, while `budget waits` runs from 1 to 12 a case and
+`budget_wait_ms` from 12 ms to 7713 ms, which is phase 2: the byte
+budget, not the message window, is what the display channel now blocks
+on. `server drops` -- a stream frame not captured because the window was
+full or the budget had no room (`display.rs:1090-1104`) -- scales
+straight with how starved the link is: 0 at 20 ms / 50 Mbit busy, 20 and
+47 at 80 ms / 5 Mbit, 147 at 150 ms / 2 Mbit heavy. Dropping those
+frames rather than queueing them is the mechanism behind the whole
+result. It is also what 4c tests, since with the budget off the drops
+have only the window to come from. Each case's measured `ping_ms` tracks the profile's shaped RTT,
+so the shaping took. Repeat agreement is tight: every helper
+pair's two medians agree within 4.1 ms, and the pairs that spread are
+all `off` on a slow cell -- 79 ms at 80 ms / 10 Mbit heavy and 52 ms at
+80 ms / 5 Mbit heavy, which are 3.8% and 1.0% of their cells, and 15 ms
+at 20 ms / 50 Mbit busy, which is 12% of a 128 ms cell and the widest
+proportional gap in the matrix.
+
+`summarise.py` reports the helper's ack window as `other` in all eight
+cells, because the window is andris's rather than spice-server's 20 or
+40, so its `2W+1`, ceiling and in-flight columns read `nan` on helper
+rows. The display Mbit/s taken from `/metrics` is `nan` in the 150 ms
+cells. Neither is a failure of the run.
+
 ## Back brief
 
 Questions for Mikal before any step runs:

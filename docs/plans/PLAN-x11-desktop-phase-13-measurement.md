@@ -39,7 +39,11 @@ Out of scope, deliberately:
 - **Making either number better.** This phase measures. If the static
   figure comes in over 2% of a core, the fix is a separate piece of
   work with its own issue; decision 10 says so in advance, before the
-  number is known.
+  number is known. It does add one piece of production code -- the
+  `--scrub-period` flag of step 13b, which decision 2's amendment
+  explains -- because the scrub attribution cannot be measured without
+  it. A flag that exposes an existing constant is not an
+  optimisation.
 - **Running the rig in CI.** CPU figures from a shared runner are
   noise, which is why `make client-cost` is local-only
   (`Makefile:359-361`). `make desktop-cost` inherits that.
@@ -217,9 +221,21 @@ a slice's capture and comparison every 250 ms, by design, so there is
 a floor and 2% is being tested against it rather than against zero. If
 the figure comes in close to 2%, the interesting number is not whether
 it passed but what share of it the scrub is -- so the rig also records
-the figure with `--scrub-period` raised, as a second row, to say how
+the figure with the scrub period raised, as a second row, to say how
 much of the floor is scrub. That is one extra pass and it is the
 difference between a number and an explanation.
+
+**Amended 2026-12-17.** This decision was written asserting a
+`--scrub-period` flag. There is none: `scrub_period` is a field on the
+display config, defaulting to the `SCRUB_PERIOD` constant
+(`andris/src/server/display.rs:193,213`), reachable only from code.
+Michael's call is to add the flag for real, in step 13b, rather than
+drop the second pass -- it turns the scrub attribution from an
+argument into a measurement, and a knob on the one thing that costs
+CPU on an idle desktop is worth having for anyone diagnosing that
+later. A flag is not an optimisation, so this does not breach the
+phase's measure-don't-optimise rule, but it is the one piece of
+production code this phase adds and it should be reviewed as such.
 
 ### 3. Three readings of the frame rate, with the criterion's own one decisive
 
@@ -287,6 +303,20 @@ The workload is a small python script beside `scripts/e2e-video.py`,
 driving a full-screen `xterm` on the rig's own Xvfb. No `xdotool`: it
 is absent from the host, and a key-driven pager would reintroduce the
 scheduling dependency the fixed rate exists to remove.
+
+**Amended 2026-12-17.** `xterm` is not in the devcontainer image
+either -- `.devcontainer/Dockerfile:42` installs `xvfb` and `xauth`
+and no X client -- and that image is where `make desktop-cost` runs,
+as `make client-cost` does. The alternative was to draw the scrolling
+text directly with `python3-xlib`, which the image does have and which
+`scripts/e2e-keylogger.py` already does for a full-screen text window.
+Michael's call is to add `xterm` to the image instead, and the reason
+is decision 10: the operator pass wins on disagreement, so the rig and
+the operator pass must be measuring the same thing. A synthetic scroll
+against a real terminal would make a disagreement uninterpretable --
+it could be the link, the desktop, or the fact that one of them is not
+a terminal. The fixed-rate *writer* is unchanged, and is still the
+whole of decision 5's point: the writer sets the rate, xterm draws it.
 
 ### 6. The geometry is stated, never inherited
 
@@ -382,19 +412,21 @@ is a separate decision and not an escape hatch.
 | Step | Effort | Model | Isolation | Brief for sub-agent |
 |------|--------|-------|-----------|---------------------|
 | 13a | medium | sonnet | none | Move `proc_cpu_us` from `scripts/client-cost.sh:299-307` (the function plus its comment block, which explains `/proc/<pid>/stat` fields 14 and 15 and `USER_HZ`) into `scripts/e2e-lib.sh`, and have `client-cost.sh` use it from there. `e2e-lib.sh` is sourced by `e2e.sh`, `e2e-kerbside.sh`, `e2e-xrdp.sh` and `client-cost.sh`; check each still works by running `make e2e` and `make client-cost CLIENT_COST_ARGS="--clients 1 --duration 20"`. Pure move: no behaviour change, no signature change. Do not touch the `CPU_TOLERANCE_*` constants or the pass-validity logic at `client-cost.sh:508-519`. |
-| 13b | medium | sonnet | none | Write the scroll workload as `scripts/e2e-scroll.py`, beside `scripts/e2e-video.py` whose structure and option style it mirrors. It opens a full-screen `xterm` on `$DISPLAY` at the geometry it is given and writes lines into it at a fixed rate, continuing until told to stop. Read decision 5 first: the rate is the script's statement, never "as fast as the terminal goes", because a terminal asked to scroll faster than it draws coalesces and the measurement becomes a measurement of xterm. Options: `--geometry WxH`, `--rate LINES_PER_SEC`, `--duration SECS`. Each line must be wide enough and varied enough that the whole row really changes -- a line of identical characters would let tile comparison see less change than a scroll produces. No `xdotool`: it is not on the host, and decision 5 says why a key-driven pager is wrong anyway. |
-| 13c | high | opus | none | Write `scripts/desktop-cost.sh`, the rig. Read decisions 1, 2, 3 and 6 in full before starting. It starts its own Xvfb and andris and one headless ryll, using `scripts/e2e-lib.sh` (`start_xvfb:182`, `start:63`, `wait_until:74`, `stop:101`, `cleanup:141`, `make_ticket:262`, `write_vv:278`), drops `DISPLAY`/`XAUTHORITY`/`PULSE_SERVER` and never touches a display it did not start -- `client-cost.sh:1-60` is the model for all of this, and its `--help` block (`:66-95`) for the option style. Two measurements. **Still:** no workload, no input, one connected client; CPU from `proc_cpu_us` across the window, because an idle interval logs no metrics line at all (`andris/src/server/stats.rs:1211`); a second pass with `--scrub-period` raised, per decision 2, to say how much of the floor is the scrub. **Scroll:** `scripts/e2e-scroll.py` from 13b as the workload, fps from ryll's control socket `stats.display.marks_received` polled twice and differenced -- `scripts/e2e-drive.py:939` (`display_stats`) is the call and `:248-310` the client; check `channel_id` is unchanged between polls. Cross-check that against andris's own `fps` field per decision 3 and **fail the pass** when they disagree beyond a stated tolerance, in the spirit of `client-cost.sh:508-519`. Run the scroll at both frame caps, 33 ms and 20 ms (`andris/src/config.rs:31,34`). Every figure it prints is a total over a stated window with the geometry and the caps beside it. A pass that cannot be validated is reported as failed, never averaged. |
-| 13d | medium | sonnet | none | Wire the rig into `make` and the docs. Add a `desktop-cost` target to the `Makefile` mirroring `client-cost` (`:359-372`) exactly: release build plus `ryll-headless`, devcontainer, offline, checkout read-only, args in `DESKTOP_COST_ARGS`. Copy the comment's local-only warning -- CPU figures from a shared runner are noise -- and do **not** add it to any CI workflow. Add it to `make help` (`Makefile:174`) and to `docs/development.md` beside `client-cost` (`:280-364`), including the quiet-machine caveat at `:280-283`. |
-| 13e | high | opus | none | Run the rig and record what it says. `make desktop-cost` with the defaults, then whatever passes decision 2 and 4 need: still, still with the scrub stretched, scroll at 33 ms, scroll at 20 ms. The machine must be quiet -- nothing else of consequence running -- and say in the report what else was running. Write the results into a new section of `docs/performance.md`, beside *Headline* (`:107`) and *The curve* (`:155`), in that file's existing style: the figures, the rig, the geometry, both caps, the scrub floor, and what the server-side `fps` cross-check said. Do not write the success criteria yet: 13g does that, after the operator pass. If a figure misses its target, follow decision 10 -- record it, do not optimise, and say so plainly in the report. |
-| 13f | — | — | — | **Operator pass (Michael, not a sub-agent).** Write the runbook into `docs/performance.md` per decision 7 -- exact commands, fields to read, what to record -- then Michael runs it: ryll's GUI on the laptop, over the LAN, against the xrdp session on the development host at its native 2,212x1,308. He records the GUI's fps on a scrolling full-screen terminal, and andris's CPU from the systemd unit with the session still. This step is a gate: the plan cannot close without it, and the back brief says so. |
-| 13g | high | opus | none | Close the plan out. The planning commit already corrected the stale premises, the ryll#738 Future work entry and the #13 state, so do not revisit those -- read the end of *What the survey found* first. What is left is the outcome. In `docs/plans/PLAN-x11-desktop.md`: rewrite both unmeasured success criteria (search for `**Not measured.**`, two hits) to cite `docs/performance.md`'s new section per decision 8, with the 30 fps one reworded per decision 4 -- old wording struck through with its reason, in the form the kerbside drop in that same criterion already uses. Strike completion condition 2 (`**Two success criteria are short.**`) as discharged; conditions 1 and 3 beside it show the form. Set phase 13's Execution row and the `docs/plans/index.md` row to `Complete`, and make that row's phase-13 parenthetical say what the figures turned out to be rather than what the phase set out to do. If decision 10's miss case applies, do not set `Complete`: report and stop. |
-| 13h | medium | sonnet | none | The clipboard test, per decision 9. In `andris/src/platform/x11/clipboard.rs`'s existing test module, test that clipboard bytes which are not valid UTF-8 are repaired rather than refused: the behaviour at `:258` (`from_utf8_lossy`), documented at `:253`. The function under test is the one at `:253-259`; `:1311-1350` shows the module's atom-stub style. The file is 1,509 lines against the ratchet's 1,500, so it is already over and **must not grow further than the test needs** -- if the test cannot be added without pushing it further, say so and stop rather than inventing a split, which is #15's work. The planning commit has already corrected the plan's text about #13's state, so this step adds the test and nothing else. |
-| 13i | medium | sonnet | none | Verify and prepare the landing. `pre-commit run --all-files`, `make lint`, `make test`, and `make e2e` since 13a touched the shared shell library every e2e lane sources. Run the `mutation-check` helper over 13c's two pass-validity checks -- the server-versus-client fps disagreement and the `/proc` cross-check -- breaking each and proving the rig reports a failed pass. A rig whose validity checks do not fire is the failure mode this whole phase is guarding against, so this is the step that proves the guard. Draft the PR body. Do not file anything, open anything or push. |
+| 13b | high | opus | none | The two things the rig needs that do not exist yet; read the amendments to decisions 2 and 5 first. **One:** add `--scrub-period` as a real command-line flag, taking a duration in seconds or milliseconds in whatever form andris's other interval flags take (`--frame-interval-ms` is the near neighbour; see `andris/src/config.rs:30-34` for the constants and the surrounding file for the clap surface). It sets `scrub_period` on the display config, which today only ever takes `SCRUB_PERIOD` (`andris/src/server/display.rs:193,213`). Validate it as the other interval flags are validated, document it in `docs/running.md` beside the scrub's own description (`:618-625`), and test it. This is production code in a phase that otherwise only measures, so hold it to that standard. **Two:** add `xterm` to `.devcontainer/Dockerfile`, whose package list is at `:42` and whose comment block above it (`:27-28`) explains each package one per line -- follow that form and say what xterm is for, which is the scroll workload the rig drives. Two commits, one per change, staged by path. |
+| 13c | medium | sonnet | none | Write the scroll workload as `scripts/e2e-scroll.py`, beside `scripts/e2e-video.py` whose structure and option style it mirrors. It opens a full-screen `xterm` on `$DISPLAY` at the geometry it is given and writes lines into it at a fixed rate, continuing until told to stop. Read decision 5, as amended, first: the rate is the script's statement, never "as fast as the terminal goes", because a terminal asked to scroll faster than it draws coalesces and the measurement becomes a measurement of xterm. Options: `--geometry WxH`, `--rate LINES_PER_SEC`, `--duration SECS`. Each line must be wide enough and varied enough that the whole row really changes -- a line of identical characters would let tile comparison see less change than a scroll produces. No `xdotool`: it is in neither the host nor the devcontainer image, and decision 5 says why a key-driven pager would be wrong anyway. 13b has added xterm to the image; if it is missing, stop rather than falling back to drawing the text yourself, because the amendment to decision 5 explains why a synthetic scroll is not an acceptable substitute here. |
+| 13d | high | opus | none | Write `scripts/desktop-cost.sh`, the rig. Read decisions 1, 2, 3 and 6 in full, with their amendments, before starting. It starts its own Xvfb and andris and one headless ryll, using `scripts/e2e-lib.sh` (`start_xvfb:182`, `start:63`, `wait_until:74`, `stop:101`, `cleanup:141`, `make_ticket:262`, `write_vv:278`, and `proc_cpu_us` as 13a moved it there), drops `DISPLAY`/`XAUTHORITY`/`PULSE_SERVER` and never touches a display it did not start -- `client-cost.sh:1-60` is the model for all of this, and its `--help` block (`:66-95`) for the option style. Two measurements. **Still:** no workload, no input, one connected client; CPU from `proc_cpu_us` across the window, because an idle interval logs no metrics line at all (`andris/src/server/stats.rs:1211`); a second pass with the scrub period raised through 13b's new flag, per decision 2, to say how much of the floor is the scrub. **Scroll:** `scripts/e2e-scroll.py` from 13c as the workload, fps from ryll's control socket `stats.display.marks_received` polled twice and differenced -- `scripts/e2e-drive.py:939` (`display_stats`) is the call and `:248-310` the client; check `channel_id` is unchanged between polls. Cross-check that against andris's own `fps` field per decision 3 and **fail the pass** when they disagree beyond a stated tolerance, in the spirit of `client-cost.sh:508-519`. Run the scroll at both frame caps, 33 ms and 20 ms (`andris/src/config.rs:31,34`). Every figure it prints is a total over a stated window with the geometry and the caps beside it. A pass that cannot be validated is reported as failed, never averaged. |
+| 13e | medium | sonnet | none | Wire the rig into `make` and the docs. Add a `desktop-cost` target to the `Makefile` mirroring `client-cost` (`:359-372`) exactly: release build plus `ryll-headless`, devcontainer, offline, checkout read-only, args in `DESKTOP_COST_ARGS`. Copy the comment's local-only warning -- CPU figures from a shared runner are noise -- and do **not** add it to any CI workflow. Add it to `make help` (`Makefile:174`) and to `docs/development.md` beside `client-cost` (`:280-364`), including the quiet-machine caveat at `:280-283`. |
+| 13f | high | opus | none | **Gated: do not start until the management session says the machine is quiet.** Run the rig and record what it says. `make desktop-cost` with the defaults, then whatever passes decisions 2 and 4 need: still, still with the scrub period raised, scroll at 33 ms, scroll at 20 ms. Say in the report what else was running on the machine. Write the results into a new section of `docs/performance.md`, beside *Headline* (`:107`) and *The curve* (`:155`), in that file's existing style: the figures, the rig, the geometry, both caps, the scrub floor, and what the server-side `fps` cross-check said. Do not write the success criteria yet: 13h does that, after the operator pass. If a figure misses its target, follow decision 10 -- record it, do not optimise, and say so plainly in the report. |
+| 13g | — | — | — | **Operator pass (Michael, not a sub-agent).** Write the runbook into `docs/performance.md` per decision 7 -- exact commands, fields to read, what to record -- then Michael runs it: ryll's GUI on the laptop, over the LAN, against the xrdp session on the development host at its native 2,212x1,308. He records the GUI's fps on a scrolling full-screen terminal, and andris's CPU from the systemd unit with the session still. This step is a gate: the plan cannot close without it. |
+| 13h | high | opus | none | Close the plan out. The planning commit already corrected the stale premises, the ryll#738 Future work entry and the #13 state, so do not revisit those -- read the end of *What the survey found* first. What is left is the outcome. In `docs/plans/PLAN-x11-desktop.md`: rewrite both unmeasured success criteria (search for `**Not measured.**`, two hits) to cite `docs/performance.md`'s new section per decision 8, with the 30 fps one reworded per decision 4 -- old wording struck through with its reason, in the form the kerbside drop in that same criterion already uses. Strike completion condition 2 (`**Two success criteria are short.**`) as discharged; conditions 1 and 3 beside it show the form. Set phase 13's Execution row and the `docs/plans/index.md` row to `Complete`, and make that row's phase-13 parenthetical say what the figures turned out to be rather than what the phase set out to do. If decision 10's miss case applies, do not set `Complete`: report and stop. |
+| 13i | medium | sonnet | none | The clipboard test, per decision 9. In `andris/src/platform/x11/clipboard.rs`'s existing test module, test that clipboard bytes which are not valid UTF-8 are repaired rather than refused: the behaviour at `:258` (`from_utf8_lossy`), documented at `:253`. The function under test is the one at `:253-259`; `:1311-1350` shows the module's atom-stub style. The file is 1,509 lines against the ratchet's 1,500, so it is already over and **must not grow further than the test needs** -- if the test cannot be added without pushing it further, say so and stop rather than inventing a split, which is #15's work. The planning commit has already corrected the plan's text about #13's state, so this step adds the test and nothing else. |
+| 13j | medium | sonnet | none | Verify and prepare the landing. `pre-commit run --all-files`, `make lint`, `make test`, and `make e2e` since 13a touched the shared shell library every e2e lane sources. Run the `mutation-check` helper over 13d's two pass-validity checks -- the server-versus-client fps disagreement and the `/proc` cross-check -- breaking each and proving the rig reports a failed pass. A rig whose validity checks do not fire is the failure mode this whole phase is guarding against, so this is the step that proves the guard. Draft the PR body. Do not file anything or open anything. |
 
-Steps run in sequence. 13c depends on 13a and 13b; 13e depends on
-13d; 13g depends on 13e **and 13f**, and 13f is Michael's.
+Steps run in sequence. 13d depends on 13a, 13b and 13c; 13e depends on
+13d; 13f is gated on a quiet machine and 13h depends on 13f **and
+13g**, and 13g is Michael's.
 
-13h is independent of the measurement chain and can run at any point.
+13i is independent of the measurement chain and can run at any point.
 
 ## Risks and mitigations
 
@@ -411,6 +443,9 @@ Steps run in sequence. 13c depends on 13a and 13b; 13e depends on
 
 ## Definition of done
 
+- [ ] `--scrub-period` is a documented, validated command-line flag
+      with a test, and setting it demonstrably changes how often the
+      scrub runs.
 - [ ] `make desktop-cost` exists, is local-only, and is in `make help`
       and `docs/development.md`.
 - [ ] The rig fails a pass -- visibly, with a reason, rather than
@@ -450,7 +485,38 @@ Steps run in sequence. 13c depends on 13a and 13b; 13e depends on
 
 ## Execution notes
 
-(Filled in as the phase runs.)
+**2026-12-17 (AEDT), before any step ran: two premises in this plan
+were wrong, and the back brief settled both.** Checking the briefs
+before sending them, as the implement skill requires, found that
+neither thing decision 2 and decision 5 rest on exists:
+
+- `--scrub-period` is not a flag. `scrub_period` is a field on the
+  display config defaulting to the `SCRUB_PERIOD` constant
+  (`andris/src/server/display.rs:193,213`), reachable only from code.
+- `xterm` is not in the devcontainer image
+  (`.devcontainer/Dockerfile:42` installs `xvfb` and `xauth` only),
+  and that image is where `make desktop-cost` runs.
+
+Michael's answers: add the flag for real, and add xterm to the image,
+rather than dropping the scrub attribution or substituting a synthetic
+scroll. Both decisions carry the reasoning as amendments. The
+consequence for the step table is a new step 13b holding both
+prerequisites, which pushed every later step down one letter -- what
+was 13c is now 13d, and so on. That renumbering is the only reason
+this plan's steps do not match the version first committed.
+
+**The other two back-brief answers.** Step 13f, the rig run, waits for
+Michael to say the machine is quiet; the management session asks
+before starting it rather than running it when it gets there. And this
+session may push the branch and open the pull request once the
+definition of done passes.
+
+**One consequence worth flagging for review.** Decision 2's amendment
+means this phase now adds production code -- a command-line flag --
+which the scope section had ruled out. It is still not an
+optimisation, so the measure-don't-optimise rule holds, but a reviewer
+who reads the scope section first will find the flag surprising, and
+it should be read as production code rather than as rig plumbing.
 
 ## Back brief
 
@@ -463,13 +529,15 @@ the document rather than the plan.
 
 Two gates for Michael, and they are different in kind:
 
-1. **Before 13c is written** -- the rig's design, decisions 1, 2 and
+1. **Before 13d is written** -- the rig's design, decisions 1, 2 and
    3 in particular. A rig is cheap to propose and expensive to redo
    once figures have been published from it, and the question of what
    the still figure is a measurement *of* is the one worth settling
-   on paper.
-2. **13f, the operator pass.** Nothing in the plan can substitute for
-   it, and 13g will not set the plan `Complete` without it.
+   on paper. *Answered 2026-12-17; see Execution notes.*
+2. **13g, the operator pass.** Nothing in the plan can substitute for
+   it, and 13h will not set the plan `Complete` without it.
+3. **13f, the rig run**, which needs the machine quiet. Michael says
+   when.
 
 Two things I decided that a reviewer could reasonably take the other
 way. The first is decision 4, rewording the 30 fps criterion so late

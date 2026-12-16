@@ -648,9 +648,9 @@ prevent the stream, and the absence of a stream keeps the sends spaced.
 
 ### The verdict against the byte budget's gate
 
-The byte budget's design committed, before these figures were known, to
-building a byte budget only if the slow cell showed window waits over
-10% of wall-clock session time, or a mean wait per episode above 33 ms.
+The commitment, made before these figures were known, was to build a
+byte budget only if the slow cell showed window waits over 10% of
+wall-clock session time, or a mean wait per episode above 33 ms.
 Measured: **92.8% and 4414 ms**. Both limbs are met, by factors of nine
 and of a hundred and thirty, so the gate opens and the budget gets
 built.
@@ -709,7 +709,7 @@ else there is as before.
 |---|---|
 | Date | 2026-12-14, 12:20 to 12:28 AEDT |
 | Host kernel | 6.12.121+deb13-amd64 (the table above says 6.12.118) |
-| andris | `5b56837` (`flow-control-phase-03-heat`), built by `build-andris.sh` from the primary clone with `ANDRIS_REF=5b56837`; the clone's `git rev-parse --short HEAD` reported `5b56837` and the binary reports `andris 0.2.0`. It carries the byte budget (`4a5489e`) as well as the heat change's change; the 2026-12-13 re-measurement's `22c9f8d` had neither |
+| andris | `5b56837` (`flow-control-phase-03-heat`), built by `build-andris.sh` from the primary clone with `ANDRIS_REF=5b56837`; the clone's `git rev-parse --short HEAD` reported `5b56837` and the binary reports `andris 0.2.0`. It carries the byte budget (`4a5489e`) as well as the heat change itself; the 2026-12-13 re-measurement's `22c9f8d` had neither |
 | kerbside, ryll, kerbside-proxy, qemu, guest, mock control plane | as in the table above; the guest, ryll, venv and proxy binaries were the ones the 2026-12-13 re-measurement built |
 
 The invocation mirrors the one on this page, with only the profile and
@@ -775,13 +775,13 @@ The display went from 758 jpeg draws to about 55 lz4 draws, a few jpeg
 draws and a video stream of about 1230 frames, and the mean display
 message dropped from 54.5 KiB to 2.8 KiB.
 
-**This run cannot separate the heat change from the byte budget.** The binary has both,
-and no run isolated either: the only earlier figures for this cell are
-from before the budget existed. What is established is the combination.
-Whether the budget alone would have started a stream is untested, and
-the budget's own design does not obviously cause one, since it paces
-bytes and says nothing about how a tile's heat is counted; but that is
-reasoning, not measurement.
+**This run cannot separate the heat change from the byte budget.** The
+binary has both, and no run isolated either: the only earlier figures
+for this cell are from before the budget existed. What is established
+is the combination. Whether the budget alone would have started a
+stream is untested, and the budget's own design does not obviously
+cause one, since it paces bytes and says nothing about how a tile's
+heat is counted; but that is reasoning, not measurement.
 
 **Server drops are no longer zero.** 7 and 17 drops are the stream's rate
 backoff, which exists only where a stream does. The stream target was
@@ -803,18 +803,18 @@ No `andris-died` or `setup-failed` marker in either case directory.
 `andris.log` has only INFO lines: periodic metrics, the session end and a
 SIGTERM from the rig's own teardown. No warnings, errors or panics.
 
-## Phase 4: the helper measured beside spice-server's own streaming, 2026-12-16
+## The helper measured beside spice-server's own streaming, 2026-12-16
 
 The runs above all put a single display in front of the rig: andris's
 helper, and nothing to compare it against in the same conditions. The
 D-Bus display spike's latency criterion is stated against
 `streaming-video=off` in the same cell, and the only figures anyone held
 for `off` were taken in October on a host whose load average that run
-records as 5 to 21. This phase measured three displays side by side --
+records as 5 to 21. This run measured three displays side by side --
 `streaming-video=off`, `streaming-video=all` and the helper -- across all
 eight cells of the matrix, and then measured the helper a second time
-with the display byte budget turned off, so that phase 2's contribution
-could be separated from phase 3's.
+with the display byte budget turned off, so that the byte budget's
+contribution could be separated from the heat change's.
 
 Rows that differ from the *Host and versions* table above; everything
 else there is as before.
@@ -834,9 +834,9 @@ warm-up**, and that is `run-matrix.sh`'s own instruction rather than an
 improvisation: spice-server segfaults when a client states a codec
 preference at connect while streams already exist, as ryll does. At the
 defaults the `all` case died, producing no `keydraw.csv` and a
-`qemu-died` marker. Phases 1 to 3 never met this because they ran a
-helper display and nothing else, so these figures are taken at settings
-no earlier andris run used. The controls below are what settle whether
+`qemu-died` marker. No earlier run met this, because each ran a helper
+display and nothing else, so these figures are taken at settings no
+earlier andris run used. The controls below are what settle whether
 that matters.
 
 ### The invocations
@@ -992,7 +992,7 @@ delay and warm-up settings the reference displays forced have flattered
 the helper. The threshold set before the run was 10% or 5 ms, whichever
 is larger.
 
-| Cell | Phase 1 | Now | Change |
+| Cell | Baseline matrix | Now | Change |
 |---|---|---|---|
 | 20 ms / 50 Mbit busy | 42 | 42.5 | +1.2% |
 | 20 ms / 50 Mbit heavy | 41 | 43.7 | +6.6%, 2.7 ms |
@@ -1004,10 +1004,11 @@ needs arguing, and the delay confound is empirically absent: a
 helper-only arm at the rig's default delays, held in reserve as a
 bridge, was not needed.
 
-### Reconciling with phase 3's single cell
+### Reconciling with the heat change's single cell
 
-Phase 3 measured 150 ms / 2 Mbit busy and nothing else, with a helper
-display alone, at the rig's default delays, and pooled a p50 of 191 ms
+The heat change was measured on 150 ms / 2 Mbit busy and nothing else,
+with a helper display alone, at the rig's default delays, and pooled a
+p50 of 191 ms
 over 80 samples. This run measures the same cell at 192.2 ms. The two
 figures agree to within 1.2 ms, which is inside the repeat-to-repeat
 spread of either run, and the agreement spans both of the differences
@@ -1015,7 +1016,7 @@ between them -- three displays rather than one, and a delay and warm-up
 the earlier run did not use. Neither figure supersedes the other: they
 are the same measurement taken twice, and the newer one is preferred
 here only because the rest of this section is drawn from the same run.
-Phase 3's per-repeat detail -- the stream that started, the jpeg draws
+That run's per-repeat detail -- the stream that started, the jpeg draws
 that stopped, the ack lag that fell from 9.15 s to 0.18-0.20 s -- is still
 the fuller account of what happened in that cell.
 
@@ -1024,14 +1025,14 @@ the fuller account of what happened in that cell.
 The second run is the same eight cells, the same repeats and the same
 binary, with the helper alone and `--display-byte-budget 0`. That
 reproduces pre-byte-budget display pacing -- an ack window of 20 and a
-ceiling of 41 messages -- while keeping phase 3's heat counting, which
-has no flag. So it isolates phase 2, and does not recover the state of
-the tree before this plan began. The argument reached andris on both
-checks: `host.txt` ends `(andris 0.2.0, commit 9e09301) args
---display-byte-budget 0`, and `budget waits` is 0 with `budget_wait_ms`
-0 in all sixteen sessions, against 1 to 12 waits a case with the budget
-on. `window waits` is now non-zero in fourteen of the sixteen, which is
-the window moving from 4 back to 20.
+ceiling of 41 messages -- while keeping the heat change's counting,
+which has no flag. So it isolates the byte budget, and does not
+recover the state of the tree before this plan began. The argument
+reached andris on both checks: `host.txt` ends `(andris 0.2.0, commit
+9e09301) args --display-byte-budget 0`, and `budget waits` is 0 with
+`budget_wait_ms` 0 in all sixteen sessions, against 1 to 12 waits a
+case with the budget on. `window waits` is now non-zero in fourteen of
+the sixteen, which is the window moving from 4 back to 20.
 
 | Cell | Budget on | Budget off | Difference |
 |---|---|---|---|
@@ -1064,10 +1065,11 @@ from 147 to 88 at 150 ms / 2 Mbit heavy and from 47 to 0 at
 frames to a channel that then holds them, instead of dropping them and
 staying current. Fewer drops, worse latency.
 
-So the two changes compose rather than overlap. Phase 2 bounds the
-backlog, which is what it was built to do and what the tail figures
-show; phase 3 is what moves the median, because with the budget off and
-heat counting still in place the helper is still at 193 ms on the cell
+So the two changes compose rather than overlap. The byte budget bounds
+the backlog, which is what it was built to do and what the tail figures
+show; the heat change is what moves the median, because with the budget
+off and heat counting still in place the helper is still at 193 ms on
+the cell
 where in October it did not draw at all. The reason the budget does not
 appear in the median is that the stream the heat map starts carries the
 common case before the budget has anything to bound. Anyone reading only
@@ -1108,14 +1110,14 @@ at 80 ms / 10 Mbit heavy and 52 ms at 80 ms / 5 Mbit heavy, which are
 3.8% and 1.0% of their cells, and 15 ms at 20 ms / 50 Mbit busy, which
 is 12% of a 128 ms cell and the widest proportional gap in the matrix.
 
-**The first of the two things phase 1 found and left alone is now
-closed.** *Found and not fixed* above says that stream creation is the
-switch, that the ack window is what holds it shut, and that every slow
-cell is a cell with no stream. That is no longer true of any cell in
-this matrix: every case started a stream, on every link, with the
-budget on and with it off. The second of the two, a probe failure being
-indistinguishable from a rig fault by the output directory alone,
-stands and bit this run exactly as written.
+**The first of the two things the baseline matrix found and left alone
+is now closed.** *Found and not fixed* above says that stream creation
+is the switch, that the ack window is what holds it shut, and that
+every slow cell is a cell with no stream. That is no longer true of
+any cell in this matrix: every case started a stream, on every link,
+with the budget on and with it off. The second of the two, a probe
+failure being indistinguishable from a rig fault by the output
+directory alone, stands and bit this run exactly as written.
 
 ### spice-server's own streaming is now the slower of the two
 
@@ -1124,8 +1126,8 @@ helper's 195, and at 80 ms / 5 Mbit heavy its p95 is 681 ms and its
 worst sample 1522 ms against the helper's 123 ms and 145 ms. At the fast
 end the helper is still a few milliseconds behind it -- 7.7 ms at
 20 ms / 50 Mbit busy and 3 to 5 ms in three other cells, the same shape
-phase 1 found -- so what has changed is the bottom end of the range and
-not the top.
+the baseline matrix found -- so what has changed is the bottom end of
+the range and not the top.
 
 This is recorded as a finding and deliberately not explained. Nothing in
 this work touched anything inside spice-server: the two displays differ
@@ -1142,8 +1144,8 @@ work's to close.
 ### Cells not run
 
 * **The `80 ms / 50 Mbit` profile.** The D-Bus display spike measured
-  it, phase 1 did not adopt it, and neither of its cells is one the
-  criterion turns on, so it is out of this phase's scope.
+  it, the baseline matrix did not adopt it, and neither of its cells is
+  one the criterion turns on, so it is out of this comparison's scope.
 * **The spike's unshaped and idle rows.** The rig shapes the link by
   construction, so it cannot produce them.
 

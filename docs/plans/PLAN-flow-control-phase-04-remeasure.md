@@ -287,46 +287,59 @@ are rig runs on Mikal's host and are gated in the back brief.
 Falsifiable, and each checked by the management session rather than
 reported by a step:
 
-- [ ] `pre-commit run --all-files` passes on the phase branch.
-- [ ] `make lint`, `make test` and `make test FEATURES=qemu` pass,
+- [x] `pre-commit run --all-files` passes on the phase branch.
+- [x] `make lint`, `make test` and `make test FEATURES=qemu` pass,
       cargo in Docker and never on the host.
-- [ ] `docs/performance/flow-control-baseline.md` gains a section
+- [x] `docs/performance/flow-control-baseline.md` gains a section
       naming the host, the date with its timezone, the andris sha
       the build printed, and the cells not run with the reason.
-- [ ] That section reports eight cells for the helper and, for each,
+- [x] That section reports eight cells for the helper and, for each,
       a same-run `streaming-video=off` figure.
-- [ ] Every figure in it is reproducible from a results directory
+- [x] Every figure in it is reproducible from a results directory
       whose path the section gives.
-- [ ] The three phase 1 control cells are each within 10% or 5 ms of
+- [x] The three phase 1 control cells are each within 10% or 5 ms of
       their phase 1 figure, or the regression is stated with the
       reason it was accepted.
-- [ ] `kerbside/docs/performance/dbus-display-spike.md`'s latency
+- [x] `kerbside/docs/performance/dbus-display-spike.md`'s latency
       row says whether the criterion passed, with the figures, and
       its pass condition at `:213-220` is marked met or not met.
-- [ ] `kerbside/docs/performance/transcoding-spike.md` no longer
+- [x] `kerbside/docs/performance/transcoding-spike.md` no longer
       says a narrower ack window would only add round trips, and no
       longer describes andris as paced on the socket at `:460`.
-- [ ] No fact about andris's pacing is stated differently in andris
+- [x] No fact about andris's pacing is stated differently in andris
       and in kerbside. Check by grepping both repositories for
       `ACK_WINDOW`, "ack window" and "socket pacing".
-- [ ] `--display-byte-budget` is either gone from `config.rs`,
+- [x] `--display-byte-budget` is either gone from `config.rs`,
       `docs/running.md` and `--help`, or still present with the cell
       that justifies it named in `docs/running.md`.
-- [ ] Decision 6's rule was applied to the measured numbers, and the
+- [x] Decision 6's rule was applied to the measured numbers, and the
       Execution notes say which branch of it was taken and on what
       figures.
 - [ ] The master plan's success criteria are each marked satisfied,
       not satisfied, or satisfied by phase 5.
-- [ ] `andris/src/platform/damage.rs` is byte-identical to its state
+- [x] `andris/src/platform/damage.rs` is byte-identical to its state
       at `545ace9`: `git diff 545ace9 -- andris/src/platform/damage.rs`
       is empty.
-- [ ] Every touched `.rs` file is under the 1500-line ratchet.
-- [ ] The Execution notes record the date, the runs' wall-clock
+- [x] Every touched `.rs` file is under the 1500-line ratchet.
+- [x] The Execution notes record the date, the runs' wall-clock
       times, and any departure from this plan.
-- [ ] No process started by a rig run is still alive, verified with
+- [x] No process started by a rig run is still alive, verified with
       `ps` and reported.
-- [ ] The kerbside branch exists with its diff, and whether it was
+- [x] The kerbside branch exists with its diff, and whether it was
       pushed or opened as a pull request is recorded.
+
+Sixteen of the seventeen were verified by the management session on
+2026-12-16 and are ticked above. The item on the master plan's
+success criteria is not: each criterion was checked and reported in
+the session, but no mark was ever written into the master plan, so
+the tree does not carry the result. Phase 5's step 5g records a
+verdict with evidence for each of the eleven. The item on pacing
+facts stated consistently across the two repositories passed on a
+stated judgement rather than on a clean grep: kerbside's
+`dbus-helper-measurements.md` still gives andris's ack window as 20,
+left alone deliberately because it is dated 2026-10-29 at andris
+`440b782` and records a measured configuration rather than current
+behaviour.
 
 ## Execution notes
 

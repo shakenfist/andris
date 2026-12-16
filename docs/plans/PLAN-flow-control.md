@@ -1018,6 +1018,34 @@ lane, and the qemu shared-memory path is not exercisable on CI at all
 as built, since the feature compiles without a guest or a qemu
 process. Both are recorded here rather than fixed.
 
+**File length, where this plan spent its headroom.** The ratchet
+allows 1,500 lines and `tools/source-size-baseline` lists the four
+files permitted over it; none belongs to this plan. Two of the plan's
+own files now sit just under:
+
+- `andris/src/platform/damage.rs`, at 1,491 after this plan added
+  201, has nine lines of headroom. It wants splitting, which
+  *Future work* already says, and the audit confirms rather than
+  re-files it. The seam is exact: geometry -- the tile constant,
+  `Rectangle` and `Region` -- runs to where `Change` begins, and the
+  hub runs from there to the tests. That is roughly 436 lines against
+  317, and every line phase 3 added landed on the hub side, so the
+  hub half is the one that will keep growing. The one cost is that
+  three test helpers are shared across the cut.
+- `andris/src/server/channel.rs`, at 1,480 after this plan added 547
+  -- the largest source change in the plan -- has twenty lines of
+  headroom and was recorded nowhere until this audit. It also wants
+  splitting, and its seam is the flow control itself: `AckWindow`
+  and the implementation block for acknowledged opcodes, two
+  non-contiguous blocks of roughly 281 production lines that extract
+  cleanly as a child module, leaving framing, the common messages
+  and the channel context at about 525. It is also the one file every
+  phase of this plan touched.
+
+Neither is fixed here. Splitting a file this plan has just rewritten
+is a change to review on its own, not a rider on an audit, and the
+ratchet is not breached.
+
 **Predates the plan, so an issue rather than a finding.** A display
 channel parked waiting for an acknowledgement is never reaped, so a
 client that answers main-channel pings while withholding display

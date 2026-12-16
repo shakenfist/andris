@@ -605,11 +605,11 @@ the figures to beat.
 
 ## Re-measurement with the complete counter, 2026-12-13
 
-Phase 1's figures above were taken with a counter that recorded only
-waits which *began before a frame*. The complete counter -- which moved
-into `ChannelConn::wait_for_room` and the `ACK` handler so that every
-call site is covered -- landed in `22e6df7` and `b923cbb`, after the
-matrix had run. Phase 2 re-measured two cells with it, built at
+The figures above were taken with a counter that recorded only waits
+which *began before a frame*. The complete counter -- which moved into
+`ChannelConn::wait_for_room` and the `ACK` handler so that every call
+site is covered -- landed in `22e6df7` and `b923cbb`, after the matrix
+had run. The byte-budget work re-measured two cells with it, built at
 `22c9f8d`, on the same rig at the same kerbside sha (`83cb949`), two
 repeats each:
 
@@ -647,13 +647,14 @@ queueing delay behind its own backlog, and `streams_created` is 0, which
 is the self-reinforcing loop the master plan describes -- spaced sends
 prevent the stream, and the absence of a stream keeps the sends spaced.
 
-### The verdict against phase 2's gate
+### The verdict against the byte budget's gate
 
-Phase 2's decision 1 committed, before these figures were known, to
+The byte budget's design committed, before these figures were known, to
 building a byte budget only if the slow cell showed window waits over
 10% of wall-clock session time, or a mean wait per episode above 33 ms.
 Measured: **92.8% and 4414 ms**. Both limbs are met, by factors of nine
-and of a hundred and thirty, so the gate opens and the phase proceeds.
+and of a hundred and thirty, so the gate opens and the budget gets
+built.
 
 The figures also fix the budget's size, which the plan had set at 1 MiB
 before the mean message size was known. At 57 KB a message, 41 messages
@@ -691,15 +692,16 @@ left alone:
   tell a link too slow to answer from a rig that never came up. That one
   belongs to the rig, in the kerbside repository, not to andris.
 
-## Phase 3: heat counted at the platform's rate, 2026-12-14
+## Heat counted at the platform's rate, 2026-12-14
 
-Phase 3 changes what makes a tile hot: changes are counted at the
+This change alters what makes a tile hot: changes are counted at the
 platform's rate rather than at the rate the ack window lets frames be
-sent. The claim under test is the loop named above. Phase 1 measured
-`streams_created` of 0 on 150 ms / 2 Mbit busy because sends were spaced
-too far apart for any tile to reach the hot threshold, and the absence of
-a stream kept the sends spaced. This run asks whether a stream now starts
-on that cell, and what keypress-to-draw latency does when it does.
+sent. The claim under test is the loop named above. The baseline matrix
+measured `streams_created` of 0 on 150 ms / 2 Mbit busy because sends
+were spaced too far apart for any tile to reach the hot threshold, and
+the absence of a stream kept the sends spaced. This run asks whether a
+stream now starts on that cell, and what keypress-to-draw latency does
+when it does.
 
 Rows that differ from the *Host and versions* table above; everything
 else there is as before.
@@ -708,7 +710,7 @@ else there is as before.
 |---|---|
 | Date | 2026-12-14, 12:20 to 12:28 AEDT |
 | Host kernel | 6.12.121+deb13-amd64 (the table above says 6.12.118) |
-| andris | `5b56837` (`flow-control-phase-03-heat`), built by `build-andris.sh` from the primary clone with `ANDRIS_REF=5b56837`; the clone's `git rev-parse --short HEAD` reported `5b56837` and the binary reports `andris 0.2.0`. It carries phase 2's byte budget (`4a5489e`) as well as phase 3's change; the 2026-12-13 re-measurement's `22c9f8d` had neither |
+| andris | `5b56837` (`flow-control-phase-03-heat`), built by `build-andris.sh` from the primary clone with `ANDRIS_REF=5b56837`; the clone's `git rev-parse --short HEAD` reported `5b56837` and the binary reports `andris 0.2.0`. It carries the byte budget (`4a5489e`) as well as the heat change's change; the 2026-12-13 re-measurement's `22c9f8d` had neither |
 | kerbside, ryll, kerbside-proxy, qemu, guest, mock control plane | as in the table above; the guest, ryll, venv and proxy binaries were the ones the 2026-12-13 re-measurement built |
 
 The invocation mirrors the one on this page, with only the profile and
@@ -762,7 +764,7 @@ agree to within 6 ms of mean, so there is no disagreement to hide.
 | Wait as % of session | 92.8% | 6.4% (budget) | 7.7% (budget) |
 
 The ack window never held the display channel at all here, and the only
-waiting is on phase 2's byte budget: three or four episodes of about
+waiting is on the byte budget: three or four episodes of about
 0.9 s each.
 
 ### What this run shows
@@ -774,7 +776,7 @@ The display went from 758 jpeg draws to about 55 lz4 draws, a few jpeg
 draws and a video stream of about 1230 frames, and the mean display
 message dropped from 54.5 KiB to 2.8 KiB.
 
-**This run cannot separate phase 3 from phase 2.** The binary has both,
+**This run cannot separate the heat change from the byte budget.** The binary has both,
 and no run isolated either: the only earlier figures for this cell are
 from before the budget existed. What is established is the combination.
 Whether the budget alone would have started a stream is untested, and

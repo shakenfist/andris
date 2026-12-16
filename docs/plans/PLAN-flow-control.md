@@ -367,10 +367,11 @@ document that lives in kerbside. Phase plans are written with
 | 4. Re-measure, and the spike's verdict | [PLAN-flow-control-phase-04-remeasure.md](PLAN-flow-control-phase-04-remeasure.md) | Complete | 7f30aa7 (#179), kerbside ea97a9f (#830) |
 | 5. Push audit | [PLAN-flow-control-phase-05-push-audit.md](PLAN-flow-control-phase-05-push-audit.md) | Complete | |
 
-The push audit records no `Merged` cell: it closes itself out in its
-own pull request, there being no later phase to do it. The plan
-itself is not `Complete` while the findings it raised are open; they
-land in a pull request of their own, which is what marks it.
+The push audit records no `Merged` cell in the table above: it closes
+itself out in its own pull request, there being no later phase to do
+it. For the record, it landed as `9abe5c8` (#188), and this pull
+request -- the one that resolves its findings -- is the first thing
+able to say so.
 
 ### Phase 1: A baseline on the shaped link
 
@@ -821,6 +822,20 @@ is linked from that row as it is written, and the status column
 reaches `Complete` when every phase has, including the push audit
 and every finding it raises.
 
+**As of this pull request, one thing is outstanding and it is not in
+this repository.** Every phase is `Complete`, the audit has landed as
+`9abe5c8` (#188), and every finding it raised against andris is fixed
+here. What remains is the audit's kerbside share: the JPEG fringe
+described as open on two pages, a landing-page blurb that contradicts
+the revised verdict, a cost row reading "Passes" on October's figures
+under a December heading, a warm-up figure cited to a page that does
+not contain it, and the correction to
+`dbus-helper-measurements.md`. Those are corrections to another
+repository's documentation and land in a pull request there. The
+status column stays `In progress` until they do, because the
+condition above counts every finding the audit raises and not only
+the ones that happen to live here.
+
 This plan creates `docs/performance/` in andris, which did not
 exist before. `docs/index.md` gains its entry in phase 1, not at
 the end: a measurement nobody can find is a measurement that gets
@@ -951,8 +966,8 @@ made false and no later phase revisited -- which is the failure a
 push audit exists to catch and which nothing in wave 1 could have
 found.
 
-**To fix, in the findings pull request.** Ten of the twelve, all
-small:
+**Fixed, in the pull request that followed the audit.** Ten of the
+twelve, all small, each listed here with what was done:
 
 - `ARCHITECTURE.md`'s stream path and the reading guide's heat-map
   entry, which still describe heat as counted from the frames the
@@ -985,6 +1000,34 @@ small:
 - The pre-commit hook this plan added, missing from the page that
   enumerates them.
 
+What was done for each: `ARCHITECTURE.md` and the reading guide now
+say the change times are the platform's and the frame supplies only
+the verdict, and the reading guide says why counting frames could not
+work at four frames a second; the pacing subsection moved to the end
+of *Options*, so the signal-handling and exit-code material sits back
+under its own heading and the deep link still resolves; the baseline
+page's runbook no longer pins one run's sha as though it were the one
+to build, defines the guest path it had always used undefined, and
+says plainly that the recorded result directories were session
+scratch and are gone; its phase 4 prose now says the helper is the
+only display that draws *usefully* on the hardest cell, naming
+spice-server's 7299 ms against the helper's 195, and a ratio
+described as "roughly double" reads as what it is; the snapshot field
+documents the channel the budget paces rather than a budget that can
+be switched off; the qemu comment says the caller resizes the hub;
+`refresh` now measures what it put on the wire, so a lossless refresh
+sizes the next frame instead of leaving a stale prediction; the test
+comment drops the branch that no longer exists, and the two helpers
+that existed only to vary a window are collapsed into one; and the
+development page lists the hook this plan added.
+
+The budget gate also gained the boundary test it lacked. It runs a
+display channel with a budget smaller than a single tile, which no
+default-budget test can distinguish from a gate that merely notices
+large frames, and it was mutation-checked: with the comparison
+against the budget replaced by one that always passes, the test
+fails.
+
 **Declined, with the reason.** Three surfaces the reviewers raised
 and this plan does not accept as findings. The byte budget is not a
 hard bound on the backlog, because up to three messages of any size
@@ -997,7 +1040,7 @@ documentation says so. The display loop's gate reads are a snapshot
 that a message sent between the read and the wait can stale, which
 self-heals because that message re-earns the window.
 
-**Split, because only half belongs to this plan.** The ack window
+**Split, and the half that belongs here is done.** The ack window
 retires a window on any acknowledgement once the generation is
 synced, without checking that a window was sent. That is deliberate
 and documented, and the accounting is sound throughout -- saturating,
@@ -1005,9 +1048,10 @@ in step, never out of range. What this plan owns is the consequence
 for its own evidence: a client that over-acknowledges switches both
 gates off and makes `server_drops` read zero in precisely the case
 where the channel is outrunning it, and `server_drops` is the counter
-this plan offers as proof that the tail is bounded. Counting or
-logging an acknowledgement that arrives with less than a window
-outstanding is the fix, and it changes no behaviour.
+this plan offers as proof that the tail is bounded. An acknowledgement
+that arrives with less than a window outstanding is now logged, which
+changes no behaviour and gives an operator reading a suspiciously
+clean session something to see.
 
 **Coverage gaps that need a lane rather than a test.** The budget
 gate has no unit test -- nothing names the three methods that

@@ -13,6 +13,7 @@ rust-version = "1.89"
 license = "Apache-2.0"
 authors = ["Michael Still <mikal@stillhq.com>"]
 repository = "https://github.com/shakenfist/andris"
+homepage = "https://shakenfist.com/components/andris/"
 
 # Debug builds keep line tables but drop full DWARF variable info. The default
 # `debug = true` links complete debuginfo into every artifact, which makes

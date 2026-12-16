@@ -511,6 +511,37 @@ before starting it rather than running it when it gets there. And this
 session may push the branch and open the pull request once the
 definition of done passes.
 
+**2026-12-17, step 13d: decision 2 was wrong about what the still
+floor is made of, and the shipped documentation was wrong with it.**
+The decision framed the idle figure as a scrub-floor figure and had
+the rig price the scrub by differencing two scrub periods. That gave a
+scrub share swinging between 7% and 46% across four runs, which looked
+like noise and was not. A connected client opens a playback channel,
+and capturing the run's own silent null sink costs more than the scrub
+does, so the subtraction was hiding a third term. A third still pass
+with `--no-audio` prices it: across two runs the sound capture was 85%
+and 90% of the floor, against the scrub's 10% and 1%. Those figures
+reconcile with the audio-free measurement step 13b took while proving
+the flag works, which found 0.77% falling to 0.00% as the scrub was
+stretched.
+
+The rig therefore reports the floor as its terms -- the scrub, the
+sound capture, and what is neither -- rather than as one difference,
+and says which dominates. Decision 2 stands as to why the floor is
+measured at all; what it got wrong is the assumption that the scrub is
+the whole of it.
+
+This falsified four shipped claims: the `--scrub-period` help text in
+`andris/src/config.rs`, which reaches users through `andris --help`,
+its row in `docs/running.md`'s options table, and the *High CPU use*
+section twice, one of which told a reader that raising
+`--scrub-period` is what lowers an idle session's CPU. Two of the four
+were written by step 13b, so the phase corrected its own work; the
+other two predate it. All four are corrected without quoting a figure,
+since every figure so far comes from a busy machine at a geometry the
+criteria do not name. What is stated is the ordering, which held in
+every run.
+
 **One consequence worth flagging for review.** Decision 2's amendment
 means this phase now adds production code -- a command-line flag --
 which the scope section had ruled out. It is still not an

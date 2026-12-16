@@ -330,7 +330,77 @@ reported by a step:
 
 ## Execution notes
 
-Written as the phase runs.
+**Back brief answered, 2026-12-16, AEDT (UTC+1100).** All four
+questions put in one call before any step ran.
+
+* The rig runs on this host are approved, both of them, without a
+  further check-in before each.
+* Decision 1 stands: `off` and `all` are measured beside the helper,
+  at roughly two and a half hours for the verdict run rather than
+  48 minutes.
+* **Decision 5 is overridden.** The plan staged the kerbside branch
+  and left pushing it to a later ask; the answer was to push it and
+  open the pull request. That permission is for this session and for
+  kerbside only, which is Mikal's own project rather than an upstream
+  one. Steps 4e and 4f still report their diff first.
+* Decision 6 stands: the flag goes if the budget is no worse
+  everywhere, by the 10% or 5 ms rule.
+
+**Rebased before starting.** The branch was planned at `545ace9` and
+`develop` had moved five commits, so it was rebased onto `9e09301`.
+Two of those commits re-sync `tools/source-size-ratchet.py` from
+shakenfist/development; `THRESHOLD` is still 1500 and
+`BLOCK_THRESHOLD` still 15, so the ratchet criteria in the definition
+of done are unaffected. The change classifies a `////` ruler as a
+comment, which the re-sync's own baseline edit accounted for.
+
+**The measured binary is `9e09301`, not the phase branch's head.**
+Phase 4's two commits are documentation only, so the code is
+identical, and `9e09301` is a pushed commit a reader can fetch while
+a local-only sha is not. The flag change in 4g lands after every
+measurement, so nothing measured depends on it.
+
+**4a, 2026-12-16.** The three-display configuration works, and the
+smoke cell at 80 ms / 10 Mbit busy gave `off` 185 ms, `all` 103 ms
+and `helper` 108 ms at the p50 over 40 samples each. The management
+session recomputed all three from the raw `keydraw.csv` files and got
+the same figures. `build-andris.sh` printed `[build-andris] andris
+9e09301`. All four rig artifacts from phases 2 and 3 were reused and
+none rebuilt.
+
+**A reference display that streams needs `ACTIVITY_DELAY=8
+WARMUP=10`, and that is the rig's own instruction, not an
+improvisation.** `run-matrix.sh:112-119` says to set the delay "when
+a display streams, because spice-server segfaults when a client
+states a codec preference at connect while streams exist, as ryll
+does -- every released version and master", and to keep the warmup
+past it. At the defaults the `all` case died: it produced no
+`keydraw.csv` and carries a `qemu-died` marker reading "qemu exited
+during the case", with an empty `qemu.log`. The segfault itself was
+not observed, so it is the rig's documented failure mode rather than
+something this phase saw.
+
+Phases 1 to 3 never met this because they ran a helper display and
+nothing else. It means the figures from 4b are taken at settings no
+earlier andris run used, which is a confound for the control
+comparison decision 8 asks for, though not for the verdict: every
+display in a run shares the settings, so `helper` against `off` is
+still like for like. The smoke's one piece of evidence is reassuring
+-- the helper measured 107 ms at the defaults and 108 ms with the
+delay, and phase 1's figure for that cell was 107 ms -- but it is one
+cell where a stream starts easily, and the slow cells are where an
+extra five seconds before the first key press could flatter the
+helper. The control comparison in 4d therefore decides it: if the
+three control cells land within decision 8's threshold of their phase
+1 figures, the confound is empirically absent and nothing more is
+needed. If they do not, a helper-only arm at the defaults is the
+bridge, and it is an extra fifty minutes on the host to be asked for
+rather than assumed.
+
+**The rig writes three markers, not two**: `qemu-died`,
+`andris-died` and `setup-failed` (`run-matrix.sh:467`, `:650`,
+`:654`). A step that checks only the andris one will call a dead qemu
+a clean run.
 
 ## Back brief
 

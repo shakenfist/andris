@@ -365,7 +365,7 @@ document that lives in kerbside. Phase plans are written with
 | 2. Pace on bytes, not messages | PLAN-flow-control-phase-02-pacing.md | Complete | 14305a2 |
 | 3. Heat from what the platform delivers | PLAN-flow-control-phase-03-heat.md | Complete | 545ace9 |
 | 4. Re-measure, and the spike's verdict | [PLAN-flow-control-phase-04-remeasure.md](PLAN-flow-control-phase-04-remeasure.md) | Complete | 7f30aa7 (#179), kerbside ea97a9f (#830) |
-| 5. Push audit | This file, below | Not started | |
+| 5. Push audit | [PLAN-flow-control-phase-05-push-audit.md](PLAN-flow-control-phase-05-push-audit.md) | In progress | |
 
 ### Phase 1: A baseline on the shaped link
 
@@ -809,15 +809,22 @@ measurement was the deliverable.
   survey found it and filed it as #172 rather than fixing it,
   since the budget reads its bytes from the ack window and not
   from the counters.
-- **#157, the JPEG fringe that is never repaired.** A sibling of
-  these two from the same umbrella (#62), and genuinely separate:
-  it is about the granularity at which an encoding is chosen, and
-  its fix is measured against a JPEG corpus rather than against a
-  shaped link. Kerbside's transcoding spike raised it as the
-  visible artefact at the edges of moving content, and nothing in
-  this plan addresses it: the byte budget decides when a frame
-  goes, not how its area is cut, so the fringe survives every
-  change here untouched.
+- **#157, the JPEG fringe, was fixed while this plan ran, and two
+  pages still say it was not.** It was a sibling of these two from
+  the same umbrella (#62) and genuinely separate: it was about the
+  granularity at which an encoding is chosen, and nothing in this
+  plan addressed it, since the byte budget decides when a frame
+  goes and not how its area is cut. The fix came from elsewhere.
+  `1ef26c4`, "Choose an encoding one tile at a time.", landed in
+  #167 on 2026-12-12 and replaced the whole-rectangle judgement
+  with a per-tile pass that cuts a rectangle into photographic and
+  other parts; #157 is closed, and what the new classifier costs is
+  #168, which is open. Phase 4 wrote this entry four days after
+  that landed, describing the defect as live, and wrote the same
+  claim into kerbside's `transcoding-spike.md`, which still says
+  andris classifies merged rectangles and lists the fringe as
+  open. Correcting kerbside is a finding of the push audit rather
+  than an edit here, because it is another repository.
 - **`streaming-video=all` on a starved link.** Phase 4 measured
   spice-server's own streaming beside the helper and found it the
   slower of the two by a wide margin on the hardest cells: 7299 ms

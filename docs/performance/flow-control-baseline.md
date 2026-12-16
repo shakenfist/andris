@@ -529,10 +529,9 @@ so load does not explain that either.
 ### What a window of twenty messages weighs
 
 Twenty is the window every measurement on this page was taken at, it
-being what andris asked for on every channel at the time. A display
-channel paced by `--display-byte-budget` now asks for four instead, so
-read the arithmetic below as the state these figures came from rather
-than as andris's behaviour today.
+being what andris asked for on every channel at the time. The display
+channel asks for four now, so read the arithmetic below as the state
+these figures came from rather than as andris's behaviour today.
 
 `summarise.py` also reports the proxy's view of the ack window. In every
 cell the window spent 0% of its time at the threshold, with no stalls

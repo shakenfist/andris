@@ -338,7 +338,6 @@ fn server_options(config: Config) -> ServerOptions {
         display: DisplayOptions {
             frame_interval: config.frame_interval,
             jpeg_quality: config.jpeg_quality,
-            byte_budget: config.display_byte_budget,
             ..DisplayOptions::default()
         },
         timeouts: HandshakeTimeouts::default(),
@@ -445,7 +444,7 @@ mod tests {
     use tempfile::NamedTempFile;
 
     use super::*;
-    use crate::config::Ticket;
+    use crate::config::{DEFAULT_DISPLAY_BYTE_BUDGET, Ticket};
     use crate::platform::Size;
     use crate::server::TlsOptions;
     use crate::server::updates::JpegQuality;
@@ -580,7 +579,6 @@ mod tests {
                 },
             },
             frame_interval: Duration::from_millis(40),
-            display_byte_budget: Some(512 * 1024),
             jpeg_quality: JpegQuality::new(70),
             max_clients: NonZeroUsize::new(2).unwrap(),
             client_timeout: Some(Duration::from_secs(45)),
@@ -605,7 +603,10 @@ mod tests {
         assert_eq!(options.client_timeout, Some(Duration::from_secs(45)));
         assert_eq!(options.display.frame_interval, Duration::from_millis(40));
         assert_eq!(options.display.jpeg_quality, JpegQuality::new(70));
-        assert_eq!(options.display.byte_budget, Some(512 * 1024));
+        assert_eq!(
+            options.display.byte_budget, DEFAULT_DISPLAY_BYTE_BUDGET,
+            "the display channel's byte budget is not configurable"
+        );
     }
 
     #[test]

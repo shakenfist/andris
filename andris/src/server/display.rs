@@ -6,33 +6,33 @@
 //!
 //! # Frames
 //!
-//! After `SET_ACK` ([`DisplayOptions::ack_window`]) and the client's
-//! `INIT`, damage drives everything. The channel subscribes to damage
-//! before `INIT`, and a new subscription starts with the whole desktop
-//! pending, which the first
-//! frame takes. A frame starts only when damage is pending, at least
-//! `frame_interval` has passed since the last one started (a cap on the
-//! rate, not a polling period), the ack window has room, and the byte
-//! budget has room for a frame of the last one's size. Damage that
-//! arrives meanwhile merges in the subscription; pixels are never queued,
-//! so a frame always captures them fresh. A frame whose damage changed
-//! nothing sends nothing, not even `MARK`.
+//! After `SET_ACK` ([`DISPLAY_ACK_WINDOW`]) and the client's `INIT`,
+//! damage drives everything. The channel subscribes to damage before
+//! `INIT`, and a new subscription starts with the whole desktop pending,
+//! which the first frame takes. A frame starts only when damage is
+//! pending, at least `frame_interval` has passed since the last one
+//! started (a cap on the rate, not a polling period), the ack window has
+//! room, and the byte budget has room for a frame of the last one's size.
+//! Damage that arrives meanwhile merges in the subscription; pixels are
+//! never queued, so a frame always captures them fresh. A frame whose
+//! damage changed nothing sends nothing, not even `MARK`.
 //!
 //! # The byte budget
 //!
-//! The ack window counts messages, which charges a 200-byte cursor
-//! update what it charges a 300 KiB draw. So a frame also waits until
-//! the bytes the client has not yet acknowledged, plus what the last
-//! frame cost, fit `byte_budget` ([`Display::bytes_fit`]): that bounds
-//! the backlog andris can build up on a slow link in bytes, which is
-//! what the user waits behind. The question is asked once, before the
-//! capture and the encode, and never inside a frame, so the channel
-//! never stops reading its client part way through one; the per-message
-//! wait for the ack window stays as the safety net. A frame larger than
-//! the whole budget still goes: the budget delays the next frame rather
-//! than shrinking one. A budget also makes the channel ask for a
-//! smaller ack window ([`BUDGET_ACK_WINDOW`]), since the bytes it
-//! counts are only as current as the client's reports are frequent.
+//! The ack window counts messages, which charges a 200-byte cursor update
+//! what it charges a 300 KiB draw. So a frame also waits until the bytes
+//! the client has not yet acknowledged, plus what the last frame cost,
+//! fit the [`byte_budget`][DisplayOptions::byte_budget]
+//! ([`Display::bytes_fit`]): that bounds the backlog andris can build up
+//! on a slow link in bytes, which is what the user waits behind. The
+//! question is asked once, before the capture and the encode, and never
+//! inside a frame, so the channel never stops reading its client part way
+//! through one; the per-message wait for the ack window stays as the
+//! safety net. A frame larger than the whole budget still goes: the
+//! budget delays the next frame rather than shrinking one. The bytes the
+//! budget counts are only as current as the client's reports are
+//! frequent, which is why the channel asks for a small ack window
+//! ([`DISPLAY_ACK_WINDOW`]).
 //!
 //! A frame for damage of another size than the surface, or whose capture
 //! is of another size, captures the whole desktop and re-runs the start
@@ -125,7 +125,7 @@ use shakenfist_spice_protocol::{capabilities, display_client};
 use tokio::time::{Instant, MissedTickBehavior};
 use tracing::{debug, info, warn};
 
-use super::channel::{ACK_WINDOW, ChannelConn, ChannelContext, ClientCaps};
+use super::channel::{ChannelConn, ChannelContext, ClientCaps};
 use super::opcodes::DisplayOpcode;
 use super::stats::Stats;
 use super::updates::{
@@ -167,17 +167,18 @@ pub const SCRUB_SLICES: u32 = 16;
 /// sent again losslessly, unless the server's options say otherwise.
 pub const LOSSLESS_DELAY: Duration = Duration::from_millis(500);
 
-/// The ack window the display channel asks for while a byte budget
-/// paces it, in place of [`ACK_WINDOW`].
+/// The ack window the display channel asks for, smaller than the
+/// [`ACK_WINDOW`][super::channel::ACK_WINDOW] the cursor channel asks
+/// for.
 ///
-/// An `ACK` is earned only by a whole window received, so the bytes a
-/// budget counts are only as current as the window is small, and a
+/// An `ACK` is earned only by a whole window received, so the bytes the
+/// byte budget counts are only as current as the window is small, and a
 /// channel that stops at a window boundary cannot have fewer than a
 /// window's messages in flight. Four leaves a floor of four messages,
 /// which is under the budget for the message sizes a desktop sends, and
 /// costs an `ACK` every four messages instead of every twenty: a few
 /// tiny messages a second upstream, on a socket andris already reads.
-pub const BUDGET_ACK_WINDOW: u32 = 4;
+pub const DISPLAY_ACK_WINDOW: u32 = 4;
 
 /// How a display channel paces its frames, its scrub and its lossless
 /// refreshes, and whether it may send JPEG. The server hands every
@@ -198,14 +199,13 @@ pub struct DisplayOptions {
     /// (`--jpeg-quality 0`).
     pub jpeg_quality: Option<JpegQuality>,
     /// The bytes a frame may add to what the client has not yet
-    /// acknowledged, or `None` if frames are paced on a count of
-    /// messages alone (`--display-byte-budget 0`).
-    pub byte_budget: Option<u64>,
+    /// acknowledged before it waits.
+    pub byte_budget: u64,
 }
 
 impl Default for DisplayOptions {
-    /// `--frame-interval-ms`, `--jpeg-quality` and
-    /// `--display-byte-budget` at their defaults, [`SCRUB_PERIOD`] and
+    /// `--frame-interval-ms` and `--jpeg-quality` at their defaults,
+    /// [`DEFAULT_DISPLAY_BYTE_BUDGET`], [`SCRUB_PERIOD`] and
     /// [`LOSSLESS_DELAY`].
     fn default() -> Self {
         Self {
@@ -213,27 +213,14 @@ impl Default for DisplayOptions {
             scrub_period: SCRUB_PERIOD,
             lossless_delay: LOSSLESS_DELAY,
             jpeg_quality: Some(JpegQuality::DEFAULT),
-            byte_budget: Some(DEFAULT_DISPLAY_BYTE_BUDGET),
-        }
-    }
-}
-
-impl DisplayOptions {
-    /// The ack window the display channel asks for: often enough for a
-    /// byte budget to read what is in flight, or [`ACK_WINDOW`] when no
-    /// budget paces the channel.
-    pub fn ack_window(&self) -> u32 {
-        if self.byte_budget.is_some() {
-            BUDGET_ACK_WINDOW
-        } else {
-            ACK_WINDOW
+            byte_budget: DEFAULT_DISPLAY_BYTE_BUDGET,
         }
     }
 }
 
 /// Serve a display channel until the client closes it.
 pub async fn run(ctx: ChannelContext, mut conn: ChannelConn<DisplayOpcode>) -> Result<()> {
-    conn.start_acks(ctx.display.ack_window()).await?;
+    conn.start_acks(DISPLAY_ACK_WINDOW).await?;
     // Subscribed before INIT, so that no damage reported from here on is
     // missed. The subscription starts with the whole desktop pending,
     // which the first frame takes.
@@ -708,8 +695,7 @@ impl Display {
 
     /// Whether a frame may start under the byte budget: whether what
     /// the client has not yet acknowledged, plus what the last frame
-    /// cost, fits it. Always true without a budget
-    /// (`--display-byte-budget 0`).
+    /// cost, fits it.
     ///
     /// Asked by the loop's gate before a frame or a refresh, and by the
     /// scrub before it reads a slice, and nowhere inside a frame: a
@@ -724,9 +710,7 @@ impl Display {
     /// large one rather than shrinking it -- and what stops the channel
     /// waiting for an `ACK` that only its own next frame could earn.
     fn bytes_fit(&self) -> bool {
-        let Some(budget) = self.ctx.display.byte_budget else {
-            return true;
-        };
+        let budget = self.ctx.display.byte_budget;
         if !self.conn.ack_owed() {
             return true;
         }

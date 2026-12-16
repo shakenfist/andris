@@ -34,7 +34,7 @@ pub const MIN_FRAME_INTERVAL_MS: u64 = 20;
 /// `--frame-interval-ms`'s default: at most about 30 frames a second.
 pub const DEFAULT_FRAME_INTERVAL_MS: u64 = 33;
 
-/// `--display-byte-budget`'s default, in bytes: 256 KiB, which is about
+/// The display channel's byte budget, in bytes: 256 KiB, which is about
 /// a second of backlog on a 2 Mbit link and a fifth of a second on
 /// 10 Mbit, and several times over the bytes in flight on any link a
 /// desktop is worked on across.
@@ -198,22 +198,6 @@ pub struct Args {
     )]
     pub frame_interval_ms: u64,
 
-    /// How many bytes the display channel may have sent and the client
-    /// not yet reported receiving before the next frame waits: a bound
-    /// on the backlog a slow link builds up, so that a large draw costs
-    /// a frame's worth of pacing and a tiny one does not. A frame
-    /// larger than the whole budget is still sent; the budget delays
-    /// the frame after it. 0 paces on a count of messages alone, and
-    /// also leaves the display channel's `SET_ACK` window as it was,
-    /// since a budget needs the client to report often for the bytes it
-    /// counts to be current.
-    #[arg(
-        long,
-        value_name = "BYTES",
-        default_value_t = DEFAULT_DISPLAY_BYTE_BUDGET,
-    )]
-    pub display_byte_budget: u64,
-
     /// The JPEG quality, 1 to 100, for areas that look photographic, when
     /// the client leaves the choice of compression to the server; 0 never
     /// sends JPEG. An area sent as JPEG is sent again losslessly once it
@@ -375,10 +359,6 @@ pub struct Config {
     pub ticket: Ticket,
     pub platform: PlatformConfig,
     pub frame_interval: Duration,
-    /// The bytes a display channel may have unacknowledged before the
-    /// next frame waits, or `None` for `--display-byte-budget 0`, which
-    /// paces on a count of messages alone.
-    pub display_byte_budget: Option<u64>,
     /// The quality to send JPEG at, or `None` for `--jpeg-quality 0`.
     pub jpeg_quality: Option<JpegQuality>,
     /// How many clients may hold the desktop at once.
@@ -500,10 +480,6 @@ impl Args {
             ticket,
             platform,
             frame_interval: Duration::from_millis(self.frame_interval_ms),
-            // 0 turns the budget off, which paces the display channel
-            // on messages alone.
-            display_byte_budget: (self.display_byte_budget != 0)
-                .then_some(self.display_byte_budget),
             // The parser allows 0 to 100, and 0 means none.
             jpeg_quality: JpegQuality::new(self.jpeg_quality),
             // The parser refuses 0, so there is always room for a client.

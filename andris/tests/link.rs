@@ -10,7 +10,7 @@ mod support;
 use std::time::Duration;
 
 use andris::server::channel::ACK_WINDOW;
-use andris::server::display::BUDGET_ACK_WINDOW as DISPLAY_WINDOW;
+use andris::server::display::DISPLAY_ACK_WINDOW as DISPLAY_WINDOW;
 use andris::server::opcodes::{
     CursorOpcode, DisplayOpcode, InputsOpcode, MainOpcode, PlaybackOpcode, ServerOpcode,
 };

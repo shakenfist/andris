@@ -661,6 +661,52 @@ landed, against `develop`, per the `plan-push-audit-phase` block
 in `PLAN-TEMPLATE.md`. Each phase records its merge commit in the
 `Merged` column above as it lands.
 
+**The audit range, so it never has to be derived again.** Four
+landings, each a pull request whose merge commit has two parents, so
+each is read as `git diff <merge>^1 <merge>` and the simple form of
+the record applies throughout -- no direct landing, and no root
+commit needing the empty tree:
+
+| Phase | Merge | Pull request |
+|-------|-------|--------------|
+| 1 | `67e76d5` | #163 |
+| 2 | `14305a2` | #171 |
+| 3 | `545ace9` | #174 |
+| 4 | `7f30aa7` | #179 |
+
+Together they are 31 distinct paths, 7,588 insertions and 510
+deletions. A path appears once per landing that touched it, so the
+raw count of changed-file rows across the four is 61 rather than 31.
+
+The judgement agents were given patch files rather than a revision
+range, because by the time this phase runs its own branch holds
+nothing but the audit, and six slices partition the whole exactly:
+
+| Slice | Paths | Insertions | Deletions |
+|-------|-------|------------|-----------|
+| `andris/src/server` | 4 | 1,270 | 219 |
+| `andris/src/platform` | 4 | 789 | 48 |
+| the rest of `andris/src` | 2 | 39 | 29 |
+| `andris/tests` | 6 | 722 | 123 |
+| `tools` and the pre-commit config | 3 | 316 | 10 |
+| documentation outside `docs/plans` | 5 | 1,260 | 30 |
+| `docs/plans` (measured, not audited) | 7 | 3,192 | 51 |
+
+The partition was the first step's gate: the six patches carry 46 of
+the 61 rows and the plan files the remaining 15. Just over 2,100
+lines of the insertions are code and tests; the single largest
+document is the baseline page at 1,170, and the plan's own files are
+3,192 of the total, which is why they are measured and not audited.
+
+**Kerbside `ea97a9f` (#830) was audited in this phase**, not in the
+pull request that landed it. The shared block above asks for a phase
+landing in another repository to be audited there and cited here, and
+that did not happen when #830 merged, so there was no citation to
+make. Rather than declare the plan audited with a hole in it, this
+phase reviewed those two pages itself, documentation only, since the
+landing is two markdown files and kerbside's test suite has nothing
+to say about them.
+
 ## Agent guidance
 
 ### Execution model

@@ -602,17 +602,10 @@ impl<O: ServerOpcode> ChannelConn<O> {
             }
             main_client::ACK => {
                 self.acks = self.acks.saturating_add(1);
-                // An `ACK` for a window that was never sent retires
-                // what is outstanding like any other, which is what
-                // keeps the accounting in step. What it also does is
-                // open both gates: a client that sends these faster
-                // than it reads makes `server_drops` read zero while
-                // the channel is in fact outrunning it, so the one
-                // counter that says the tail is bounded stops saying
-                // anything. Nothing here refuses the `ACK` -- the
-                // client is only removing its own protection -- but an
-                // operator reading a suspiciously clean session wants
-                // to know.
+                // An unearned `ACK` opens both gates, so a client sending
+                // them faster than it reads makes `server_drops` read zero
+                // while the channel outruns it. It is not refused -- the
+                // client only removes its own protection -- but say so.
                 if self.ack.as_ref().is_some_and(AckWindow::ack_unearned) {
                     debug!(
                         session = self.session.id(),

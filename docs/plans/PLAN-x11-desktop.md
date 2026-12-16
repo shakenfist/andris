@@ -194,6 +194,11 @@ as each phase comes up.
 | 10. Packaging and dogfood soak | PLAN-x11-desktop-phase-10-packaging.md | Complete | andris `553ecfb` (#28), `c0617e9` (#29), `c36e87a` (#49) |
 | 11. Human review | PLAN-x11-desktop-phase-11-review.md | Complete | andris `568a43b` (#51); development `810ce4d` (#335) |
 | 12. Push audit | PLAN-x11-desktop-phase-12-push-audit.md | Complete | andris `3e60a74` (#95) |
+| 13. The two numbers | PLAN-x11-desktop-phase-13-measurement.md | In progress | |
+
+Phase 13 was not in the plan as written. It exists because the push
+audit closed with two of the success criteria never measured, and a
+plan does not close on criteria nobody tested.
 
 Rough sizing, as judgement rather than measurement: phases 0–5
 reach a usable LAN desktop in about three to four weeks; phases 6–9
@@ -635,6 +640,43 @@ release scripts (#34, development's release-gating plan), the issue
 addition, the generated configuration exports, and phase 12's own
 plan file. So the audit saw the whole of the plan, and the `Merged`
 column is not missing a landing.
+
+### Phase 13: The two numbers
+
+The push audit found no blocking defect, and every one of its
+thirty-two findings is fixed, so what holds this plan open is not a
+bug: it is that two of its success criteria are quantitative and
+neither number was ever produced. Andris uses under 2% of one core
+with a static screen, and a scrolling full-screen terminal sustains
+30 frames per second -- both asserted since 2026-10-08, both
+unmeasured, and between them this plan's only quantitative claims
+about whether andris is good enough to replace RDP. The week's soak
+demonstrated the thing in practice and produced neither figure.
+
+Phase 13 produces them, and does nothing else. Detail is in
+[PLAN-x11-desktop-phase-13-measurement.md](PLAN-x11-desktop-phase-13-measurement.md).
+In outline:
+
+- A rig, `scripts/desktop-cost.sh` behind `make desktop-cost`, that
+  measures both figures against its own Xvfb and refuses to report a
+  pass it cannot validate: andris's own count of the marks it sent
+  must agree with ryll's count of the marks it received, and andris's
+  own CPU figure with `/proc`.
+- An operator pass on the real rig -- ryll's GUI on the laptop, over
+  the LAN, against the xrdp session -- because that is what the
+  criteria say, and the rig's Xvfb is not that.
+- The figures written into `docs/performance.md`, with the success
+  criteria citing that page rather than carrying numbers a retired
+  plan would take with it.
+- The 30 fps criterion reworded. At the shipped `--frame-interval-ms`
+  default of 33 ms the cap *is* about 30 fps, so the criterion as
+  written could only ever be met within scheduling noise; phase 13
+  measures at both that default and the 20 ms minimum, and says which
+  question each answers.
+
+The phase measures and does not optimise. If a figure misses, it is
+recorded with an issue, and the plan's status becomes a judgement
+rather than an arithmetic result.
 
 ## Agent guidance
 

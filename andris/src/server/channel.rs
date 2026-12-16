@@ -595,6 +595,23 @@ impl<O: ServerOpcode> ChannelConn<O> {
             }
             main_client::ACK => {
                 self.acks = self.acks.saturating_add(1);
+                // An `ACK` for a window that was never sent retires
+                // what is outstanding like any other, which is what
+                // keeps the accounting in step. What it also does is
+                // open both gates: a client that sends these faster
+                // than it reads makes `server_drops` read zero while
+                // the channel is in fact outrunning it, so the one
+                // counter that says the tail is bounded stops saying
+                // anything. Nothing here refuses the `ACK` -- the
+                // client is only removing its own protection -- but an
+                // operator reading a suspiciously clean session wants
+                // to know.
+                if self.ack.as_ref().is_some_and(|ack| !ack.ack_owed()) {
+                    debug!(
+                        session = self.session.id(),
+                        "an ACK arrived with no window outstanding"
+                    );
+                }
                 if let Some(lag) = self.ack.as_mut().and_then(AckWindow::ack) {
                     self.session.counters().ack_lag(lag);
                 }

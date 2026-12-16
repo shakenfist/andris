@@ -230,9 +230,11 @@ pub struct Args {
     pub frame_interval_ms: u64,
 
     /// How long the scrub takes to re-read the whole desktop, in
-    /// seconds, looking for changes the X server did not report. The
-    /// scrub is the only work a still desktop costs, so a longer period
-    /// costs less and leaves a missed change longer unsent.
+    /// seconds, looking for changes the X server did not report. A
+    /// longer period costs less CPU and leaves a missed change unsent
+    /// for longer. It is not the whole of what a still desktop costs:
+    /// where a client is taking sound, capturing it can cost more than
+    /// the scrub does.
     #[arg(
         long,
         value_name = "SECONDS",

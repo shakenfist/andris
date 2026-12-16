@@ -13,15 +13,7 @@
       "author": "mikal"
     },
     {
-      "path": "andris/src/config.rs",
-      "author": "mikal"
-    },
-    {
       "path": "andris/src/install.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "andris/src/lib.rs",
       "author": "mikal"
     },
     {
@@ -38,10 +30,6 @@
     },
     {
       "path": "andris/src/platform/audio.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "andris/src/platform/damage.rs",
       "author": "mikal"
     },
     {
@@ -69,19 +57,11 @@
       "author": "mikal"
     },
     {
-      "path": "andris/src/platform/qemu/framebuffer.rs",
-      "author": "mikal"
-    },
-    {
       "path": "andris/src/platform/qemu/input.rs",
       "author": "mikal"
     },
     {
       "path": "andris/src/platform/qemu/lag.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "andris/src/platform/qemu/listener.rs",
       "author": "mikal"
     },
     {
@@ -98,10 +78,6 @@
     },
     {
       "path": "andris/src/platform/qemu/tests.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "andris/src/platform/qemu",
       "author": "mikal"
     },
     {
@@ -137,10 +113,6 @@
       "author": "mikal"
     },
     {
-      "path": "andris/src/platform/x11/damage.rs",
-      "author": "mikal"
-    },
-    {
       "path": "andris/src/platform/x11/input.rs",
       "author": "mikal"
     },
@@ -165,10 +137,6 @@
       "author": "mikal"
     },
     {
-      "path": "andris/src/server/updates/heat.rs",
-      "author": "mikal"
-    },
-    {
       "path": "andris/src/server/updates/lossy.rs",
       "author": "mikal"
     },
@@ -189,23 +157,11 @@
       "author": "mikal"
     },
     {
-      "path": "andris/src/server/updates",
-      "author": "mikal"
-    },
-    {
       "path": "andris/src/server/agent.rs",
       "author": "mikal"
     },
     {
-      "path": "andris/src/server/channel.rs",
-      "author": "mikal"
-    },
-    {
       "path": "andris/src/server/cursor.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "andris/src/server/display.rs",
       "author": "mikal"
     },
     {
@@ -245,31 +201,11 @@
       "author": "mikal"
     },
     {
-      "path": "andris/src/server/stats.rs",
-      "author": "mikal"
-    },
-    {
       "path": "andris/src/server/tls.rs",
       "author": "mikal"
     },
     {
-      "path": "andris/src/server",
-      "author": "mikal"
-    },
-    {
       "path": "andris/tests/support/agent.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "andris/tests/support/display.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "andris/tests/support/mod.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "andris/tests/support",
       "author": "mikal"
     },
     {
@@ -278,14 +214,6 @@
     },
     {
       "path": "andris/tests/cli.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "andris/tests/cursor.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "andris/tests/display.rs",
       "author": "mikal"
     },
     {
@@ -298,10 +226,6 @@
     },
     {
       "path": "andris/tests/lifetime.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "andris/tests/link.rs",
       "author": "mikal"
     },
     {
@@ -325,27 +249,7 @@
       "author": "mikal"
     },
     {
-      "path": "andris/tests/stream.rs",
-      "author": "mikal"
-    },
-    {
       "path": "andris/tests/x11.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "andris/tests",
-      "author": "mikal"
-    },
-    {
-      "path": "docs/performance/flow-control-baseline.md",
-      "author": "mikal"
-    },
-    {
-      "path": "docs/performance",
-      "author": "mikal"
-    },
-    {
-      "path": "docs/development.md",
       "author": "mikal"
     },
     {
@@ -361,15 +265,7 @@
       "author": "mikal"
     },
     {
-      "path": "docs/reading-guide.md",
-      "author": "mikal"
-    },
-    {
       "path": "docs/releasing.md",
-      "author": "mikal"
-    },
-    {
-      "path": "docs/running.md",
       "author": "mikal"
     },
     {

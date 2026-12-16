@@ -9,16 +9,8 @@
       "sha": "e549ee07e9e012d5eb8cc9d240544067749e4e17",
       "date": "2026-12-14"
     },
-    "andris/src/config.rs": {
-      "sha": "cd47b845ce967f137ba4db3046711e18c4af439b",
-      "date": "2026-12-14"
-    },
     "andris/src/install.rs": {
       "sha": "7ff58c44d550fc0533459c005392f8f56ee2eb08",
-      "date": "2026-12-14"
-    },
-    "andris/src/lib.rs": {
-      "sha": "4aeeea4e610ed1d1afbea97ff5e2963a9c939e19",
       "date": "2026-12-14"
     },
     "andris/src/main.rs": {
@@ -27,10 +19,6 @@
     },
     "andris/src/platform/audio.rs": {
       "sha": "82e89250b1c4f12a77c4fe0afdf92e173928333a",
-      "date": "2026-12-14"
-    },
-    "andris/src/platform/damage.rs": {
-      "sha": "2aa88ff3b44840b52ced4cd419362d1228bbb9c9",
       "date": "2026-12-14"
     },
     "andris/src/platform/input.rs": {
@@ -49,20 +37,12 @@
       "sha": "c60710d03b05bc55932128ff94f8913ff4d074cb",
       "date": "2026-12-14"
     },
-    "andris/src/platform/qemu/framebuffer.rs": {
-      "sha": "6ad6bf3537f49b8f1796128c7677f33eecfeb5e1",
-      "date": "2026-12-14"
-    },
     "andris/src/platform/qemu/input.rs": {
       "sha": "4c20330d5445abdd0ed4cb59d3a47933d6678983",
       "date": "2026-12-14"
     },
     "andris/src/platform/qemu/lag.rs": {
       "sha": "b55cd008295499cb950db90c992ef44949f217e0",
-      "date": "2026-12-14"
-    },
-    "andris/src/platform/qemu/listener.rs": {
-      "sha": "3b7ee4edcc916acb8d6dcf8edfd2f918675fa0a0",
       "date": "2026-12-14"
     },
     "andris/src/platform/qemu/mod.rs": {
@@ -113,10 +93,6 @@
       "sha": "8d9ab25648fb4bc9fec093f53f52cef75875bc8a",
       "date": "2026-12-14"
     },
-    "andris/src/platform/x11/damage.rs": {
-      "sha": "e363cf7ff86db7fb2afafe4158f0e5f3120b4e09",
-      "date": "2026-12-14"
-    },
     "andris/src/platform/x11/input.rs": {
       "sha": "3e78cbfde6b515b576f419ac98411fc34180e815",
       "date": "2026-12-14"
@@ -141,16 +117,8 @@
       "sha": "b0dda685f23109985e133c0229d887642b077343",
       "date": "2026-12-15"
     },
-    "andris/src/server/channel.rs": {
-      "sha": "627ca212c0cfc668fda47a604758fa0e6c4070b4",
-      "date": "2026-12-15"
-    },
     "andris/src/server/cursor.rs": {
       "sha": "efb653b9fde0450c32e0028a5ac512a8be298f9a",
-      "date": "2026-12-15"
-    },
-    "andris/src/server/display.rs": {
-      "sha": "03432a514a7adf678bd91b5c1d8ac8e2f8fa1579",
       "date": "2026-12-15"
     },
     "andris/src/server/inputs.rs": {
@@ -189,20 +157,12 @@
       "sha": "429e08604ccc8be754d42d4a3464864ac7267b30",
       "date": "2026-12-15"
     },
-    "andris/src/server/stats.rs": {
-      "sha": "112f15efbcdd19ef3a8ff334b984c0cb7fd14fe1",
-      "date": "2026-12-15"
-    },
     "andris/src/server/tls.rs": {
       "sha": "a3fdf647fed94de97d72c274de18d40fb963a748",
       "date": "2026-12-15"
     },
     "andris/src/server/updates/encode.rs": {
       "sha": "df76324444a61d8434b31c99a8e0c8e5a36f14ce",
-      "date": "2026-12-15"
-    },
-    "andris/src/server/updates/heat.rs": {
-      "sha": "3692bb1ff3f14aaab8a965c3c8dec16ee6c3d7d3",
       "date": "2026-12-15"
     },
     "andris/src/server/updates/lossy.rs": {
@@ -241,14 +201,6 @@
       "sha": "6ce07358c23b2304a74b19f95c75789f1f13437e",
       "date": "2026-12-16"
     },
-    "andris/tests/cursor.rs": {
-      "sha": "f6946e4ab7f90f312d0e71b2b8603c23a2c7aeab",
-      "date": "2026-12-16"
-    },
-    "andris/tests/display.rs": {
-      "sha": "225f561e3af0607c6e43b92c0b7a971968f6c91c",
-      "date": "2026-12-16"
-    },
     "andris/tests/inputs.rs": {
       "sha": "9081446840ed4b7f5044416ec1faf3d2fa8e5229",
       "date": "2026-12-16"
@@ -259,10 +211,6 @@
     },
     "andris/tests/lifetime.rs": {
       "sha": "d0dccd5a41c7bef1b0ef3de2b4ed2b34a26f41c3",
-      "date": "2026-12-16"
-    },
-    "andris/tests/link.rs": {
-      "sha": "8a1bd6a4bf0900dbd930b2b146f96946d2eb0c21",
       "date": "2026-12-16"
     },
     "andris/tests/liveness.rs": {
@@ -285,28 +233,12 @@
       "sha": "c5e1437bdecbfda898c90d0039544c98cc32d319",
       "date": "2026-12-16"
     },
-    "andris/tests/stream.rs": {
-      "sha": "4ca233afb4c57bd7691a2b993f80519bd0aa0b6a",
-      "date": "2026-12-16"
-    },
     "andris/tests/support/agent.rs": {
       "sha": "28035220bf6c367b1464850e29ed0e634ecb6e03",
       "date": "2026-12-16"
     },
-    "andris/tests/support/display.rs": {
-      "sha": "f0d1ba5dab05784454b4ef9cc825ec8ec28cb8fa",
-      "date": "2026-12-16"
-    },
-    "andris/tests/support/mod.rs": {
-      "sha": "20a09a648c17ec9ccddf66e43c7151ea77817f2e",
-      "date": "2026-12-16"
-    },
     "andris/tests/x11.rs": {
       "sha": "264a9aac2cd813ed90f36fc1918157bd2d50251b",
-      "date": "2026-12-16"
-    },
-    "docs/development.md": {
-      "sha": "9397f0d7ddfb38123b7bb1c658a445acc2865792",
       "date": "2026-12-16"
     },
     "docs/index.md": {
@@ -321,20 +253,8 @@
       "sha": "6d76f0dcffcefcd959b83bfe9200dc2d6497e32d",
       "date": "2026-12-16"
     },
-    "docs/performance/flow-control-baseline.md": {
-      "sha": "816d2356f9ec635e8eba0972efb662889d01f394",
-      "date": "2026-12-16"
-    },
-    "docs/reading-guide.md": {
-      "sha": "80af9bbb40f98d98fd5d3925bc06c59942f3b6c1",
-      "date": "2026-12-16"
-    },
     "docs/releasing.md": {
       "sha": "1ed356e41ce60869416cc706c620a18816444af9",
-      "date": "2026-12-16"
-    },
-    "docs/running.md": {
-      "sha": "4dd89f70736c20c1efdd986f773b8b8097f332fc",
       "date": "2026-12-16"
     },
     "docs/xrdp.md": {

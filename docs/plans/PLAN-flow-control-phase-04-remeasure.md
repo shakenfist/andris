@@ -619,6 +619,65 @@ same fact from the other side: with no byte budget the stream is
 allowed to hand frames to a channel that then holds them, instead of
 dropping them and staying current. Fewer drops, worse latency.
 
+**4d to 4h, 2026-12-16.** The step table says the steps run in
+sequence, and four of them did not. Once both rig runs were done,
+nothing was left that the rig could interfere with, so 4d and 4e ran
+together and 4f and 4g after them, each pair touching a different
+repository: 4d and 4g edit andris, 4e and 4f edit kerbside. 4h ran
+alone because it reads the whole tree. The sequencing the plan
+specified was about the rig reading kerbside's checkout while a
+measurement was in flight, which stopped applying at 16:37.
+
+**The kerbside branch is `dbus-display-verdict-2026-12-16`, cut from
+`origin/develop` at `fa4cce8`, with 4e as `8c5ee24` and 4f as
+`0fd6522`. It is pushed, and its pull request is
+[kerbside#830](https://github.com/shakenfist/kerbside/pull/830).** The
+management session cut the branch rather than the step, because the
+local clone was 65 commits behind and a branch taken from its head
+would have needed a rebase before anyone could read it. Neither spike
+page was touched by those 65 commits, so the plan's line references
+still held.
+
+**The same wrong claim reached three documents and had to be caught
+three times.** A step reported that the JPEG warm-up "measured 8 to 12
+draws rather than the 20 feared", and two later steps built on it. It
+is not what the counters say: `jpeg_draws` is a session total, and
+what the figures support is a bound rather than a measurement -- the
+metrics interval in which the stream was created carried 3 to 12 JPEG
+draws across the five criterion cells, some of which may have followed
+the stream rather than preceded it. Corrected in kerbside's spike page,
+in the master plan's phase 4 section, and in the Future work entry that
+had been deleted on the strength of it. That entry is restored, saying
+the trigger did not fire and that the warm-up is still unmeasured.
+
+**A constant's rename crossed between the repositories mid-phase.**
+4g renamed `BUDGET_ACK_WINDOW` to `DISPLAY_ACK_WINDOW`, and 4f, working
+from andris at `9e09301`, cited the old name correctly and would have
+left kerbside naming a constant that stops existing when this branch
+lands. kerbside now carries the new name with the measured commit
+attached to the behaviour rather than to the spelling. Two steps
+editing two repositories against one moving tree is how that happens;
+the lesson for a later phase is that a rename and a cross-repository
+citation want to be in the same step or in a stated order.
+
+**One fact is stated differently in andris and in kerbside, and it is
+correct that it is.** `dbus-helper-measurements.md` gives andris's ack
+window as 20, at `:83` and `:444`. That page is dated 2026-10-29 at
+`:15` and names andris `440b782` at `:455` and `:529`, so both
+statements are a dated record of a measured configuration rather than a
+claim about andris today. It was left alone: editing a measurements
+record to match a later andris would be the same mistake this phase
+refused when it kept October's figures in the spike page.
+
+**The flow-control-baseline's own reference to the removed flag was
+corrected outside the append-only rule.** Its phase 1 section had a
+sentence orienting the reader to current behaviour -- "a display
+channel paced by `--display-byte-budget` now asks for four instead" --
+whose whole purpose was to describe today rather than to record what
+was measured. It is corrected in 4g's commit; every other mention of
+the flag in that file is inside a run command or a statement about the
+measurement, and those are correct as they stand.
+
 ## Back brief
 
 Questions for Mikal before any step runs:

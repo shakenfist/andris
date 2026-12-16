@@ -166,7 +166,7 @@ DOCKER_RUN_OFFLINE_RW := docker run --rm --network none \
 	$(DOCKER_BASE_ARGS) $(WORKSPACE_MOUNT_RW) $(CACHE_MOUNTS_RO)
 
 .PHONY: all build release clean devcontainer ensure-cache fetch lock \
-	target-dir lint lint-fix test ryll-headless e2e e2e-xrdp client-cost \
+	target-dir lint lint-fix test ryll-headless e2e e2e-xrdp client-cost desktop-cost \
 	kerbside-demo e2e-kerbside wheel propose-release tag-release help
 
 all: build
@@ -184,6 +184,7 @@ help:
 	@echo "  make e2e-xrdp               - Run andris against a real xrdp session, in a container"
 	@echo "  make e2e-kerbside           - Run the end-to-end checks through kerbside's demo stack"
 	@echo "  make client-cost            - Measure what each additional SPICE client costs"
+	@echo "  make desktop-cost           - Measure the CPU of a still desktop and the frame rate of a scrolling one"
 	@echo "  make wheel [ARCH=x86_64]    - Build the manylinux_2_28 wheel for PyPI into target/wheels"
 	@echo "  make propose-release X.Y.Z  - Branch, bump the version, test and open a release PR"
 	@echo "  make tag-release X.Y.Z      - After the release PR merges: tag it, start the release"
@@ -369,6 +370,24 @@ client-cost: release ryll-headless
 		-e ANDRIS=/workspace/target/release/andris \
 		$(ANDRIS_IMAGE) \
 		scripts/client-cost.sh $(CLIENT_COST_ARGS)
+
+# Measure what a desktop costs andris, the CPU of a still session and
+# the frame rate of a scrolling terminal; see scripts/desktop-cost.sh.
+# Local only, never in CI, because CPU figures from a shared runner are
+# noise. The release build is the one measured, as the one an operator
+# runs. It runs in the devcontainer, as `client-cost` does, for that
+# image's Xvfb, PulseAudio and xterm, and offline with the checkout
+# read-only, since it writes only under the container's /tmp. The
+# script's own options go in DESKTOP_COST_ARGS:
+# `make desktop-cost DESKTOP_COST_ARGS="--geometry 1280x800"`.
+DESKTOP_COST_ARGS ?=
+desktop-cost: release ryll-headless
+	$(DOCKER_RUN_OFFLINE) \
+		-v "$(dir $(RYLL_BIN))":/build/ryll-bin:ro \
+		-e RYLL=/build/ryll-bin/ryll \
+		-e ANDRIS=/workspace/target/release/andris \
+		$(ANDRIS_IMAGE) \
+		scripts/desktop-cost.sh $(DESKTOP_COST_ARGS)
 
 # Build andris into a manylinux_2_28 wheel for ARCH, in target/wheels;
 # see scripts/build-andris-wheel.sh. It uses its own image, built on

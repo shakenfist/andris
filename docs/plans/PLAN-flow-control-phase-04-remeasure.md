@@ -532,6 +532,93 @@ cells, because the window is andris's rather than spice-server's 20 or
 rows. The display Mbit/s taken from `/metrics` is `nan` in the 150 ms
 cells. Neither is a failure of the run.
 
+**4c, the isolation run, 2026-12-16, 16:22:15 to 16:36:47 AEDT
+(UTC+1100).** Sixteen cases in 14 m 32 s; `timeout 2h` did not fire.
+The same eight cells and the same binary as 4b, helper display alone,
+with `ANDRIS_ARGS='--display-byte-budget 0'`. Results in
+`/srv/nobackups/claude-tmp/claude-1000/s/795910338709/scratchpad/step-4c/results`.
+The flag took effect on both checks the plan asked for: `host.txt:11`
+ends `(andris 0.2.0, commit 9e09301) args --display-byte-budget 0`,
+and `budget waits` is 0 with `budget_wait_ms` 0 in all sixteen
+sessions, against 1 to 12 waits a case in 4b. `window waits` is now
+non-zero in fourteen of the sixteen, which is the window moving from
+4 to 20 and the ceiling to 41. No marker of any kind, every case 80
+samples, no survivors.
+
+The budget on is run A, 4b's helper figures; the budget off is run B.
+Pooled p50 in milliseconds, both recomputed by the management session
+from the raw `keydraw.csv` files:
+
+| Cell | budget on | budget off | difference |
+|---|---|---|---|
+| 20 ms / 50 Mbit busy | 42.5 | 41.8 | on +0.7 |
+| 20 ms / 50 Mbit heavy | 43.7 | 40.9 | on +2.8 |
+| 80 ms / 10 Mbit busy | 106.4 | 105.4 | on +1.0 |
+| 80 ms / 10 Mbit heavy | 105.9 | 103.8 | on +2.1 |
+| 80 ms / 5 Mbit busy | 108.5 | 110.7 | on -2.2 |
+| 80 ms / 5 Mbit heavy | 104.3 | 108.2 | on -3.9 |
+| 150 ms / 2 Mbit busy | 192.2 | 193.0 | on -0.8 |
+| 150 ms / 2 Mbit heavy | 194.9 | 193.1 | on +1.8 |
+
+**Decision 6's first branch is taken: the flag goes and the budget
+becomes unconditional.** Every difference is inside 10% or 5 ms,
+whichever is larger, so the budget on is no worse than the budget off
+in every cell. The largest is 3.9 ms, in the budget's favour, and the
+rig's own repeat-to-repeat spread in this run reaches 8.6 ms, so none
+of these differences is a figure the rig can resolve. Step 4g removes
+`--display-byte-budget`.
+
+**Decision 4's third run is not scheduled, and that reading needs
+stating.** Taken literally, decision 4 schedules a run at `22c9f8d`
+if the budget off is "better than the budget on in any criterion
+cell", and it is nominally better in two of the five, by 2.1 ms and
+1.8 ms. Both are a third of decision 6's 5 ms floor and a quarter of
+this run's own repeat spread. The two decisions were written to work
+together -- decision 6 defines "no worse" precisely because a bare
+comparison would flag noise -- so "better" is read through that
+threshold rather than as any arithmetic difference, and no criterion
+cell is better with the budget off at a resolution this rig can
+distinguish. A reviewer may fairly say decision 4 should have said so
+itself. Three corners of the 2x2 are covered; the fourth is not, and
+the reason is now that the comparison does not turn on it.
+
+**The byte budget is invisible in the keypress median and large in
+the backlog, which is the result worth keeping.** A reader of the
+table above alone would conclude phase 2 bought nothing. The display
+channel's own counters say otherwise: at the three heavy slow cells
+the ack lag is five to six times worse with the budget off -- 2646 ms
+against 442 ms at 150 ms / 2 Mbit heavy, 852 ms against 173 ms at
+80 ms / 5 Mbit heavy, 511 ms against 97 ms at 80 ms / 10 Mbit heavy --
+and the worst keypress follows it: 2940 ms and 2715 ms against 658 ms
+and 624 ms at 150 ms / 2 Mbit heavy, in both repeats, and roughly
+double at 80 ms / 5 Mbit heavy. The p95 at 80 ms / 5 Mbit heavy is
+180 ms against 123 ms.
+
+So phase 2 bounds the backlog, as it was built to, and phase 3 is
+what moves the median: with the budget off and heat counting still in
+place the helper is still at 193 ms on the slowest cell, where in
+October it did not draw at all. The two compose rather than overlap,
+and the reason the budget does not show in the median is that the
+stream the heat map starts carries the common case before the budget
+has anything to bound. That is the attribution decision 2 said this
+run would buy, and it is the opposite of what the medians alone
+suggest.
+
+**A tail at 150 ms / 2 Mbit heavy, reproducible across both
+repeats.** The worst sample is 2.9 s and 2.7 s against a 193 ms p50,
+with 8.0 s of accumulated window wait and 2.6 s of ack lag. It is the
+budget-off configuration doing what phase 2 predicted an unbounded
+message window would do on a starved link, so it is evidence for the
+budget rather than an anomaly needing its own explanation. It does
+not appear with the budget on, where the same cell's worst sample is
+658 ms.
+
+`server drops` falls with the budget off, from 147 to 88 at 150 ms /
+2 Mbit heavy and from 47 to 0 at 80 ms / 5 Mbit heavy, which is the
+same fact from the other side: with no byte budget the stream is
+allowed to hand frames to a channel that then holds them, instead of
+dropping them and staying current. Fewer drops, worse latency.
+
 ## Back brief
 
 Questions for Mikal before any step runs:

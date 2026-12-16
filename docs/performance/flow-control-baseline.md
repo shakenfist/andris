@@ -648,9 +648,9 @@ prevent the stream, and the absence of a stream keeps the sends spaced.
 
 ### The verdict against the byte budget's gate
 
-The byte budget's design committed, before these figures were known, to
-building a byte budget only if the slow cell showed window waits over
-10% of wall-clock session time, or a mean wait per episode above 33 ms.
+The commitment, made before these figures were known, was to build a
+byte budget only if the slow cell showed window waits over 10% of
+wall-clock session time, or a mean wait per episode above 33 ms.
 Measured: **92.8% and 4414 ms**. Both limbs are met, by factors of nine
 and of a hundred and thirty, so the gate opens and the budget gets
 built.
@@ -709,7 +709,7 @@ else there is as before.
 |---|---|
 | Date | 2026-12-14, 12:20 to 12:28 AEDT |
 | Host kernel | 6.12.121+deb13-amd64 (the table above says 6.12.118) |
-| andris | `5b56837` (`flow-control-phase-03-heat`), built by `build-andris.sh` from the primary clone with `ANDRIS_REF=5b56837`; the clone's `git rev-parse --short HEAD` reported `5b56837` and the binary reports `andris 0.2.0`. It carries the byte budget (`4a5489e`) as well as the heat change's change; the 2026-12-13 re-measurement's `22c9f8d` had neither |
+| andris | `5b56837` (`flow-control-phase-03-heat`), built by `build-andris.sh` from the primary clone with `ANDRIS_REF=5b56837`; the clone's `git rev-parse --short HEAD` reported `5b56837` and the binary reports `andris 0.2.0`. It carries the byte budget (`4a5489e`) as well as the heat change itself; the 2026-12-13 re-measurement's `22c9f8d` had neither |
 | kerbside, ryll, kerbside-proxy, qemu, guest, mock control plane | as in the table above; the guest, ryll, venv and proxy binaries were the ones the 2026-12-13 re-measurement built |
 
 The invocation mirrors the one on this page, with only the profile and
@@ -775,13 +775,13 @@ The display went from 758 jpeg draws to about 55 lz4 draws, a few jpeg
 draws and a video stream of about 1230 frames, and the mean display
 message dropped from 54.5 KiB to 2.8 KiB.
 
-**This run cannot separate the heat change from the byte budget.** The binary has both,
-and no run isolated either: the only earlier figures for this cell are
-from before the budget existed. What is established is the combination.
-Whether the budget alone would have started a stream is untested, and
-the budget's own design does not obviously cause one, since it paces
-bytes and says nothing about how a tile's heat is counted; but that is
-reasoning, not measurement.
+**This run cannot separate the heat change from the byte budget.** The
+binary has both, and no run isolated either: the only earlier figures
+for this cell are from before the budget existed. What is established
+is the combination. Whether the budget alone would have started a
+stream is untested, and the budget's own design does not obviously
+cause one, since it paces bytes and says nothing about how a tile's
+heat is counted; but that is reasoning, not measurement.
 
 **Server drops are no longer zero.** 7 and 17 drops are the stream's rate
 backoff, which exists only where a stream does. The stream target was

@@ -13,6 +13,14 @@
 //! session when it ends. Nothing is logged for an interval in which no
 //! frame was sent ([`StatsSnapshot::has_frames`]).
 //!
+//! Every counter here except the scrub's and the compared-area pair, and
+//! none of the timings or gauges, is also a process-wide one, in
+//! [`metrics`](super::metrics): each such method increments both, so
+//! what a session records is what the `/metrics` endpoint serves,
+//! summed over every session the process has had. docs/running.md's
+//! "Three of the summary's figures are deliberately absent" paragraph
+//! says why those are left out.
+//!
 //! Video streams have counters of their own, not a slot among the draw
 //! encodings: a stream frame is not a `DRAW_COPY`, has no image type,
 //! and is not refreshed losslessly, and what matters about it (how many
@@ -31,6 +39,7 @@ use std::time::Duration;
 
 use shakenfist_spice_protocol::ChannelType;
 
+use super::metrics;
 use super::process;
 use super::updates::Encoding;
 
@@ -45,15 +54,15 @@ const RELAXED: Ordering = Ordering::Relaxed;
 /// [`Encoding`] does not compile until it has a slot, and
 /// [`Stats::snapshot`] destructures the counters by this length, so
 /// giving it one means naming it there too.
-const ENCODINGS: usize = 3;
+pub(super) const ENCODINGS: usize = 3;
 
 /// How many per-channel byte counters there are: one for each channel
 /// type andris serves.
-const CHANNELS: usize = 5;
+pub(super) const CHANNELS: usize = 5;
 
 /// The slot of `encoding` in the per-encoding counters, below
 /// [`ENCODINGS`].
-const fn encoding_slot(encoding: Encoding) -> usize {
+pub(super) const fn encoding_slot(encoding: Encoding) -> usize {
     match encoding {
         Encoding::Lz4 => 0,
         Encoding::Bitmap => 1,
@@ -63,7 +72,7 @@ const fn encoding_slot(encoding: Encoding) -> usize {
 
 /// The slot of `channel` in the per-channel byte counters, below
 /// [`CHANNELS`], if andris serves it.
-const fn channel_slot(channel: ChannelType) -> Option<usize> {
+pub(super) const fn channel_slot(channel: ChannelType) -> Option<usize> {
     match channel {
         ChannelType::Main => Some(0),
         ChannelType::Display => Some(1),
@@ -239,6 +248,7 @@ impl Stats {
             &self.frames
         };
         counter.fetch_add(1, RELAXED);
+        metrics::frame_sent(refresh);
     }
 
     /// Count one `DRAW_COPY` of `encoding` whose body was `bytes` long.
@@ -246,6 +256,7 @@ impl Stats {
         let slot = encoding_slot(encoding);
         self.draws[slot].fetch_add(1, RELAXED);
         self.draw_bytes[slot].fetch_add(bytes, RELAXED);
+        metrics::draw_sent(encoding, bytes);
     }
 
     /// Count `bytes` written to a `channel` channel. Types andris does
@@ -254,6 +265,7 @@ impl Stats {
         if let Some(slot) = channel_slot(channel) {
             self.channel_bytes[slot].fetch_add(bytes, RELAXED);
         }
+        metrics::bytes_sent(channel, bytes);
     }
 
     /// Record the time one capture took.
@@ -325,18 +337,21 @@ impl Stats {
     pub fn stream_created(&self, target_bps: u32) {
         self.streams_created.fetch_add(1, RELAXED);
         self.stream_target(target_bps);
+        metrics::stream_created();
     }
 
     /// Count a video stream ended. No stream is live afterwards.
     pub fn stream_destroyed(&self) {
         self.streams_destroyed.fetch_add(1, RELAXED);
         self.stream_target(0);
+        metrics::stream_destroyed();
     }
 
     /// Count one `STREAM_DATA` whose frame was `bytes` long.
     pub fn stream_frame_sent(&self, bytes: u64) {
         self.stream_frames.fetch_add(1, RELAXED);
         self.stream_bytes.fetch_add(bytes, RELAXED);
+        metrics::stream_frame_sent(bytes);
     }
 
     /// Record the time capturing a stream's frame into the shadow and
@@ -348,6 +363,7 @@ impl Stats {
     /// Count a stream frame not captured because the ack window was full.
     pub fn stream_server_drop(&self) {
         self.stream_server_drops.fetch_add(1, RELAXED);
+        metrics::stream_server_drop();
     }
 
     /// Record the live stream's target bitrate, or 0 for none.
@@ -358,6 +374,7 @@ impl Stats {
     /// Count one playback `DATA` sent.
     pub fn audio_frame_sent(&self) {
         self.audio_frames.fetch_add(1, RELAXED);
+        metrics::audio_frame_sent();
     }
 
     /// Record the time encoding one audio frame as Opus took.
@@ -369,16 +386,19 @@ impl Stats {
     /// channel had not taken them in time.
     pub fn audio_dropped(&self, frames: u64) {
         saturating_add(&self.audio_drops, frames);
+        metrics::audio_dropped(frames);
     }
 
     /// Count a playback `START`.
     pub fn audio_started(&self) {
         self.audio_starts.fetch_add(1, RELAXED);
+        metrics::audio_started();
     }
 
     /// Count a playback `STOP`.
     pub fn audio_stopped(&self) {
         self.audio_stops.fetch_add(1, RELAXED);
+        metrics::audio_stopped();
     }
 
     /// Read every metric. The reads are independent, so a snapshot taken
@@ -760,9 +780,11 @@ mod tests {
     ];
 
     /// The fields it deliberately leaves out: the per-encoding and
-    /// per-channel byte counters, which the Prometheus metrics carry.
-    /// The summary gives the display and playback bytes as rates, and
-    /// six more numbers would not earn their width.
+    /// per-channel byte counters, which `andris_draw_bytes_total` and
+    /// `andris_channel_bytes_total` carry for the process as a whole,
+    /// on the `/metrics` endpoint `--metrics-address` opens. The
+    /// summary gives the display and playback bytes as rates, and six
+    /// more numbers would not earn their width.
     const LEFT_OUT: &[&str] = &[
         "lz4_bytes",
         "bitmap_bytes",

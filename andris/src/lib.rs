@@ -343,6 +343,7 @@ fn server_options(config: Config) -> ServerOptions {
         timeouts: HandshakeTimeouts::default(),
         max_clients: config.max_clients,
         client_timeout: config.client_timeout,
+        metrics: config.metrics,
     }
 }
 
@@ -584,6 +585,7 @@ mod tests {
             client_timeout: Some(Duration::from_secs(45)),
             audio: AudioConfig::Off,
             clipboard: ClipboardConfig::Off,
+            metrics: Some("127.0.0.1:9187".parse().unwrap()),
         };
 
         let options = server_options(config);
@@ -606,6 +608,11 @@ mod tests {
         assert_eq!(
             options.display.byte_budget, DEFAULT_DISPLAY_BYTE_BUDGET,
             "the display channel's byte budget is not configurable"
+        );
+        assert_eq!(
+            options.metrics,
+            Some("127.0.0.1:9187".parse().unwrap()),
+            "the metrics address did not reach the server"
         );
     }
 

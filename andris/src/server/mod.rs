@@ -52,6 +52,7 @@ pub mod inputs;
 pub mod keymap;
 pub mod link;
 pub mod main_channel;
+pub mod metrics;
 pub mod opcodes;
 pub mod playback;
 pub mod process;
@@ -166,6 +167,11 @@ pub struct ServerOptions {
     /// deadline, so that a silent client keeps its session for as long
     /// as its connections last.
     pub client_timeout: Option<Duration>,
+    /// Where to serve Prometheus metrics, or `None` to serve none. It
+    /// is a listener of its own rather than a path on a SPICE port:
+    /// the exposition is unauthenticated, so it is bound where only a
+    /// scraper reaches it.
+    pub metrics: Option<SocketAddr>,
 }
 
 /// Lets an event that a peer can repeat at will be logged at most once
@@ -346,6 +352,7 @@ enum ListenerKind {
 pub struct Server {
     plain: TcpListener,
     tls: Option<(TcpListener, TlsAcceptor)>,
+    metrics: Option<TcpListener>,
     shared: Arc<Shared>,
 }
 
@@ -364,9 +371,14 @@ impl Server {
             }
             None => None,
         };
+        let metrics = match options.metrics {
+            Some(addr) => Some(metrics::bind(addr).await?),
+            None => None,
+        };
         Ok(Self {
             plain,
             tls,
+            metrics,
             shared: Arc::new(Shared {
                 ticket: options.ticket,
                 platform,
@@ -415,6 +427,20 @@ impl Server {
         } else {
             info!(addr = %plain_addr, "plain listener ready");
         }
+        // Not counted among `tasks`: a scrape holds no session and
+        // nothing waits for it, so the metrics listener is cancelled
+        // with the runtime rather than drained with the SPICE ones.
+        let metrics_addr = match self.metrics {
+            Some(listener) => {
+                let addr = listener
+                    .local_addr()
+                    .context("the metrics listener has no address")?;
+                tokio::spawn(metrics::serve(listener, self.shared.registry.clone()));
+                info!(%addr, "metrics listener ready");
+                Some(addr)
+            }
+            None => None,
+        };
         tokio::spawn(accept_loop(
             self.plain,
             plain_kind,
@@ -424,6 +450,7 @@ impl Server {
         Ok(ServerHandle {
             plain_addr,
             tls_addr,
+            metrics_addr,
             shared: self.shared,
             tasks,
         })
@@ -434,6 +461,7 @@ impl Server {
 pub struct ServerHandle {
     plain_addr: SocketAddr,
     tls_addr: Option<SocketAddr>,
+    metrics_addr: Option<SocketAddr>,
     shared: Arc<Shared>,
     /// Closes once every accept and connection task has ended.
     tasks: mpsc::Receiver<()>,
@@ -448,6 +476,11 @@ impl ServerHandle {
     /// The TLS listener's address, if there is one.
     pub fn tls_addr(&self) -> Option<SocketAddr> {
         self.tls_addr
+    }
+
+    /// The metrics listener's address, if there is one.
+    pub fn metrics_addr(&self) -> Option<SocketAddr> {
+        self.metrics_addr
     }
 
     /// The id of the only session, if a client is connected. Panics if

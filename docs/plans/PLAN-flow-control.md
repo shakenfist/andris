@@ -881,13 +881,15 @@ measurement was the deliverable.
   whether its verdict is reliable enough to decide what reaches the
   client.
 
-- **`stats.rs`'s dangling Prometheus comment.** `stats.rs:738`
-  says the per-channel byte counters it leaves out of the summary
-  are carried "by the Prometheus metrics". There is no Prometheus
-  code and no `/metrics` endpoint in `andris/src`. Phase 2's
-  survey found it and filed it as #172 rather than fixing it,
-  since the budget reads its bytes from the ack window and not
-  from the counters.
+- **`stats.rs`'s dangling Prometheus comment.** Done, outside this
+  plan. Phase 2's survey found the comment claiming the summary's
+  per-channel byte counters were "carried by the Prometheus
+  metrics" when andris had none, and filed it as #172 rather than
+  fixing it, since the budget reads its bytes from the ack window
+  and not from the counters. #172 was closed by giving andris the
+  metrics rather than by correcting the comment:
+  `--metrics-address` now serves them, and
+  [docs/running.md](../running.md) lists them.
 - **#157, the JPEG fringe, was fixed while this plan ran, and two
   pages still say it was not.** It was a sibling of these two from
   the same umbrella (#62) and genuinely separate: it was about the

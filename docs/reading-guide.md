@@ -306,6 +306,19 @@ Mostly bookkeeping. Look at how the compiler keeps it complete:
 until it is handled. `Reporter` produces the interval line that
 `docs/running.md` explains field by field.
 
+### `andris/src/server/metrics.rs`
+
+The process-wide Prometheus counters and the `/metrics` endpoint. Look
+at `Metrics`: every metric is a field of one struct behind a single
+`LazyLock`, so touching any of them registers all of them and the
+exposition carries every series from the first scrape rather than only
+the ones something has incremented. Look at why these are the
+process's and not a sum over live sessions: a session's totals leave
+with it, so summing would make every counter fall when a session ends,
+which a scraper reads as a restart. `encoding_slot()` and
+`channel_slot()` match without a wildcard, as `stats.rs`'s own do, so a
+new encoding or channel needs a label here before it compiles.
+
 ## Simple channels
 
 Two channels that are small enough to read whole, and the scancode

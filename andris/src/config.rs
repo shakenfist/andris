@@ -151,6 +151,18 @@ pub struct Args {
     #[arg(long, value_name = "ADDR:PORT")]
     pub tls_listen: Option<SocketAddr>,
 
+    /// Serve Prometheus metrics on this address. Off when it is not
+    /// given. It must be a loopback address unless
+    /// `--metrics-allow-remote` says otherwise.
+    #[arg(long, value_name = "ADDR:PORT")]
+    pub metrics_address: Option<SocketAddr>,
+
+    /// Allow `--metrics-address` to bind an address other than
+    /// loopback. The exposition is unauthenticated, so this says the
+    /// network it binds is one where only a scraper can reach it.
+    #[arg(long, requires = "metrics_address")]
+    pub metrics_allow_remote: bool,
+
     /// The TLS certificate chain, as PEM.
     #[arg(long, value_name = "PATH")]
     pub tls_cert: Option<PathBuf>,
@@ -369,6 +381,8 @@ pub struct Config {
     pub audio: AudioConfig,
     /// What of the desktop's clipboard to share with clients.
     pub clipboard: ClipboardConfig,
+    /// Where to serve Prometheus metrics, or `None` for not at all.
+    pub metrics: Option<SocketAddr>,
 }
 
 impl Args {
@@ -379,6 +393,7 @@ impl Args {
     /// (exit status 2), which a supervisor does not retry.
     pub fn validate(self) -> Result<Config> {
         let clipboard = self.clipboard()?;
+        let metrics = self.metrics()?;
         let tls = match (self.tls_listen, self.tls_cert, self.tls_key) {
             (Some(listen), Some(cert), Some(key)) => Some(TlsOptions {
                 listen,
@@ -489,7 +504,33 @@ impl Args {
                 .then(|| Duration::from_secs(self.client_timeout)),
             audio,
             clipboard,
+            metrics,
         })
+    }
+
+    /// Where to serve metrics, if anywhere, refusing an address only a
+    /// network can reach unless `--metrics-allow-remote` says that one
+    /// should.
+    ///
+    /// Unlike `--listen`, there is no TLS option that could make a
+    /// remote bind safe: the exposition is served to whoever asks. It
+    /// names no secret, but it says how many clients hold the desktop
+    /// and how much andris is sending them.
+    fn metrics(&self) -> Result<Option<SocketAddr>> {
+        let Some(addr) = self.metrics_address else {
+            return Ok(None);
+        };
+        // Canonicalised first, as `peer_key` does: an IPv4-mapped
+        // IPv6 address such as ::ffff:127.0.0.1 reaches loopback and
+        // only `to_canonical` sees that it does.
+        if !addr.ip().to_canonical().is_loopback() && !self.metrics_allow_remote {
+            bail!(
+                "--metrics-address {addr} is not a loopback address, and the metrics are served \
+                 unauthenticated to whoever reaches them: bind 127.0.0.1 or ::1, or pass \
+                 --metrics-allow-remote if only a scraper can reach {addr}",
+            );
+        }
+        Ok(Some(addr))
     }
 
     /// What of the clipboard to share, refusing `--share-clipboard-secrets`
@@ -755,6 +796,82 @@ mod tests {
                 "{message}"
             );
         }
+    }
+
+    /// The exposition names no secret, but it says how many clients
+    /// hold the desktop and how much andris is sending them, to anyone
+    /// who can reach it. A remote bind is therefore asked for
+    /// explicitly rather than reached by default.
+    #[test]
+    fn a_remote_metrics_address_must_be_asked_for() {
+        let ticket = ticket_file(b"secret", 0o600);
+        let message = error(parse(&ticket, &["--metrics-address", "0.0.0.0:9187"]));
+        assert!(
+            message.contains("--metrics-address 0.0.0.0:9187"),
+            "{message}"
+        );
+        assert!(message.contains("--metrics-allow-remote"), "{message}");
+
+        for allowed in ["127.0.0.1:9187", "[::1]:9187", "[::ffff:127.0.0.1]:9187"] {
+            assert!(
+                parse(&ticket, &["--metrics-address", allowed])
+                    .validate()
+                    .is_ok(),
+                "{allowed} reaches loopback and was refused"
+            );
+        }
+        for refused in ["0.0.0.0:9187", "[::]:9187", "10.0.0.5:9187"] {
+            let message = error(parse(&ticket, &["--metrics-address", refused]));
+            assert!(message.contains("--metrics-allow-remote"), "{message}");
+        }
+        assert!(
+            parse(
+                &ticket,
+                &[
+                    "--metrics-address",
+                    "0.0.0.0:9187",
+                    "--metrics-allow-remote"
+                ],
+            )
+            .validate()
+            .is_ok()
+        );
+    }
+
+    /// A permission with nothing to apply to is a mistyped address
+    /// option, which clap refuses rather than starting without metrics.
+    #[test]
+    fn allowing_remote_metrics_needs_an_address() {
+        let ticket = ticket_file(b"secret", 0o600);
+        let path = ticket.path().to_str().unwrap();
+        let refused = Args::try_parse_from([
+            "andris",
+            "--ticket-file",
+            path,
+            "--platform",
+            "synthetic",
+            "--metrics-allow-remote",
+        ]);
+        assert!(refused.is_err());
+    }
+
+    /// Andris serves no metrics unless an address asks for them, so a
+    /// desktop that was never told to opens no second port.
+    #[test]
+    fn metrics_are_off_without_an_address() {
+        let ticket = ticket_file(b"secret", 0o600);
+        let config = parse(&ticket, &[])
+            .validate()
+            .expect("the defaults validate");
+        assert_eq!(config.metrics, None);
+
+        let config = parse(&ticket, &["--metrics-address", "127.0.0.1:9187"])
+            .validate()
+            .expect("a loopback address validates");
+        assert_eq!(
+            config.metrics,
+            Some("127.0.0.1:9187".parse().expect("a valid address"))
+        );
     }
 
     #[test]

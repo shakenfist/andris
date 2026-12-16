@@ -4,18 +4,17 @@
 # directory separators. An empty include list would mean all tracked
 # files.
 #
-# The include list is explicit paths first, then globs. The explicit
-# paths are the files docs/reading-guide.md describes, in the order it
-# describes them, and `order = 'listed'` makes `next` offer files in
-# include order. The globs after them catch everything a person wrote
-# that the guide does not name: a file added later lands under a glob
-# at the end of the queue, so scope stays complete, and a renamed file
-# falls to the same globs, so a stale explicit path costs only its
-# position. A file the glob list cannot catch, having no extension,
-# needs an entry of its own; it goes after the globs rather than in the
-# explicit list, so that it queues where a glob would have put it
-# instead of among the reading guide's files.
-# Keep the explicit paths in step with the guide's headings.
+# The include list is explicit paths first, then globs, and
+# `order = 'listed'` makes `next` offer files in include order. The
+# explicit paths are the top-level documents and the build and packaging
+# files. Source and tests are reached by glob: '*' crosses '/', and the
+# first pattern that matches a file fixes its position, so one pattern
+# per tree is all that can matter and `next` offers those files in path
+# order rather than in the order docs/reading-guide.md describes them. A
+# file added later lands under a glob, so scope stays complete. A file
+# the glob list cannot catch, having no extension, needs an entry of its
+# own; it goes after the globs so that it queues where a glob would have
+# put it.
 #
 # Rust, shell and Python are the executable artifacts, tests included:
 # much of andris's behaviour is pinned only by its tests, and
@@ -64,10 +63,7 @@
 #   keycode files, the third by scripts/gen-qemu-qnums.py from
 #   keycodemapdb -- so a review mark on one would attest to the
 #   generator's output rather than to anything a human wrote. The
-#   generators are in scope. qnums.rs is also why the guide names seven
-#   of the qemu backend's eight files and this list follows it: the
-#   eighth is generated, and the guide says so where it describes
-#   input.rs.
+#   generators are in scope.
 order = 'listed'
 include = [
     'README.md',
@@ -78,14 +74,6 @@ include = [
     'docs/own-session.md',
     'docs/reading-guide.md',
     'andris/src/*.rs',
-    'andris/src/server/*.rs',
-    'andris/src/server/updates/*.rs',
-    'andris/src/platform/*.rs',
-    'andris/src/platform/synthetic/*.rs',
-    'andris/src/platform/x11/*.rs',
-    'andris/src/platform/pulse/*.rs',
-    'andris/src/platform/qemu/*.rs',
-    'andris/tests/support/*.rs',
     'andris/tests/*.rs',
     'Cargo.toml',
     'andris/Cargo.toml',
@@ -125,6 +113,8 @@ exclude = [
     '*Cargo.lock',
     'LICENSE',
     '.github/exported-config/*',
+    'andris/src/platform/x11/evdev_names.rs',
+    'andris/src/platform/qemu/qnums.rs',
     'andris/src/platform/x11/testdata/*.names',
     'tools/source-size-baseline',
     'tools/comment-block-baseline',

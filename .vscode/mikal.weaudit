@@ -93,10 +93,6 @@
       "author": "mikal"
     },
     {
-      "path": "andris/src/platform/qemu/qnums.rs",
-      "author": "mikal"
-    },
-    {
       "path": "andris/src/platform/qemu/shm.rs",
       "author": "mikal"
     },
@@ -142,10 +138,6 @@
     },
     {
       "path": "andris/src/platform/x11/damage.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "andris/src/platform/x11/evdev_names.rs",
       "author": "mikal"
     },
     {

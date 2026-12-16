@@ -73,10 +73,6 @@
       "sha": "1c79afcf0723b5e70bda302824031bdc3b9354c5",
       "date": "2026-12-14"
     },
-    "andris/src/platform/qemu/qnums.rs": {
-      "sha": "5f359480253ad46c0f977803948719760264da6d",
-      "date": "2026-12-14"
-    },
     "andris/src/platform/qemu/shm.rs": {
       "sha": "385e45c0b2cc2ce8a3ee26657bc143b8d841e60c",
       "date": "2026-12-14"
@@ -119,10 +115,6 @@
     },
     "andris/src/platform/x11/damage.rs": {
       "sha": "e363cf7ff86db7fb2afafe4158f0e5f3120b4e09",
-      "date": "2026-12-14"
-    },
-    "andris/src/platform/x11/evdev_names.rs": {
-      "sha": "5d1aabba323ca9d2661ec5b0f18fe2ef7a6f448f",
       "date": "2026-12-14"
     },
     "andris/src/platform/x11/input.rs": {

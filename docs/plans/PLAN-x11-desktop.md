@@ -819,8 +819,10 @@ not have.
 #13 is closed, on #122, which covers T1, T2 and T3 and six of the
 issue's own seven cases. The seventh -- clipboard text that is not
 valid UTF-8, which andris repairs rather than refuses
-(`platform/x11/clipboard.rs:253-258`) -- went untested and untracked
-when the issue closed. #15 stays open and
+(`platform/x11/clipboard.rs:253-258`) -- was tracked by nothing once
+the issue closed, and was tested only on the `utf8_string` path, by a
+single stray byte in `properties_decode_by_type`. Phase 13 covered the
+`text_plain` path and truncated sequences as well. #15 stays open and
 carries no numbered finding of its own -- the audit refined it with
 the named follow/serve seam, and `platform/x11/clipboard.rs` is still
 1,362 lines. One finding was resolved by judgement rather than by

@@ -361,8 +361,18 @@ that is not valid UTF-8 untested". **#13 was closed COMPLETED on
 2026-11-30.** The behaviour exists and is documented -- "UTF-8 that
 does not decode is repaired, not refused"
 (`andris/src/platform/x11/clipboard.rs:253`), implemented with
-`from_utf8_lossy` at `:258` -- and nothing tests it. The only
-utf8-named test in the file (`:1347`) is about target preference.
+`from_utf8_lossy` at `:258`.
+
+**Corrected 2026-12-17, at step 13i.** This decision said nothing
+tested that behaviour, having looked only at the file's utf8-named
+test (`:1347`, which is about target preference). It missed
+`properties_decode_by_type`, which already asserted
+`decode(&atoms, 303, b"bad \xff")` repairs to `Some("bad \u{fffd}")`.
+So the `utf8_string` path was covered and the gap was narrower than
+this decision claimed: what nothing covered was the `text_plain` path
+and a truncated multi-byte sequence on either. The test is still worth
+having for those, but the case for it is coverage of two untested
+paths rather than of an untested behaviour.
 
 So one of the 32 push-audit findings has an untested case, tracked by
 nothing. A plan cannot go `Complete` while asserting that gap is held

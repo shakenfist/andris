@@ -1376,6 +1376,15 @@ mod tests {
     }
 
     #[test]
+    fn invalid_utf8_is_repaired_for_both_text_types() {
+        let atoms = atoms();
+        for type_ in [atoms.utf8_string, atoms.text_plain] {
+            let got = decode(&atoms, type_, b"a\xffb\xc3\xa9\xe4\xb8");
+            assert_eq!(got.as_deref(), Some("a\u{fffd}bé\u{fffd}"), "type {type_}");
+        }
+    }
+
+    #[test]
     fn atoms_are_read_only_from_32_bit_properties() {
         let bytes: Vec<u8> = [301u32, 303].iter().flat_map(|a| a.to_ne_bytes()).collect();
         assert_eq!(atoms_in(32, &bytes), vec![301, 303]);

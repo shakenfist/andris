@@ -865,6 +865,9 @@ DISPLAYS="helper:qemu-system-x86_64:helper:$GUEST" \
 timeout 2h tools/shaped-link/run-matrix.sh
 ```
 
+`--display-byte-budget` no longer exists; it was removed in this change,
+so this invocation runs only against `9e09301` or earlier.
+
 Forty-eight cases took 1 h 01 m and sixteen took 14 m 32 s; neither
 `timeout` fired. The estimate for the first was two and a half hours,
 and it was wrong by an hour and a half because it priced three displays

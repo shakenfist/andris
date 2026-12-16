@@ -199,7 +199,8 @@ pub struct DisplayOptions {
     /// (`--jpeg-quality 0`).
     pub jpeg_quality: Option<JpegQuality>,
     /// The bytes a frame may add to what the client has not yet
-    /// acknowledged before it waits.
+    /// acknowledged before it waits. There is no value that turns the
+    /// budget off; 0 would hold every frame for which an `ACK` is owed.
     pub byte_budget: u64,
 }
 

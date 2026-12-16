@@ -365,7 +365,12 @@ document that lives in kerbside. Phase plans are written with
 | 2. Pace on bytes, not messages | PLAN-flow-control-phase-02-pacing.md | Complete | 14305a2 |
 | 3. Heat from what the platform delivers | PLAN-flow-control-phase-03-heat.md | Complete | 545ace9 |
 | 4. Re-measure, and the spike's verdict | [PLAN-flow-control-phase-04-remeasure.md](PLAN-flow-control-phase-04-remeasure.md) | Complete | 7f30aa7 (#179), kerbside ea97a9f (#830) |
-| 5. Push audit | [PLAN-flow-control-phase-05-push-audit.md](PLAN-flow-control-phase-05-push-audit.md) | In progress | |
+| 5. Push audit | [PLAN-flow-control-phase-05-push-audit.md](PLAN-flow-control-phase-05-push-audit.md) | Complete | |
+
+The push audit records no `Merged` cell: it closes itself out in its
+own pull request, there being no later phase to do it. The plan
+itself is not `Complete` while the findings it raised are open; they
+land in a pull request of their own, which is what marks it.
 
 ### Phase 1: A baseline on the shaped link
 
@@ -780,6 +785,34 @@ because the following statements will be true:
   `logging::message_names`, so kerbside will accept it.
 * No code was translated from x11spice or spice-server.
 
+**Verdicts, recorded by the push audit on 2026-12-17.** Each was
+checked against the tree rather than against the phase reports that
+claimed it. Phase 4 reported these in its own session but never wrote
+a mark into this plan, which its definition of done had asked for and
+which is why the marks arrive here instead.
+
+| Criterion | Verdict | Evidence |
+|-----------|---------|----------|
+| pre-commit passes | Met | Wave 1, fourteen hooks, no failures or skips |
+| `make lint` and `make test` pass, cargo in Docker | Met | Wave 1, lint clean for the default build and the qemu feature; both test runs 18 ok suites, no failures, 832 tests under the feature |
+| Pacing denominated in bytes | Met | A 256 KiB budget on the display channel, where the cursor channel is still paced by message count alone -- which is the criterion's "no longer the same share", and has a test of its own |
+| Stream detection independent of send rate, proven by a test | Met | `changes_at_thirty_hertz_with_verdicts_at_four_hertz_stream` in the heat map, with a lossless negative control, plus an end-to-end test of a video streaming while frames go out slower than it changes |
+| The heat map's module doc no longer claims a slow desktop never streams | Met | No such text survives in `andris/src` |
+| The spike's cells re-measured at a known commit, host and date, recorded in both repositories | Met | The 2026-12-16 section of the baseline page, and the December table in kerbside's spike |
+| The verdict recorded either way | Met | Go, in both repositories |
+| The control cells no worse, or the regression argued | Met | Three controls, each inside ten per cent or five milliseconds |
+| #155 and #156 closed from the pull requests that fixed them | Met | Both closed as completed |
+| Every message type andris sends is named in ryll's `logging::message_names` | Met, untouched | The plan added no message type, so the invariant was not re-proved so much as left intact; the test that asserts it is phase 3's |
+| No code translated from x11spice or spice-server | Met | No reviewer of the four code slices found translated code |
+
+The management review checklist above is satisfied on the same
+evidence, with one item answered by this phase rather than by a
+measurement phase: the X11 backend is exercised by the test suite on
+both of wave 1's runs, but the rig itself drives qemu, so the X11
+path has no shaped-link figure. The audit records that as a gap in
+coverage rather than as a passed check -- see the lane finding under
+*Items deferred from the push audit*.
+
 ### Documentation index maintenance
 
 This plan has a row in the *Master plans* table of
@@ -905,12 +938,129 @@ measurement was the deliverable.
   `quic-transport-bench.md` both found Cubic costly under loss.
   That is a host and kerbside question, not an andris one.
 
+### Items deferred from the push audit
+
+The audit ran on 2026-12-17 over the range recorded in the phase 5
+section; the findings and the triage behind them are in
+[PLAN-flow-control-phase-05-push-audit.md](PLAN-flow-control-phase-05-push-audit.md).
+Twelve findings stand against the plan. None is a defect a user would
+see, and the two serious ones are both documentation that a phase
+made false and no later phase revisited -- which is the failure a
+push audit exists to catch and which nothing in wave 1 could have
+found.
+
+**To fix, in the findings pull request.** Ten of the twelve, all
+small:
+
+- `ARCHITECTURE.md`'s stream path and the reading guide's heat-map
+  entry, which still describe heat as counted from the frames the
+  display channel sends. Phase 3 moved that to the rate the platform
+  delivers damage and edited `ARCHITECTURE.md` for the byte budget
+  while leaving the sentence it had just falsified. These two are the
+  serious ones, because the plan's own success criteria claim the
+  send-rate dependence is gone.
+- The pacing subsection in `docs/running.md`, which was added inside
+  *Options* ahead of paragraphs about signal handling, the desktop
+  going away and options being checked together, so that all of them
+  now read as part of pacing.
+- The baseline page, on two counts: its phase 4 invocations cannot be
+  reproduced -- session scratch paths the page itself says were
+  reaped, an undefined guest variable, and a build reference that
+  predates the budget -- and its phase 4 prose contradicts its own
+  tables about which displays drew on the slowest heavy cell.
+- The snapshot field documenting a budget that can be switched off,
+  a state phase 4 abolished, where the recorder's doc beside it was
+  corrected and this one was missed.
+- The qemu framebuffer comment saying a whole screen is counted as
+  change by its caller, which its caller contradicts by resizing the
+  hub instead.
+- The byte budget's prediction, which a lossless refresh never
+  updates because `refresh` sends its draws without going through the
+  frame path that assigns it.
+- A test comment still distinguishing the budget's gate from the
+  message ceiling's "without one", and two test helpers whose window
+  parameter every remaining caller passes the same value.
+- The pre-commit hook this plan added, missing from the page that
+  enumerates them.
+
+**Declined, with the reason.** Three surfaces the reviewers raised
+and this plan does not accept as findings. The byte budget is not a
+hard bound on the backlog, because up to three messages of any size
+precede it and the real bound is the budget plus three draws: that is
+deliberate, is what keeps a frame larger than the whole budget
+sendable, and is already #169. A client can inflate the window-wait
+total by withholding acknowledgements and then sending one, which
+makes the figure coarse but not untrue, and the counter's own
+documentation says so. The display loop's gate reads are a snapshot
+that a message sent between the read and the wait can stale, which
+self-heals because that message re-earns the window.
+
+**Split, because only half belongs to this plan.** The ack window
+retires a window on any acknowledgement once the generation is
+synced, without checking that a window was sent. That is deliberate
+and documented, and the accounting is sound throughout -- saturating,
+in step, never out of range. What this plan owns is the consequence
+for its own evidence: a client that over-acknowledges switches both
+gates off and makes `server_drops` read zero in precisely the case
+where the channel is outrunning it, and `server_drops` is the counter
+this plan offers as proof that the tail is bounded. Counting or
+logging an acknowledgement that arrives with less than a window
+outstanding is the fix, and it changes no behaviour.
+
+**Coverage gaps that need a lane rather than a test.** The budget
+gate has no unit test -- nothing names the three methods that
+implement it, and "dropped rather than queued" is asserted by counter
+only, by a test that loops over several holds to hedge a metric race
+its own comment admits. A boundary test with a small budget is cheap
+and is in the fix list above. The two platform gaps are not: real
+XDamage events starting a stream is testable but only on the Xvfb
+lane, and the qemu shared-memory path is not exercisable on CI at all
+as built, since the feature compiles without a guest or a qemu
+process. Both are recorded here rather than fixed.
+
+**Predates the plan, so an issue rather than a finding.** A display
+channel parked waiting for an acknowledgement is never reaped, so a
+client that answers main-channel pings while withholding display
+acknowledgements freezes its own display and holds a session slot
+indefinitely. The reaping machinery is outside the audited slices and
+the behaviour is unchanged from before phase 2.
+
+**Kerbside's share**, which lands in that repository rather than
+this one. The JPEG fringe is called open on two pages rather than
+the one phase 4 knew about; `docs/index.md` still describes the
+helper as not productised yet, against the revised verdict; the
+spike's opening still says it argues from two sources without
+re-measuring; its cost row still reads "Passes" on October's figures
+under a heading that says December; and the JPEG warm-up figure is
+cited to a page that does not contain it. Most consequentially,
+`dbus-helper-measurements.md` does mislead a reader arriving from the
+"go" verdict, stating its ack-window claim in the present tense and
+as a cause while naming the measured commit only in its procedure --
+which means phase 4's judgement that the page could be left alone,
+recorded as a definition-of-done item passing on judgement, was
+wrong.
+
 ### Bugs fixed during this work
 
-None yet. This plan is formed from #155 and #156, both filed from
-the #62 umbrella on 2026-12-10 and both verified against the code
-before this plan was written. #157 was verified at the same time
-and is recorded under *Future work* rather than adopted here.
+This plan is formed from #155 and #156, both filed from the #62
+umbrella on 2026-12-10 and both verified against the code before this
+plan was written. Both are closed, from the pull requests that fixed
+them: #155 by phase 3 and #156 by phase 2.
+
+Beyond those two, the plan fixed nothing that had been filed as a
+bug, and the push audit found nothing that a user would have seen as
+one. What it did fix without a bug number is the thing phase 3 was
+built to establish: a link too slow to stream could never start the
+stream that would relieve it, because heat was counted once per frame
+andris managed to send and every gap at four frames a second exceeds
+the two-hundred-millisecond ceiling. Phase 2's byte gate had made
+that worse before phase 3 made it moot. It was a design defect this
+plan identified, measured and removed rather than an issue anyone had
+raised, and the measurement is in `docs/performance/`.
+
+#157 was verified at the same time as the other two and recorded
+under *Future work* rather than adopted. It has since been fixed
+elsewhere; see that entry.
 
 ### Back brief
 

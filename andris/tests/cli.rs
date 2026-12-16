@@ -4,8 +4,9 @@
 // allow-unwrap-in-tests covers only #[test] functions themselves.
 #![allow(clippy::unwrap_used)]
 
+use std::io::Read;
 use std::io::{BufRead, BufReader, Write};
-use std::net::TcpListener;
+use std::net::{TcpListener, TcpStream};
 use std::ops::Range;
 use std::os::linux::net::SocketAddrExt;
 use std::os::unix::fs::PermissionsExt;
@@ -103,6 +104,186 @@ fn wait_for_exit(child: &mut Child, what: &str) -> std::process::ExitStatus {
 
 /// How long any one wait in these tests may take.
 const WAIT: Duration = Duration::from_secs(20);
+
+/// A port nothing is listening on. Bound and released, so the kernel
+/// chooses one that was free a moment ago; andris may still lose a race
+/// for it, which is why the test waits for the log line that says it
+/// bound rather than assuming it did.
+fn free_port() -> u16 {
+    TcpListener::bind("127.0.0.1:0")
+        .expect("a loopback port is free")
+        .local_addr()
+        .expect("the listener has an address")
+        .port()
+}
+
+/// Andris's stderr, line by line, on a thread of its own so that a line
+/// that never comes is a timeout rather than a blocked test.
+fn log_lines(child: &mut Child) -> mpsc::Receiver<String> {
+    let stderr = child.stderr.take().unwrap();
+    let (lines, logged) = mpsc::channel();
+    thread::spawn(move || {
+        for line in BufReader::new(stderr).lines() {
+            let Ok(line) = line else { return };
+            if lines.send(line).is_err() {
+                return;
+            }
+        }
+    });
+    logged
+}
+
+/// Wait for a logged line containing `what`, or kill `child` and fail.
+fn wait_for_line(child: &mut Child, logged: &mpsc::Receiver<String>, what: &str) -> String {
+    let deadline = Instant::now() + WAIT;
+    while Instant::now() < deadline {
+        if let Ok(line) = logged.recv_timeout(Duration::from_millis(100))
+            && line.contains(what)
+        {
+            return line;
+        }
+    }
+    let _ = child.kill();
+    panic!("andris logged no line containing {what:?} within {WAIT:?}");
+}
+
+/// `GET path` on andris's metrics endpoint, as a scraper would: the
+/// status line and the body.
+fn scrape(port: u16, path: &str) -> (String, String) {
+    let mut stream =
+        TcpStream::connect(("127.0.0.1", port)).expect("the metrics endpoint is listening");
+    write!(
+        stream,
+        "GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"
+    )
+    .expect("the request is written");
+    let mut response = String::new();
+    stream
+        .read_to_string(&mut response)
+        .expect("the response is read");
+    let (head, body) = response
+        .split_once("\r\n\r\n")
+        .expect("a header and a body");
+    (
+        head.lines().next().expect("a status line").to_string(),
+        body.to_string(),
+    )
+}
+
+/// `--metrics-address` opens a Prometheus endpoint on the running
+/// server, and every series is there from the first scrape with a value
+/// of zero, so a dashboard reading one before a client arrives gets a
+/// figure rather than nothing.
+///
+/// This drives the built binary, so it covers the whole path the unit
+/// tests in `server::metrics` do not: the option parsing, the checks in
+/// `Args::validate`, and the listener `Server::bind` opens.
+#[test]
+fn metrics_address_serves_an_endpoint_on_the_running_server() {
+    let ticket = ticket_file(b"a-ticket-for-metrics\n");
+    let (spice, metrics) = (free_port(), free_port());
+    let mut child = Command::new(env!("CARGO_BIN_EXE_andris"))
+        .args([
+            "--ticket-file",
+            ticket.path().to_str().unwrap(),
+            "--platform",
+            "synthetic",
+            "--listen",
+            &format!("127.0.0.1:{spice}"),
+            "--metrics-address",
+            &format!("127.0.0.1:{metrics}"),
+        ])
+        .env_remove("DISPLAY")
+        .env_remove("RUST_LOG")
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("andris could not be run");
+    let logged = log_lines(&mut child);
+    let said = wait_for_line(&mut child, &logged, "metrics listener ready");
+    assert!(
+        said.contains(&metrics.to_string()),
+        "the line names the port it bound: {said}"
+    );
+
+    let (status, body) = scrape(metrics, "/metrics");
+    assert!(status.starts_with("HTTP/1.1 200"), "{status}");
+    for series in [
+        "andris_draw_bytes_total{encoding=\"lz4\"} 0",
+        "andris_channel_bytes_total{channel=\"display\"} 0",
+        "andris_frames_total 0",
+        "andris_sessions_live 0",
+    ] {
+        assert!(
+            body.contains(series),
+            "{series} is not in the exposition:\n{body}"
+        );
+    }
+
+    // Not the metrics under another name.
+    let (status, body) = scrape(metrics, "/");
+    assert!(status.starts_with("HTTP/1.1 404"), "{status}");
+    assert!(body.is_empty(), "{body}");
+
+    let killed = Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status()
+        .expect("kill could not be run");
+    assert!(killed.success(), "kill -TERM failed: {killed}");
+    assert_eq!(wait_for_exit(&mut child, "stop on SIGTERM").code(), Some(0));
+}
+
+/// Andris serves no metrics unless asked, so a desktop that was never
+/// told to opens no second port at all.
+#[test]
+fn without_the_option_no_metrics_port_is_opened() {
+    let ticket = ticket_file(b"a-ticket-without-metrics\n");
+    let (spice, metrics) = (free_port(), free_port());
+    let mut child = Command::new(env!("CARGO_BIN_EXE_andris"))
+        .args([
+            "--ticket-file",
+            ticket.path().to_str().unwrap(),
+            "--platform",
+            "synthetic",
+            "--listen",
+            &format!("127.0.0.1:{spice}"),
+        ])
+        .env_remove("DISPLAY")
+        .env_remove("RUST_LOG")
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("andris could not be run");
+    let logged = log_lines(&mut child);
+    wait_for_line(&mut child, &logged, "plain listener ready");
+    assert!(
+        TcpStream::connect(("127.0.0.1", metrics)).is_err(),
+        "something answered on {metrics} without --metrics-address"
+    );
+
+    let killed = Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status()
+        .expect("kill could not be run");
+    assert!(killed.success(), "kill -TERM failed: {killed}");
+    assert_eq!(wait_for_exit(&mut child, "stop on SIGTERM").code(), Some(0));
+}
+
+/// A metrics address only a network can reach is refused, with status
+/// 2, which a supervisor does not restart into.
+#[test]
+fn a_remote_metrics_address_is_refused_without_the_flag() {
+    let ticket = ticket_file(b"a-ticket-for-a-refusal\n");
+    let output = andris(&[
+        "--ticket-file",
+        ticket.path().to_str().unwrap(),
+        "--platform",
+        "synthetic",
+        "--metrics-address",
+        "0.0.0.0:9187",
+    ]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("--metrics-allow-remote"), "{stderr}");
+}
 
 /// Andris's user unit starts before the session's X server exists, so a
 /// display that is not there yet is waited for rather than a failure to

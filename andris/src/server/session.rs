@@ -36,6 +36,7 @@ use tracing::info;
 use crate::platform::ClipboardReceiver;
 
 use super::link::ServedChannel;
+use super::metrics;
 use super::stats::{Stats, StatsSnapshot};
 
 /// A one-way cancel signal that any number of tasks can await.
@@ -595,6 +596,7 @@ impl SessionRegistry {
             state.replaced.push(Arc::downgrade(&old));
         }
         state.live.push(session.clone());
+        metrics::session_begun();
         info!(session = id, %peer, live = state.live.len(), "session begins");
         Ok(session)
     }

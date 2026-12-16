@@ -305,6 +305,10 @@ impl TestServer {
             timeouts,
             max_clients,
             client_timeout,
+            // The endpoint has tests of its own, in server::metrics: it
+            // holds no session, so a port here would only be one more
+            // thing every test binds.
+            metrics: None,
         };
         // With the tone, so the playback channel is offered: these
         // tests link every channel the server serves.

@@ -18,6 +18,15 @@ anyhow = "1"
 # none of the SIMD engines, which are the crate's only unsafe code.
 base64 = { version = "0.23", default-features = false, features = ["alloc"] }
 clap = { version = "4", features = ["derive", "env"] }
+# The `/metrics` endpoint (server/metrics.rs). hyper 1.x has no Server of
+# its own, so the endpoint is an accept loop serving one HTTP/1.1
+# connection at a time, as kerbside's proxy serves its own: these are the
+# versions it uses, so the two stay one implementation read twice.
+# `bytes` is already in the tree through tokio.
+bytes = "1"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
 # For O_NONBLOCK, and memfd_create and file seals for the MIT-SHM capture
 # segment; already in the tree through tokio.
 libc = "0.2"
@@ -38,6 +47,14 @@ libloading = "0.9"
 # with the cmake the image already has, so andris links no system
 # libopus.
 opus = "0.4"
+# The process-wide counters the `/metrics` endpoint serves. Default
+# features are off, as in kerbside's proxy: andris serves only the text
+# exposition format, so the protobuf one and the `protobuf` crate it
+# needs stay out of the tree and out of the wheel. (Kerbside's copy of
+# this comment cites GHSA-2gh3-rmm4-6rq5 as the reason; that advisory
+# is fixed in protobuf 3.7.2, which is the floor prometheus 0.14 asks
+# for, so it is no longer one.)
+prometheus = { version = "0.14", default-features = false }
 # 0.10. shakenfist-spice-protocol (and rsa, through num-bigint-dig)
 # still use 0.8, so two rands are built until they move.
 rand = "0.10"

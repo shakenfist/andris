@@ -379,8 +379,15 @@ Detail is in
   time, ack lag, and the ping round trip, which andris has logged at
   debug since phase 4.
 
-Headless ryll has no frame rate or byte counts that a test can read
-(ryll#512). So the 30 fps criterion is measured with ryll's GUI.
+Ryll's control socket reports the frame rate a test needs: protocol
+1.4 added a `stats` method whose `display.marks_received` is the count
+of `DISPLAY_MARK` messages, which is the same measure the GUI shows as
+FPS, so the difference between two polls over the time between them is
+that rate (R `ryll/docs/control-socket-protocol.md:853-882`). Phase 5
+recorded the opposite, which was true when it ran and was filed as
+ryll#512; that issue is closed. The 30 fps criterion is measured from
+`stats`, cross-checked against ryll's GUI and against andris's own
+count of the marks it sent.
 
 This is the phase that makes andris pleasant rather than merely
 working.
@@ -767,9 +774,11 @@ pull request closing #140 stopped it again once the last such client
 leaves. So the desktop's clipboard is read while a client is asking
 for it and at no other time, which is the property X1 said andris did
 not have.
-#13 itself stays open rather than closed with its findings: #122
-covers T1, T2 and T3 and six of the issue's own seven cases, leaving
-clipboard text that is not valid UTF-8 untested. #15 stays open and
+#13 is closed, on #122, which covers T1, T2 and T3 and six of the
+issue's own seven cases. The seventh -- clipboard text that is not
+valid UTF-8, which andris repairs rather than refuses
+(`platform/x11/clipboard.rs:253-258`) -- went untested and untracked
+when the issue closed. #15 stays open and
 carries no numbered finding of its own -- the audit refined it with
 the named follow/serve seam, and `platform/x11/clipboard.rs` is still
 1,362 lines. One finding was resolved by judgement rather than by
@@ -808,7 +817,8 @@ code under andris's runbook. Phases 2, 3 and 7 have an audit to cite
 (ryll #477, #487 and #534, each recording wave 1 and its wave 2
 findings). **Phases 8 and 9 do not**: ryll #552, #554, #557 and #578
 carry no audit record in any pull request body or commit message. That
-is ryll's to resolve and is filed there as ryll#738.
+is ryll's to resolve, was filed there as ryll#738, and that issue is
+closed.
 
 Why this plan is not `Complete`. Of the three conditions recorded
 here, one is outstanding and two have been discharged. All three are
@@ -859,12 +869,6 @@ file) and keep its status in step with the Execution table.
 
 ### Future work
 
-- **The ryll audit gap (ryll#738).** Phases 8 and 9 landed work in
-  ryll that this plan cites as audited there, and four of those
-  merges carry no audit record. It is filed as ryll#738 and is ryll's
-  to resolve, but it is tracked here too: if that issue is never
-  actioned, this plan's citation quietly stays empty, and nothing in
-  ryll will remind andris of it.
 - **Reading andris.** Phase 11 installed the review tracking, the
   reading guide and the prune bot, and then handed over: 127 of 136
   in-scope files have never been read, and the nine that carry marks

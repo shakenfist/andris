@@ -13,12 +13,13 @@
 //! session when it ends. Nothing is logged for an interval in which no
 //! frame was sent ([`StatsSnapshot::has_frames`]).
 //!
-//! Every counter here except the scrub's, and none of the timings or
-//! gauges, is also a process-wide one, in [`metrics`](super::metrics):
-//! each such method increments both, so what a session records is what
-//! the `/metrics` endpoint serves, summed over every session the
-//! process has had. docs/running.md's "Three of the summary's figures
-//! are deliberately absent" paragraph says why those are left out.
+//! Every counter here except the scrub's and the compared-area pair, and
+//! none of the timings or gauges, is also a process-wide one, in
+//! [`metrics`](super::metrics): each such method increments both, so
+//! what a session records is what the `/metrics` endpoint serves,
+//! summed over every session the process has had. docs/running.md's
+//! "Three of the summary's figures are deliberately absent" paragraph
+//! says why those are left out.
 //!
 //! Video streams have counters of their own, not a slot among the draw
 //! encodings: a stream frame is not a `DRAW_COPY`, has no image type,

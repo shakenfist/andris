@@ -156,8 +156,8 @@ pub const CAPTURE_RETRY: Duration = Duration::from_millis(200);
 /// [`MAX_RECTS_PER_FRAME`]: super::updates::MAX_RECTS_PER_FRAME
 pub const MAX_CAPTURE_RECTS: usize = 64;
 
-/// How long the scrub takes to re-read the whole desktop, unless the
-/// server's options say otherwise.
+/// How long the scrub takes to re-read the whole desktop, and
+/// `--scrub-period`'s default.
 pub const SCRUB_PERIOD: Duration = Duration::from_secs(4);
 
 /// How many ticks the scrub spreads one pass over the desktop across.
@@ -205,9 +205,8 @@ pub struct DisplayOptions {
 }
 
 impl Default for DisplayOptions {
-    /// `--frame-interval-ms` and `--jpeg-quality` at their defaults,
-    /// [`DEFAULT_DISPLAY_BYTE_BUDGET`], [`SCRUB_PERIOD`] and
-    /// [`LOSSLESS_DELAY`].
+    /// `--frame-interval-ms`, `--scrub-period` and `--jpeg-quality` at their
+    /// defaults, [`DEFAULT_DISPLAY_BYTE_BUDGET`] and [`LOSSLESS_DELAY`].
     fn default() -> Self {
         Self {
             frame_interval: Duration::from_millis(DEFAULT_FRAME_INTERVAL_MS),

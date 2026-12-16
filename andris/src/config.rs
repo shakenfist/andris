@@ -15,6 +15,7 @@ use tracing::warn;
 use crate::platform::Size;
 use crate::platform::pulse::DEFAULT_SOURCE;
 use crate::server::TlsOptions;
+use crate::server::display::SCRUB_PERIOD;
 use crate::server::main_channel::PING_INTERVAL;
 use crate::server::tls::load_server_config;
 use crate::server::updates::JpegQuality;
@@ -33,6 +34,24 @@ pub const MIN_FRAME_INTERVAL_MS: u64 = 20;
 
 /// `--frame-interval-ms`'s default: at most about 30 frames a second.
 pub const DEFAULT_FRAME_INTERVAL_MS: u64 = 33;
+
+/// The shortest scrub period `--scrub-period` accepts, in seconds. The
+/// period is divided into [`SCRUB_SLICES`] ticks, so one second already
+/// has the scrub reading a slice of the desktop every 62 ms, against a
+/// shortest frame of [`MIN_FRAME_INTERVAL_MS`]: anything shorter reads
+/// the desktop faster than what it finds can be sent. Seconds are the
+/// unit because a sub-second period is of no use, which leaves one as
+/// the smallest the flag can express. Zero is refused rather than read
+/// as "never scrub", since the scrub is the only way a change the X
+/// server failed to report reaches a client at all.
+///
+/// [`SCRUB_SLICES`]: crate::server::display::SCRUB_SLICES
+pub const MIN_SCRUB_PERIOD_SECS: u64 = 1;
+
+/// `--scrub-period`'s default, in seconds. Read from [`SCRUB_PERIOD`]
+/// rather than written out, so that the flag's default and the period
+/// a display channel is given without it cannot come to disagree.
+pub const DEFAULT_SCRUB_PERIOD_SECS: u64 = SCRUB_PERIOD.as_secs();
 
 /// The display channel's byte budget, in bytes: 256 KiB, which is about
 /// a second of backlog on a 2 Mbit link and a fifth of a second on
@@ -210,6 +229,18 @@ pub struct Args {
     )]
     pub frame_interval_ms: u64,
 
+    /// How long the scrub takes to re-read the whole desktop, in
+    /// seconds, looking for changes the X server did not report. The
+    /// scrub is the only work a still desktop costs, so a longer period
+    /// costs less and leaves a missed change longer unsent.
+    #[arg(
+        long,
+        value_name = "SECONDS",
+        default_value_t = DEFAULT_SCRUB_PERIOD_SECS,
+        value_parser = clap::value_parser!(u64).range(MIN_SCRUB_PERIOD_SECS..),
+    )]
+    pub scrub_period: u64,
+
     /// The JPEG quality, 1 to 100, for areas that look photographic, when
     /// the client leaves the choice of compression to the server; 0 never
     /// sends JPEG. An area sent as JPEG is sent again losslessly once it
@@ -371,6 +402,8 @@ pub struct Config {
     pub ticket: Ticket,
     pub platform: PlatformConfig,
     pub frame_interval: Duration,
+    /// How long the scrub takes to re-read the whole desktop.
+    pub scrub_period: Duration,
     /// The quality to send JPEG at, or `None` for `--jpeg-quality 0`.
     pub jpeg_quality: Option<JpegQuality>,
     /// How many clients may hold the desktop at once.
@@ -495,6 +528,7 @@ impl Args {
             ticket,
             platform,
             frame_interval: Duration::from_millis(self.frame_interval_ms),
+            scrub_period: Duration::from_secs(self.scrub_period),
             // The parser allows 0 to 100, and 0 means none.
             jpeg_quality: JpegQuality::new(self.jpeg_quality),
             // The parser refuses 0, so there is always room for a client.
@@ -747,6 +781,7 @@ mod tests {
             }
         );
         assert_eq!(config.frame_interval, Duration::from_millis(33));
+        assert_eq!(config.scrub_period, Duration::from_secs(4));
         assert_eq!(config.jpeg_quality, JpegQuality::new(85));
         assert_eq!(config.audio, AudioConfig::Tone);
     }
@@ -1204,6 +1239,22 @@ mod tests {
                 .unwrap_err()
                 .to_string();
         assert!(message.contains("--frame-interval-ms"), "{message}");
+    }
+
+    #[test]
+    fn scrub_period_minimum() {
+        let ticket = ticket_file(b"secret", 0o600);
+        let config = parse(&ticket, &["--scrub-period", "60"])
+            .validate()
+            .unwrap();
+        assert_eq!(config.scrub_period, Duration::from_secs(60));
+
+        let path = ticket.path().to_str().unwrap();
+        let message =
+            Args::try_parse_from(["andris", "--ticket-file", path, "--scrub-period", "0"])
+                .unwrap_err()
+                .to_string();
+        assert!(message.contains("--scrub-period"), "{message}");
     }
 
     #[test]

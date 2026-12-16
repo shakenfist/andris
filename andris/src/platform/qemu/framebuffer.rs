@@ -230,8 +230,9 @@ impl Framebuffer {
     pub fn from_source(size: Size, source: Source<'_>) -> Result<Self> {
         let mut screen = Framebuffer::new(size)?;
         // What differs from the black screen this started as says
-        // nothing about the guest: a whole screen is reported damaged
-        // and counted as change by its caller.
+        // nothing about the guest, so the diff is taken and thrown away.
+        // The caller resizes the hub for a fresh scanout instead, which
+        // clears the queue, so none of this counts as change.
         screen.copy(Rectangle::full(size), source, (0, 0))?;
         Ok(screen)
     }

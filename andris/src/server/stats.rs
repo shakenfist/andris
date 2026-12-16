@@ -507,7 +507,8 @@ pub struct StatsSnapshot {
     pub window_wait: TimingSnapshot,
     /// Times the display loop waited for the byte budget to leave room
     /// for a frame, and how long: the count is the episodes, the total
-    /// the time spent waiting. Zero where the budget is off; see
+    /// the time spent waiting. Zero on every channel but a display one,
+    /// which is the only one the budget paces; see
     /// [`Stats::budget_wait`].
     pub budget_wait: TimingSnapshot,
     /// `PING` round trips.

@@ -73,6 +73,10 @@
       "sha": "de46382dcb6315b96168a5d5a2711bfbf73e53a7",
       "date": "2026-12-18"
     },
+    "Cargo.toml": {
+      "sha": "d4d4afbc421e6da3b1dda8a3dcb3b39868673057",
+      "date": "2026-12-18"
+    },
     "Makefile": {
       "sha": "3663ac4b0d5549f2d4282dd68f20a94296df85f4",
       "date": "2026-12-18"

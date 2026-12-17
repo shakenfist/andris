@@ -454,29 +454,29 @@ Steps run in sequence. 13d depends on 13a, 13b and 13c; 13e depends on
 
 ## Definition of done
 
-- [ ] `--scrub-period` is a documented, validated command-line flag
+- [x] `--scrub-period` is a documented, validated command-line flag
       with a test, and setting it demonstrably changes how often the
       scrub runs.
-- [ ] `make desktop-cost` exists, is local-only, and is in `make help`
+- [x] `make desktop-cost` exists, is local-only, and is in `make help`
       and `docs/development.md`.
-- [ ] The rig fails a pass -- visibly, with a reason, rather than
+- [x] The rig fails a pass -- visibly, with a reason, rather than
       averaging it -- when andris's own `fps` and ryll's
       `marks_received` disagree, and when andris's CPU figure and
       `/proc` disagree. Proved by mutation in 13i, with the failure
       text recorded in the execution notes.
-- [ ] `docs/performance.md` states a static-screen CPU figure for
+- [x] `docs/performance.md` states a static-screen CPU figure for
       andris, with its geometry, its window, and a second figure
       showing how much of it is the scrub.
-- [ ] `docs/performance.md` states a scrolling frame rate at both the
+- [x] `docs/performance.md` states a scrolling frame rate at both the
       33 ms default and the 20 ms minimum cap, with the geometry and
       the workload's line rate.
-- [ ] `docs/running.md`'s *High CPU use* no longer says "very little"
+- [x] `docs/running.md`'s *High CPU use* no longer says "very little"
       with no number: it gives the figure or links the section that
       does.
-- [ ] The operator pass is recorded: the GUI's fps and the unit's CPU
+- [x] The operator pass is recorded: the GUI's fps and the unit's CPU
       from the development host, beside the rig's figures, with any
       disagreement noted under *Limits of these figures*.
-- [ ] No fact about either figure is stated differently on two pages:
+- [x] No fact about either figure is stated differently on two pages:
       `grep -rn "2% of \(a\|one\) core\|30 \(fps\|frames\)" docs/ |
       grep -v docs/plans/` returns only the performance page and
       whatever links to it.
@@ -487,11 +487,11 @@ Steps run in sequence. 13d depends on 13a, 13b and 13c; 13e depends on
       and the plan no longer says #13 is open. All in the planning
       commit. `PLAN-x11-desktop-phase-05-damage.md:126` keeps its
       dated record, per finding 2.
-- [ ] Clipboard bytes that are not valid UTF-8 have a test.
-- [ ] Completion condition 2 is struck through as discharged, or
+- [x] Clipboard bytes that are not valid UTF-8 have a test.
+- [x] Completion condition 2 is struck through as discharged, or
       decision 10 was followed and the plan is explicitly not
       `Complete` with the reason recorded.
-- [ ] `pre-commit run --all-files`, `make lint`, `make test` and
+- [x] `pre-commit run --all-files`, `make lint`, `make test` and
       `make e2e` all pass.
 
 ## Execution notes
@@ -580,6 +580,33 @@ still. A caveat in `docs/performance.md` would have described one
 afternoon; a check makes the figure reproducible for whoever runs it
 next. Michael chose the check and offered to keep the machine quiet
 while the series re-ran.
+
+**2026-12-17 (AEDT), the rig's validity checks, proved by mutation.**
+Each break was made on a copy, run under `timeout`, and the script
+restored from the copy rather than with `git checkout`. The three
+refusals and the text each printed:
+
+- *The client's frame rate against andris's own.* Halving ryll's count:
+  `FAIL: andris marked 29.15 frames a second and ryll received 14.56
+  marks a second, 14.59 apart, where 4.37 is the most allowed`.
+- *Andris's CPU figure against `/proc`.* Halving the `/proc` figure:
+  `FAIL: andris reported 17.10% of a core and /proc says 8.51%, 8.59
+  points apart, where 2.00 is the most allowed`.
+- *The machine being quiet enough to measure on* (step 13k). Fifteen
+  cores loaded: `FAIL: the machine had 0.75 cores idle at its busiest
+  point in the window, under the 2 a figure is measured with here, so
+  something other than this run was taking the cores and andris's
+  figure reads low`. The same invocation on a quiet machine passes and
+  reports 15.63 cores idle, so the check was proved in both directions
+  rather than only in the direction that fails.
+
+The done criterion about two pages stating a figure differently passes
+with two hits to explain rather than none. `docs/running.md:65` says a
+33 ms cap is "about 30 frames a second", which is the same arithmetic
+decision 4 rests on and predates this phase; and
+`docs/performance/flow-control-baseline.md:774` matches only because it
+mentions "about 1230 frames". Neither restates a figure this phase
+measured.
 
 **One consequence worth flagging for review.** Decision 2's amendment
 means this phase now adds production code -- a command-line flag --

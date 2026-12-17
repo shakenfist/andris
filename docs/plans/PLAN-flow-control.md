@@ -365,13 +365,14 @@ document that lives in kerbside. Phase plans are written with
 | 2. Pace on bytes, not messages | PLAN-flow-control-phase-02-pacing.md | Complete | 14305a2 |
 | 3. Heat from what the platform delivers | PLAN-flow-control-phase-03-heat.md | Complete | 545ace9 |
 | 4. Re-measure, and the spike's verdict | [PLAN-flow-control-phase-04-remeasure.md](PLAN-flow-control-phase-04-remeasure.md) | Complete | 7f30aa7 (#179), kerbside ea97a9f (#830) |
-| 5. Push audit | [PLAN-flow-control-phase-05-push-audit.md](PLAN-flow-control-phase-05-push-audit.md) | Complete | |
+| 5. Push audit | [PLAN-flow-control-phase-05-push-audit.md](PLAN-flow-control-phase-05-push-audit.md) | Complete | 9abe5c8 (#188); findings 76490ec (#189), kerbside 2854e4e (#831) |
 
 The push audit records no `Merged` cell in the table above: it closes
 itself out in its own pull request, there being no later phase to do
 it. For the record, it landed as `9abe5c8` (#188), and this pull
 request -- the one that resolves its findings -- is the first thing
-able to say so.
+able to say so. Its own landing, and kerbside's, are recorded in the
+`Merged` cell above by the change that marked this plan `Complete`.
 
 ### Phase 1: A baseline on the shaped link
 
@@ -822,19 +823,24 @@ is linked from that row as it is written, and the status column
 reaches `Complete` when every phase has, including the push audit
 and every finding it raises.
 
-**As of this pull request, one thing is outstanding and it is not in
-this repository.** Every phase is `Complete`, the audit has landed as
-`9abe5c8` (#188), and every finding it raised against andris is fixed
-here. What remains is the audit's kerbside share: the JPEG fringe
-described as open on two pages, a landing-page blurb that contradicts
-the revised verdict, a cost row reading "Passes" on October's figures
-under a December heading, a warm-up figure cited to a page that does
-not contain it, and the correction to
-`dbus-helper-measurements.md`. Those are corrections to another
-repository's documentation and land in a pull request there. The
-status column stays `In progress` until they do, because the
-condition above counts every finding the audit raises and not only
-the ones that happen to live here.
+**Complete as of 2026-12-17.** Every phase is, the audit landed as
+`9abe5c8` (#188), and both sets of findings it raised have landed:
+andris's as `76490ec` (#189) and kerbside's as `2854e4e`
+(shakenfist/kerbside#831). The condition above counts every finding
+the audit raises and not only the ones in this repository, which is
+why the status waited on a second repository's pull request, and why
+this record is written in a third change rather than in either of
+them -- no pull request can record its own merge commit.
+
+One of the six kerbside findings was not fixed, and not declined
+either: the audit reported the JPEG warm-up figure as cited to a page
+that does not contain it, and it did not reproduce. The twenty-frame
+threshold is cited to andris's heat map at the measured commit,
+`dbus-helper-measurements.md` does state it, and every outbound link
+and in-page anchor on the spike resolves. It is recorded there as not
+sustained. That is the second of this audit's own findings to fail
+verification, after a convention scan reported phase citations that
+were an artefact of the brief it was given.
 
 This plan creates `docs/performance/` in andris, which did not
 exist before. `docs/index.md` gains its entry in phase 1, not at
@@ -1065,9 +1071,11 @@ as built, since the feature compiles without a guest or a qemu
 process. Both are recorded here rather than fixed.
 
 **File length, where this plan spent its headroom.** The ratchet
-allows 1,500 lines and `tools/source-size-baseline` lists the four
-files permitted over it; none belongs to this plan. Two of the plan's
-own files now sit just under:
+allows 1,500 lines. No file this plan changed is over it, though
+`andris/src/config.rs` has since been, at 1,528: the metrics work put
+it there on 2026-12-17, after this audit, and `tools/source-size-baseline`
+now lists five files rather than four. Two of the plan's own files sit
+just under:
 
 - `andris/src/platform/damage.rs`, at 1,491 after this plan added
   201, has nine lines of headroom. It wants splitting, which
@@ -1078,9 +1086,13 @@ own files now sit just under:
   317, and every line phase 3 added landed on the hub side, so the
   hub half is the one that will keep growing. The one cost is that
   three test helpers are shared across the cut.
-- `andris/src/server/channel.rs`, at 1,480 after this plan added 547
-  -- the largest source change in the plan -- has twenty lines of
-  headroom and was recorded nowhere until this audit. It also wants
+- `andris/src/server/channel.rs`, after this plan added 547 lines --
+  the largest source change in the plan -- was recorded nowhere until
+  this audit. It stood at 1,480 when the audit measured it and at
+  1,497 once the findings pull request had added a comment to the
+  acknowledgement path and trimmed elsewhere to pay for it: three
+  lines of headroom, which is the clearest argument the audit's own
+  figures can make for the split. It also wants
   splitting, and its seam is the flow control itself: `AckWindow`
   and the implementation block for acknowledged opcodes, two
   non-contiguous blocks of roughly 281 production lines that extract
@@ -1090,7 +1102,9 @@ own files now sit just under:
 
 Neither is fixed here. Splitting a file this plan has just rewritten
 is a change to review on its own, not a rider on an audit, and the
-ratchet is not breached.
+ratchet is not breached. The figures above are as at 2026-12-17; the
+one in *Future work* for `damage.rs` is the entry that will outlive
+this plan.
 
 **Predates the plan, so an issue rather than a finding.** A display
 channel parked waiting for an acknowledgement is never reaped, so a

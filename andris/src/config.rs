@@ -429,17 +429,7 @@ impl Args {
     pub fn validate(self) -> Result<Config> {
         let clipboard = self.clipboard()?;
         let metrics = self.metrics()?;
-        let tls = match (self.tls_listen, self.tls_cert, self.tls_key) {
-            (Some(listen), Some(cert), Some(key)) => Some(TlsOptions {
-                listen,
-                config: load_server_config(&cert, &key)?,
-            }),
-            (None, None, None) => None,
-            _ => bail!(
-                "--tls-listen, --tls-cert and --tls-key go together: give all three for a TLS \
-                 listener, or none"
-            ),
-        };
+        let tls = self.tls()?;
 
         if tls.is_none() && !self.listen.ip().is_loopback() {
             bail!(
@@ -542,6 +532,22 @@ impl Args {
             clipboard,
             metrics,
         })
+    }
+
+    /// The TLS listener with its certificate and key loaded, or `None`
+    /// when none was asked for: the three options go together.
+    fn tls(&self) -> Result<Option<TlsOptions>> {
+        match (self.tls_listen, &self.tls_cert, &self.tls_key) {
+            (Some(listen), Some(cert), Some(key)) => Ok(Some(TlsOptions {
+                listen,
+                config: load_server_config(cert, key)?,
+            })),
+            (None, None, None) => Ok(None),
+            _ => bail!(
+                "--tls-listen, --tls-cert and --tls-key go together: give all three for a TLS \
+                 listener, or none"
+            ),
+        }
     }
 
     /// Where to serve metrics, if anywhere, refusing an address only a

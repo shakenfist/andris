@@ -10,8 +10,8 @@
 # pull request description why the file should grow rather than split.
 # Comments here are not preserved when the tool rewrites this file.
 
-1528 andris/src/config.rs
-1509 andris/src/platform/x11/clipboard.rs
+1587 andris/src/config.rs
+1518 andris/src/platform/x11/clipboard.rs
 2284 andris/src/server/agent.rs
 1681 andris/src/server/updates/stream.rs
 1646 andris/tests/x11.rs

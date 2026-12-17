@@ -419,15 +419,23 @@ in the middle makes the difference meaningless rather than wrong-looking.
 window at the session's full size, run the same workload the rig uses,
 at the geometry step 1 reported:
 
-    scripts/e2e-scroll.py --geometry 2176x1360 --rate 60 --duration 120
+    timeout 150 scripts/e2e-scroll.py --geometry 2176x1360 --rate 60 --duration 120
 
 It prints `READY` and then writes, and prints `STOPPED lines=... rate=...`
-at the end. While it runs, read the frame rate from `ryll`'s own display,
-which counts the marks it received -- the same measure as the rig's
-`fps at the client` column. Record the rate it settles on, not its
-first second, and record the `rate=` the workload reports: a line rate
-under the 60 it was asked for means the terminal, not andris, was the
-limit, and the pass is not a frame-rate figure.
+when the duration is up. While it is writing, read the frame rate from
+`ryll`'s own display, which counts the marks it received -- the same
+measure as the rig's `fps at the client` column. Record the rate it
+settles on, not its first second, and record the `rate=` the workload
+reports: a line rate under the 60 it was asked for means the terminal,
+not andris, was the limit, and the pass is not a frame-rate figure.
+
+The `timeout` is not belt and braces. After it stops writing the script
+idles with the terminal still on screen, by design and because the rig
+needs it: the rig closes its measurement window first and the terminal
+afterwards, so that quieting the desktop cannot move a figure it has
+already taken. Run by hand that leaves a dead terminal in front of you
+until the script is sent SIGTERM or SIGINT, so either wrap it as above
+or press Ctrl-C once you have the reading.
 
 Take the scroll at the shipped cap and again with andris started
 `--frame-interval-ms 20`, as the rig does, since the default cap is

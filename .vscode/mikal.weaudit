@@ -661,10 +661,6 @@
       "author": "mikal"
     },
     {
-      "path": "Cargo.toml",
-      "author": "mikal"
-    },
-    {
       "path": "andris/Cargo.toml",
       "author": "mikal"
     },

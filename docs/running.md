@@ -1308,14 +1308,17 @@ more than one session can have a stream. Read those in the log.
 
 ### High CPU use
 
-On a still desktop andris should use very little: no frames are
-captured, and the work left is the scrub's and, where a client is
-taking sound, the capture of the desktop's audio. Measured on an idle
-session, the sound capture is the larger of the two by some way: the
-scrub can be stretched with `--scrub-period`, but on a still desktop
-that buys back less than stopping the sound would. If andris uses
-more than you expect, or a busy desktop does, look at the
-[metrics](#the-session-summary) line and the startup log:
+On a still desktop -- one client watching, nothing changing, no input
+-- a session cost **about three points of one core** over six 120 s
+windows at each of two geometries, and about nine tenths of that was
+the capture of the desktop's audio rather than the scrub; with
+`--no-audio` the same session cost a third of a point. So
+`--scrub-period` is not the knob here: stretching it to a minute buys
+back about a tenth of the floor, and the audio capture is the rest.
+[Performance](performance.md#a-still-desktop-and-a-scrolling-one)
+has the figures with their conditions. If andris uses more than that,
+or a busy desktop does, look at the [metrics](#the-session-summary) line and the
+startup log:
 
 - The startup log says how the screen is captured. `GetImage` means
   every pixel crosses the X socket, which costs far more than MIT-SHM;

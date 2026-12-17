@@ -475,11 +475,12 @@ rig means. With nobody touching this one, its metrics line reports no
 frames at all on the draws path but a video stream ticking over at
 about 1.3 frames a second, which the rig's still pass would refuse as a
 desktop that was not still: stream frames carry no `MARK`, but any
-interval that sent frames logs a metrics line, and the pass fails on one. So 4.77% is what a real, unattended desktop
-costs, and 2.56 to 3.05% is what a genuinely static one costs; the
+interval that sent frames logs a metrics line, and the pass fails on
+one. So 4.77% is what a real, unattended desktop costs, and 2.56 to 3.05% is what a genuinely static one costs; the
 difference is a stream nobody asked for rather than a rig that
 mispredicts. Both are over the 2% of one core the
-[master plan](plans/PLAN-x11-desktop.md)'s success criterion asked for, and the open playback capture described in
+[master plan](plans/PLAN-x11-desktop.md)'s success criterion asked for,
+and the open playback capture described in
 [#192](https://github.com/shakenfist/andris/issues/192) is the largest
 single term in both.
 

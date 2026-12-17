@@ -18,7 +18,7 @@
 18 18 .github/workflows/pr-retest.yml
 37 21 .github/workflows/prune-reviews.yml
 65 35 .github/workflows/release.yml
-70 70 .vscode/review-scope.toml
+69 69 .vscode/review-scope.toml
 20 20 andris/pyproject.toml
 16 16 andris/src/platform/qemu/shm.rs
 16 16 andris/src/platform/x11/shm.rs
@@ -26,10 +26,10 @@
 19 19 scripts/build-andris-wheel-in-container.sh
 23 23 scripts/build-andris-wheel.sh
 60 60 scripts/client-cost.sh
-62 62 scripts/desktop-cost.sh
+58 58 scripts/desktop-cost.sh
 31 31 scripts/docker-build-retry.sh
 72 51 scripts/e2e-kerbside.sh
-46 29 scripts/e2e-lib.sh
+45 28 scripts/e2e-lib.sh
 23 23 scripts/e2e-xrdp.sh
 79 79 scripts/e2e.sh
 24 24 scripts/kerbside-lane/compose.override.yml

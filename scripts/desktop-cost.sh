@@ -15,14 +15,17 @@
 # There is no zero, either. The scrub re-reads the whole desktop over
 # its period, a slice of tile rows each tick, and costs that slice's
 # capture and comparison whether or not anything changed. So the still
-# figure is a floor rather than a cost, and the rig prices the scrub by
-# measuring at two scrub periods rather than asserting its share.
+# figure is a floor rather than a cost, and it has three terms. A
+# connected client opens a playback channel, and the capture of the
+# run's own silent null sink runs for as long as it listens. The rig
+# prices the scrub by measuring at two scrub periods, the sound capture
+# by a pass with andris --no-audio, and reports what is neither.
 #
 # The frame rate is read at the far end, where a frame rate is what
 # somebody sees: ryll counts the MARK that ends each frame as
 # marks_received on its control socket, and the rate is the difference
-# between two polls over the time between them. Andris's own fps field counts the same MARKs at
-# the sending end, so the two must agree; when they do not, the rig
+# between two polls over the time between them. Andris's own fps field
+# counts the same MARKs at the sending end, so the two must agree; when they do not, the rig
 # measured the link or the client rather than the desktop, and the pass
 # is reported as failed rather than averaged. Andris's own CPU figure is
 # held to /proc the same way, as client-cost.sh holds it.
@@ -45,13 +48,6 @@
 # conditions are unrecorded cannot be compared with a later one, and
 # comparing it with a later one is the only reason to keep it. The
 # geometry is this script's own statement, never inherited.
-#
-# The scrub is not the whole of that floor. A connected client opens a
-# playback channel, and the capture of the run's own silent null sink
-# runs for as long as it listens, so differencing two scrub periods
-# alone would hand the scrub a floor that is mostly something else. A
-# third still pass starts andris --no-audio, and the floor is reported
-# as its terms: the scrub, the sound capture, and what is neither.
 #
 # It never touches a display it did not start. DISPLAY, XAUTHORITY and
 # PULSE_SERVER are dropped before anything runs, and the X server is an
@@ -81,7 +77,9 @@ Options:
                        exactly this long, and is printed beside each
                        still figure
   --warmup SECS        seconds discarded after the client is watching and
-                       before a window opens (default 20)
+                       before a window opens, at least 10 so the
+                       first frame's metrics line is logged first
+                       (default 20)
   --rate LINES_PER_SEC lines a second the scroll workload writes, which
                        is also how often the desktop changes (default 60)
   --scrub-periods LIST comma-separated scrub periods in seconds, one
@@ -220,8 +218,11 @@ if ! [ "$DURATION" -ge $((2 * STATS_INTERVAL)) ] 2>/dev/null; then
     echo "desktop-cost.sh: --duration must be a whole number of seconds, at least 20" >&2
     exit 2
 fi
-if ! [ "$WARMUP" -ge 0 ] 2>/dev/null; then
-    echo "desktop-cost.sh: --warmup must be a whole number of seconds, zero or more" >&2
+# The client's first frame is always sent at session start, and the metrics
+# line covering it is logged up to one interval later. A window opening
+# sooner would contain that line and a still pass would refuse itself.
+if ! [ "$WARMUP" -ge "$STATS_INTERVAL" ] 2>/dev/null; then
+    echo "desktop-cost.sh: --warmup must be a whole number of seconds, at least $STATS_INTERVAL" >&2
     exit 2
 fi
 if ! awk -v r="$RATE" 'BEGIN { exit !(r > 0) }'; then
@@ -321,7 +322,8 @@ NAME=PID is a process whose death ends the wait at once.
     marks=N channel=C at=SECONDS connected=0|1
 
 where SECONDS is the monotonic clock at the middle of the call that read the
-counters, so that two of these difference into a rate, and channel is -1 when
+counters, so that two of these difference into a rate (the clock is
+system-wide, so readings from separate invocations difference correctly), and channel is -1 when
 no display channel has published yet. The counters count from the session's
 start, so each call opening its own connection reads the same totals.
 """
@@ -415,10 +417,6 @@ calc() {
 
 at_least() {
     awk -v a="$1" -v b="$2" 'BEGIN { exit !(a >= b) }'
-}
-
-now_us() {
-    echo $(($(date +%s%N) / 1000))
 }
 
 # The machine's cores, and its total and idle jiffies, from the
@@ -679,7 +677,7 @@ ${STILL_MARKS_ALLOWED} a still desktop is allowed, so the desktop was not still"
     # anything at all logs one.
     if [ "$(metrics_count)" -gt "$metrics_open" ]; then
         say "FAIL: andris logged $(($(metrics_count) - metrics_open)) metrics lines in the window, \
-so it sent frames (possibly a video stream, which is not marked) and the desktop was not still"
+so it sent frames (possibly a video stream, which is not marked, or sound) and the desktop was not still"
         return 1
     fi
     machine_was_quiet "$pass" || return 1

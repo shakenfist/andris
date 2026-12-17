@@ -1,8 +1,7 @@
 #!/bin/bash
 # Shared setup for the scripts that run andris against an Xvfb display
-# with ryll's headless client: scripts/e2e.sh, the end-to-end test, and
-# scripts/client-cost.sh, which measures what a client costs. Sourced,
-# never run.
+# with ryll's headless client: scripts/e2e.sh, scripts/client-cost.sh and
+# scripts/desktop-cost.sh. Sourced, never run.
 #
 # A sourcing script must set, before sourcing:
 #   TAG   the prefix say() puts on every line, without its brackets
@@ -68,6 +67,11 @@ proc_cpu_us() {
     local rest
     rest=$(sed 's/.*) //' "/proc/$1/stat")
     echo "$rest" | awk '{ print ($12 + $13) * 10000 }'
+}
+
+# now_us: the wall clock, in microseconds.
+now_us() {
+    echo $(($(date +%s%N) / 1000))
 }
 
 # start NAME COMMAND...: run COMMAND in the background, its output to

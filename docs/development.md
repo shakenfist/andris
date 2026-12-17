@@ -397,19 +397,20 @@ disagrees with ryll's count of the marks it received, if andris's own
 CPU figure disagrees with `/proc`, if the desktop was not still in a
 still pass, or if the machine had fewer than `--min-idle-cores` cores
 idle at any sample while a window was open. Every figure it prints
-carries its geometry, window, frame cap and scrub period. The rig runs on its own Xvfb and never touches
-the display it was started from.
+carries its geometry, window, frame cap and scrub period. The rig runs
+on its own Xvfb and never touches the display it was started from.
 
 The measured figures live in [Performance](performance.md). Options
 reach the script through `DESKTOP_COST_ARGS`, as in
 `make desktop-cost DESKTOP_COST_ARGS="--duration 120"`; `--help` lists
 them.
 
-`scripts/client-cost.sh` and `scripts/e2e.sh` share their setup --
-`say`, `start`, `stop`, `wait_until`, the Xvfb, the sound server, the
-ticket, the `.vv` and the cleanup trap -- through
+`scripts/client-cost.sh`, `scripts/desktop-cost.sh` and `scripts/e2e.sh`
+share their setup -- `say`, `start`, `stop`, `wait_until`, `now_us`,
+`proc_cpu_us`, the Xvfb, the sound server, the ticket, the `.vv` and the
+cleanup trap -- through
 [`scripts/e2e-lib.sh`](https://github.com/shakenfist/andris/blob/develop/scripts/e2e-lib.sh),
-which both source. `scripts/e2e-xrdp.sh` and
+which all three source. `scripts/e2e-xrdp.sh` and
 `scripts/e2e-kerbside.sh` still carry copies of two of those helpers
 each.
 

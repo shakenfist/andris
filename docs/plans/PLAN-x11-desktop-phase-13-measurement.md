@@ -349,8 +349,7 @@ replaces "very little" with the figure and a link.
 
 The plan's success criteria then *cite* that section rather than
 carrying the numbers themselves. A number in a plan file is a number
-nobody maintains: plans are retired, and `docs/plan-retirement.md`
-exists because that is the expected end. The doc is the home; the plan
+nobody maintains: plans are retired, which is the expected end. The doc is the home; the plan
 records that the criterion was met and where to look.
 
 ### 9. The last untested push-audit case is closed here, with a test

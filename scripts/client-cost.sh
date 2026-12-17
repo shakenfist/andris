@@ -296,10 +296,6 @@ window_full() {
         END { c = 0; for (s in seen) if (seen[s] >= want) c++; exit !(c >= n) }'
 }
 
-now_us() {
-    echo $(($(date +%s%N) / 1000))
-}
-
 # The arithmetic the shell cannot do, since every figure here is a
 # fraction. calc FORMAT EXPR prints EXPR in FORMAT; at_least A B exits
 # zero when A is at least B.

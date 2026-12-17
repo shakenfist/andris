@@ -1340,8 +1340,9 @@ startup log:
   damage, so the scrub is doing real work; a `changed` figure that is
   low means damage reports are coarse and most of each capture is
   unchanged.
-- No metrics line at all means no frame or refresh was sent in the
-  interval, so no CPU went on frames. What is left is the scrub and
+- No metrics line at all means nothing was sent in the interval -- no
+  frame, refresh, stream frame or audio frame -- so no CPU went on
+  sending. What is left is the scrub and
   any sound capture, and of the two the sound capture is usually the
   larger: raising `--scrub-period` lowers only the scrub's share, at
   the price of how long a change the X server did not report can go

@@ -101,6 +101,10 @@
       "author": "mikal"
     },
     {
+      "path": "andris/src/platform/x11/clipboard.rs",
+      "author": "mikal"
+    },
+    {
       "path": "andris/src/platform/x11/cursor.rs",
       "author": "mikal"
     },
@@ -301,6 +305,10 @@
       "author": "mikal"
     },
     {
+      "path": "scripts/client-cost.sh",
+      "author": "mikal"
+    },
+    {
       "path": "scripts/docker-build-retry.sh",
       "author": "mikal"
     },
@@ -314,6 +322,10 @@
     },
     {
       "path": "scripts/e2e-keylogger.py",
+      "author": "mikal"
+    },
+    {
+      "path": "scripts/e2e-lib.sh",
       "author": "mikal"
     },
     {
@@ -417,6 +429,14 @@
       "author": "mikal"
     },
     {
+      "path": "andris/src/config.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/src/lib.rs",
+      "author": "mikal"
+    },
+    {
       "path": "andris/src/platform/qemu/listener.rs",
       "author": "mikal"
     },
@@ -457,6 +477,10 @@
       "author": "mikal"
     },
     {
+      "path": "Makefile",
+      "author": "mikal"
+    },
+    {
       "path": "deny.toml",
       "author": "mikal"
     },
@@ -489,6 +513,10 @@
       "author": "mikal"
     },
     {
+      "path": ".devcontainer/Dockerfile",
+      "author": "mikal"
+    },
+    {
       "path": ".devcontainer/devcontainer.json",
       "author": "mikal"
     },
@@ -513,6 +541,10 @@
       "author": "mikal"
     },
     {
+      "path": ".devcontainer",
+      "author": "mikal"
+    },
+    {
       "path": "AGENTS.md",
       "author": "mikal"
     },
@@ -526,6 +558,10 @@
     },
     {
       "path": "SECURITY.md",
+      "author": "mikal"
+    },
+    {
+      "path": "docs/performance.md",
       "author": "mikal"
     },
     {
@@ -569,6 +605,10 @@
       "author": "mikal"
     },
     {
+      "path": "docs/development.md",
+      "author": "mikal"
+    },
+    {
       "path": "docs/reading-guide.md",
       "author": "mikal"
     },
@@ -578,6 +618,10 @@
     },
     {
       "path": "andris/src/server/channel.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/src/server/display.rs",
       "author": "mikal"
     },
     {
@@ -593,6 +637,14 @@
       "author": "mikal"
     },
     {
+      "path": "andris/src/server",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/tests/display.rs",
+      "author": "mikal"
+    },
+    {
       "path": "andris/tests/stream.rs",
       "author": "mikal"
     },
@@ -602,6 +654,10 @@
     },
     {
       "path": "andris/tests/support",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/tests",
       "author": "mikal"
     },
     {
@@ -618,6 +674,22 @@
     },
     {
       "path": "docs/performance",
+      "author": "mikal"
+    },
+    {
+      "path": "docs/running.md",
+      "author": "mikal"
+    },
+    {
+      "path": "scripts/desktop-cost.sh",
+      "author": "mikal"
+    },
+    {
+      "path": "scripts/e2e-scroll.py",
+      "author": "mikal"
+    },
+    {
+      "path": "scripts",
       "author": "mikal"
     }
   ],

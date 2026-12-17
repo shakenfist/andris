@@ -5,6 +5,10 @@
       "sha": "163a264b88a2866c47fd337cd4ae537a9992821f",
       "date": "2026-12-17"
     },
+    ".devcontainer/Dockerfile": {
+      "sha": "9eb1add09ef44a822ed2c10141151ae3138aaec6",
+      "date": "2026-12-18"
+    },
     ".devcontainer/devcontainer.json": {
       "sha": "ada465c2ba4e320842e0425ee0ebf0348cadc457",
       "date": "2026-12-17"
@@ -73,6 +77,10 @@
       "sha": "623d2d169065307036eb44ddfed58aec1cc5e22e",
       "date": "2026-12-18"
     },
+    "Makefile": {
+      "sha": "3663ac4b0d5549f2d4282dd68f20a94296df85f4",
+      "date": "2026-12-18"
+    },
     "PLAN-TEMPLATE.md": {
       "sha": "b712dc192d529e83125142138bb18417ac53d915",
       "date": "2026-12-17"
@@ -97,9 +105,17 @@
       "sha": "e549ee07e9e012d5eb8cc9d240544067749e4e17",
       "date": "2026-12-14"
     },
+    "andris/src/config.rs": {
+      "sha": "2c216751980f8d1a7fc7339cfef743220a78efe1",
+      "date": "2026-12-18"
+    },
     "andris/src/install.rs": {
       "sha": "7ff58c44d550fc0533459c005392f8f56ee2eb08",
       "date": "2026-12-14"
+    },
+    "andris/src/lib.rs": {
+      "sha": "62bb875a2fc69ca11069fab3026c5fd539a530d5",
+      "date": "2026-12-18"
     },
     "andris/src/main.rs": {
       "sha": "226c0c30029c42aa233b8075fcf9df858ef0c2cd",
@@ -185,6 +201,10 @@
       "sha": "0b097ede652cecbdfbffa9be40a0cb298e2b2a58",
       "date": "2026-12-14"
     },
+    "andris/src/platform/x11/clipboard.rs": {
+      "sha": "04111777dbaacb9283fbf2872c9797ee7851f8cd",
+      "date": "2026-12-18"
+    },
     "andris/src/platform/x11/cursor.rs": {
       "sha": "8d9ab25648fb4bc9fec093f53f52cef75875bc8a",
       "date": "2026-12-14"
@@ -224,6 +244,10 @@
     "andris/src/server/cursor.rs": {
       "sha": "efb653b9fde0450c32e0028a5ac512a8be298f9a",
       "date": "2026-12-15"
+    },
+    "andris/src/server/display.rs": {
+      "sha": "3586bfcc446ea02b2151f91bdaccc751d991bee6",
+      "date": "2026-12-18"
     },
     "andris/src/server/inputs.rs": {
       "sha": "566624b9862bef73a7330dde07ecd25649061fed",
@@ -321,6 +345,10 @@
       "sha": "6160ea9f58af43659b5b5190791a9cc5f4b768d5",
       "date": "2026-12-17"
     },
+    "andris/tests/display.rs": {
+      "sha": "41bc1bf0d00379d256dacf1f3c7df832353128b1",
+      "date": "2026-12-18"
+    },
     "andris/tests/inputs.rs": {
       "sha": "9081446840ed4b7f5044416ec1faf3d2fa8e5229",
       "date": "2026-12-16"
@@ -385,6 +413,10 @@
       "sha": "fab972fd46ebb1fb34eb195e163ca9a4be628226",
       "date": "2026-12-17"
     },
+    "docs/development.md": {
+      "sha": "f8f0fc471c875cacf99df925e531a600603efc4d",
+      "date": "2026-12-18"
+    },
     "docs/index.md": {
       "sha": "d2f82db04ea4e9c2faf0aa0f0fd552884b4dad50",
       "date": "2026-12-16"
@@ -392,6 +424,10 @@
     "docs/own-session.md": {
       "sha": "3225d0a7d91cefd4fdf8c00bca6158a5243cae4a",
       "date": "2026-12-16"
+    },
+    "docs/performance.md": {
+      "sha": "7a611acc4bd5673f42a589e181d07b156a0d6dc2",
+      "date": "2026-12-18"
     },
     "docs/performance/flow-control-baseline.md": {
       "sha": "74f7dd7755ed44630412687a76a7f52738681691",
@@ -404,6 +440,10 @@
     "docs/releasing.md": {
       "sha": "1ed356e41ce60869416cc706c620a18816444af9",
       "date": "2026-12-16"
+    },
+    "docs/running.md": {
+      "sha": "06fc42e7c35451f7a8584a22965091fd519db151",
+      "date": "2026-12-18"
     },
     "docs/xrdp.md": {
       "sha": "80123f50422f5bdd8ea301f2577f0dde1f4b49d6",
@@ -429,6 +469,14 @@
       "sha": "1d131696725062764a43c0d37b6b228614b3d9e1",
       "date": "2026-12-16"
     },
+    "scripts/client-cost.sh": {
+      "sha": "ea541ca8730a88ace4317138ef0cb220de4b4112",
+      "date": "2026-12-18"
+    },
+    "scripts/desktop-cost.sh": {
+      "sha": "6232b8fb1592e4f7a86c4a5dfdabab4c4d459f10",
+      "date": "2026-12-18"
+    },
     "scripts/docker-build-retry.sh": {
       "sha": "2cd100f5bb6fad4cbd9c76b6fedde24aa3910f33",
       "date": "2026-12-16"
@@ -445,9 +493,17 @@
       "sha": "d03a138468dec60666e8bc385a9972e7e5e813e0",
       "date": "2026-12-16"
     },
+    "scripts/e2e-lib.sh": {
+      "sha": "4ca009d40317074514cb551f9c9f0f8824fdfe20",
+      "date": "2026-12-18"
+    },
     "scripts/e2e-pasteboard.py": {
       "sha": "15ac2fddf7ee203a47eaa0aae28adca398ab4530",
       "date": "2026-12-16"
+    },
+    "scripts/e2e-scroll.py": {
+      "sha": "a477f0ff7b5fe40b1ddd9a69d3cd0f59169fe5cb",
+      "date": "2026-12-18"
     },
     "scripts/e2e-video.py": {
       "sha": "2265cce0c913b330cf92355e860a6a116d328670",

@@ -37,9 +37,8 @@ pub const DEFAULT_FRAME_INTERVAL_MS: u64 = 33;
 
 /// The shortest scrub period `--scrub-period` accepts, in seconds. The
 /// period is divided into [`SCRUB_SLICES`] ticks, so one second already
-/// has the scrub reading a slice of the desktop every 62 ms, against a
-/// shortest frame of [`MIN_FRAME_INTERVAL_MS`]: anything shorter reads
-/// the desktop faster than what it finds can be sent. Seconds are the
+/// has the scrub reading a sixteenth of the desktop every 62 ms, which
+/// is as often as a still desktop is worth re-reading. Seconds are the
 /// unit because a sub-second period is of no use, which leaves one as
 /// the smallest the flag can express. Zero is refused rather than read
 /// as "never scrub", since the scrub is the only way a change the X
@@ -52,6 +51,16 @@ pub const MIN_SCRUB_PERIOD_SECS: u64 = 1;
 /// rather than written out, so that the flag's default and the period
 /// a display channel is given without it cannot come to disagree.
 pub const DEFAULT_SCRUB_PERIOD_SECS: u64 = SCRUB_PERIOD.as_secs();
+
+const _: () = assert!(
+    Duration::from_secs(DEFAULT_SCRUB_PERIOD_SECS).as_millis() == SCRUB_PERIOD.as_millis(),
+    "SCRUB_PERIOD must be whole seconds, since --scrub-period is in seconds"
+);
+
+/// The longest scrub period `--scrub-period` accepts, in seconds: an
+/// hour, far past any useful period and far short of overflowing an
+/// `Instant`.
+pub const MAX_SCRUB_PERIOD_SECS: u64 = 3600;
 
 /// The display channel's byte budget, in bytes: 256 KiB, which is about
 /// a second of backlog on a 2 Mbit link and a fifth of a second on
@@ -239,7 +248,7 @@ pub struct Args {
         long,
         value_name = "SECONDS",
         default_value_t = DEFAULT_SCRUB_PERIOD_SECS,
-        value_parser = clap::value_parser!(u64).range(MIN_SCRUB_PERIOD_SECS..),
+        value_parser = clap::value_parser!(u64).range(MIN_SCRUB_PERIOD_SECS..=MAX_SCRUB_PERIOD_SECS),
     )]
     pub scrub_period: u64,
 
@@ -1256,6 +1265,11 @@ mod tests {
             .validate()
             .unwrap();
         assert_eq!(config.scrub_period, Duration::from_secs(60));
+        let config = parse(&ticket, &["--scrub-period", "1"]).validate().unwrap();
+        assert_eq!(
+            config.scrub_period,
+            Duration::from_secs(MIN_SCRUB_PERIOD_SECS)
+        );
 
         let path = ticket.path().to_str().unwrap();
         let message =

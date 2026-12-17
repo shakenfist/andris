@@ -75,9 +75,11 @@ reaches, each against this run's own Xvfb and one headless client.
 Options:
   --geometry WxH       the Xvfb screen the client watches, which is also
                        the size of the terminal (default 1024x768)
-  --duration SECS      the measurement window per pass, rounded down to
-                       whole 10 s metrics intervals, at least 20
-                       (default 60)
+  --duration SECS      the measurement window per pass, at least 20
+                       (default 60). A scroll window is rounded down to
+                       whole 10 s metrics intervals; a still window is
+                       exactly this long, and is printed beside each
+                       still figure
   --warmup SECS        seconds discarded after the client is watching and
                        before a window opens (default 20)
   --rate LINES_PER_SEC lines a second the scroll workload writes, which
@@ -878,15 +880,15 @@ still_row() {
         "${measured[$pass:idle_min]}" "${measured[$pass:idle_mean]}"
 }
 
-# term DIFFERENCE: a difference between two still figures as a share of
-# the shipped one, or the empty string when it came out at or below
+# term DIFFERENCE FLOOR: a difference between two still figures as a share of
+# the shipped one, FLOOR, or the empty string when it came out at or below
 # zero, which is a difference the run did not resolve rather than a
 # negative cost.
 term() {
     if at_least 0 "$1"; then
         echo ''
     else
-        calc '%.0f' "$1 / $floor * 100"
+        calc '%.0f' "$1 / $2 * 100"
     fi
 }
 
@@ -896,7 +898,6 @@ term() {
 # left over. Differencing two scrub periods alone would hand the scrub a
 # floor that may be mostly something else.
 floor_terms() {
-    # Read by term(), which bash scopes dynamically.
     local short=${scrub_periods[0]} floor
     floor=${measured[still-$short-on:cpu]}
     echo "A still session in the shipped configuration -- a ${short} s scrub period, sound on" \
@@ -908,7 +909,7 @@ floor_terms() {
     if [ "${#scrub_periods[@]}" -ge 2 ]; then
         local long=${scrub_periods[-1]}
         scrub_drop=$(calc '%.2f' "$floor - ${measured[still-$long-on:cpu]}")
-        scrub_share=$(term "$scrub_drop")
+        scrub_share=$(term "$scrub_drop" "$floor")
         echo "- **the scrub**: stretching its period from ${short} s to ${long} s took" \
             "${scrub_drop} points off, $(share_text "$scrub_share")."
     else
@@ -918,7 +919,7 @@ floor_terms() {
     if [ "${#silent_scrub_periods[@]}" -ge 1 ]; then
         local silent=${silent_scrub_periods[0]}
         audio_drop=$(calc '%.2f' "$floor - ${measured[still-$silent-off:cpu]}")
-        audio_share=$(term "$audio_drop")
+        audio_share=$(term "$audio_drop" "$floor")
         echo "- **the sound capture**: --no-audio at a ${silent} s scrub period took" \
             "${audio_drop} points off, $(share_text "$audio_share")."
     else
@@ -926,9 +927,15 @@ floor_terms() {
             "this run took none."
     fi
     if [ -n "$scrub_share" ] && [ -n "$audio_share" ]; then
-        echo "- **neither**: $(calc '%.2f' "$floor - $scrub_drop - $audio_drop") points, which" \
-            "is the rest of a connected session -- its channels and the display loop's own" \
-            "tick."
+        local rest
+        rest=$(calc '%.2f' "$floor - $scrub_drop - $audio_drop")
+        if at_least 0 "$rest"; then
+            echo "- **neither**: nothing the run resolved -- the two terms above account for" \
+                "the whole floor within what one window resolves."
+        else
+            echo "- **neither**: ${rest} points, which is the rest of a connected session --" \
+                "its channels and the display loop's own tick."
+        fi
     fi
 
     echo

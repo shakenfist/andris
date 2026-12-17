@@ -443,13 +443,13 @@ Steps run in sequence. 13d depends on 13a, 13b and 13c; 13e depends on
 
 | Risk | Mitigation |
 |---|---|
-| The rig reports a plausible number for the wrong thing, and the plan closes on it | The whole point of decisions 2, 3 and 5. Three readings of the frame rate that must agree (13c), a `/proc` cross-check, a stated geometry and cap on every figure, and 13i mutation-tests that the validity checks actually fire. |
-| The scroll figure measures xterm's scheduling rather than andris | Decision 5: the workload sets its own rate. If the fps tracks the workload's rate rather than the cap, the workload is the bottleneck and the pass is not a measurement of andris -- 13e must say so rather than report the number. |
+| The rig reports a plausible number for the wrong thing, and the plan closes on it | The whole point of decisions 2, 3 and 5. Three readings of the frame rate that must agree (13d), a `/proc` cross-check, a stated geometry and cap on every figure, and 13j mutation-tests that the validity checks actually fire. |
+| The scroll figure measures xterm's scheduling rather than andris | Decision 5: the workload sets its own rate. If the fps tracks the workload's rate rather than the cap, the workload is the bottleneck and the pass is not a measurement of andris -- 13d must say so rather than report the number. |
 | The still figure is dismissed as "obviously the scrub" without a number for the scrub | Decision 2's second pass with the scrub stretched, which turns the floor from an explanation into a measurement. |
 | 30 fps at a 33 ms cap passes or fails on scheduling noise | Decision 4: both caps measured, criterion reworded to say which question each answers. |
 | The operator pass never happens and the plan stalls one step from done | 13f is a named step with a runbook (decision 7) rather than an aspiration, and the back brief gates the close on it. If it stalls, the honest outcome is that the plan stays In progress -- which is where it is now, so nothing is lost. |
-| A figure misses and the criterion gets reworded to fit it | Decision 10, written before any number exists. 13g refuses to set `Complete` in that case and hands the judgement to Michael. |
-| `clipboard.rs` grows further past the ratchet | 13h is told to stop rather than split; the split is #15's. |
+| A figure misses and the criterion gets reworded to fit it | Decision 10, written before any number exists. 13h refuses to set `Complete` in that case and hands the judgement to Michael. |
+| `clipboard.rs` grows further past the ratchet | 13i is told to stop rather than split; the split is #15's. |
 | `proc_cpu_us` moves and quietly breaks a lane that sources `e2e-lib.sh` | 13a runs `make e2e` and `make client-cost`; 13i runs `make e2e` again after everything. |
 
 ## Definition of done
@@ -462,7 +462,7 @@ Steps run in sequence. 13d depends on 13a, 13b and 13c; 13e depends on
 - [x] The rig fails a pass -- visibly, with a reason, rather than
       averaging it -- when andris's own `fps` and ryll's
       `marks_received` disagree, and when andris's CPU figure and
-      `/proc` disagree. Proved by mutation in 13i, with the failure
+      `/proc` disagree. Proved by mutation in 13j, with the failure
       text recorded in the execution notes.
 - [x] `docs/performance.md` states a static-screen CPU figure for
       andris, with its geometry, its window, and a second figure

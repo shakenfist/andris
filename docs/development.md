@@ -396,8 +396,8 @@ drops during the window, if andris's count of the frames it marked
 disagrees with ryll's count of the marks it received, if andris's own
 CPU figure disagrees with `/proc`, if the desktop was not still in a
 still pass, or if the machine had fewer than `--min-idle-cores` cores
-idle at any sample while a window was open. Every figure it prints carries its geometry, window, frame
-cap and scrub period. The rig runs on its own Xvfb and never touches
+idle at any sample while a window was open. Every figure it prints
+carries its geometry, window, frame cap and scrub period. The rig runs on its own Xvfb and never touches
 the display it was started from.
 
 The measured figures live in [Performance](performance.md). Options

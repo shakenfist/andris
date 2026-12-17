@@ -363,6 +363,58 @@
     {
       "path": "scripts/wheel-smoke.sh",
       "author": "mikal"
+    },
+    {
+      "path": "tools/ci-prune-reviews.sh",
+      "author": "mikal"
+    },
+    {
+      "path": "tools/comment-block-exclude",
+      "author": "mikal"
+    },
+    {
+      "path": "tools/parse-andris-session.py",
+      "author": "mikal"
+    },
+    {
+      "path": "tools/propose-release.sh",
+      "author": "mikal"
+    },
+    {
+      "path": "tools/release-version.sh",
+      "author": "mikal"
+    },
+    {
+      "path": "tools/review-tracking.sh",
+      "author": "mikal"
+    },
+    {
+      "path": "tools/sign-release-tag.sh",
+      "author": "mikal"
+    },
+    {
+      "path": "tools/source-size-exclude",
+      "author": "mikal"
+    },
+    {
+      "path": "tools/source-size-ratchet.py",
+      "author": "mikal"
+    },
+    {
+      "path": "tools/tag-release.sh",
+      "author": "mikal"
+    },
+    {
+      "path": "tools/test-parse-andris-session.sh",
+      "author": "mikal"
+    },
+    {
+      "path": "tools/test-release-version.sh",
+      "author": "mikal"
+    },
+    {
+      "path": "README.md",
+      "author": "mikal"
     }
   ],
   "partiallyAuditedFiles": [],

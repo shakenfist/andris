@@ -1,6 +1,10 @@
 {
   "version": 1,
   "files": {
+    "README.md": {
+      "sha": "f57661de027e8fa09837b6073e8b05e64b4366c0",
+      "date": "2026-12-17"
+    },
     "andris/pyproject.toml": {
       "sha": "e549ee07e9e012d5eb8cc9d240544067749e4e17",
       "date": "2026-12-14"
@@ -336,6 +340,54 @@
     "scripts/xrdp-testbed/smoke.py": {
       "sha": "a4ad8ef87c1fda132cd54557d5cdfe3c98560b19",
       "date": "2026-12-16"
+    },
+    "tools/ci-prune-reviews.sh": {
+      "sha": "3c00a9489c0b571bfdd0d1f1170344cfc33b44ff",
+      "date": "2026-12-17"
+    },
+    "tools/comment-block-exclude": {
+      "sha": "8c1f1f48257f39589e231224bce503432dd4a64a",
+      "date": "2026-12-17"
+    },
+    "tools/parse-andris-session.py": {
+      "sha": "1b89ad72dd5df75d6803fae4dd12e4ec9573eda1",
+      "date": "2026-12-17"
+    },
+    "tools/propose-release.sh": {
+      "sha": "df81c0629a54b0ed7b06065dcad89638589ce94e",
+      "date": "2026-12-17"
+    },
+    "tools/release-version.sh": {
+      "sha": "9f3f2f08ea659f5408f3c677eb7775ab9fe86fce",
+      "date": "2026-12-17"
+    },
+    "tools/review-tracking.sh": {
+      "sha": "fcadd30b9cea7aec8c747c7f43ef1864bc01bbef",
+      "date": "2026-12-17"
+    },
+    "tools/sign-release-tag.sh": {
+      "sha": "cc23ebc95fbcdeec23224323fe9bd9c36a85e585",
+      "date": "2026-12-17"
+    },
+    "tools/source-size-exclude": {
+      "sha": "1d4ced3604b63224d07b7023bcc9731c8b5cd487",
+      "date": "2026-12-17"
+    },
+    "tools/source-size-ratchet.py": {
+      "sha": "9418050c80fcc4f70fb90bf3fb696818a2bba178",
+      "date": "2026-12-17"
+    },
+    "tools/tag-release.sh": {
+      "sha": "16a49ce3cf6bfa3420093406c981401eaab19c90",
+      "date": "2026-12-17"
+    },
+    "tools/test-parse-andris-session.sh": {
+      "sha": "8a19798bbce11623ebdc05394e39674b2e0df212",
+      "date": "2026-12-17"
+    },
+    "tools/test-release-version.sh": {
+      "sha": "b256d38f4ee81eda445f30f1bff6075f373016be",
+      "date": "2026-12-17"
     }
   }
 }

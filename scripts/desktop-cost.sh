@@ -239,6 +239,10 @@ if ! [[ $GEOMETRY =~ ^[0-9]+x[0-9]+$ ]]; then
     exit 2
 fi
 IFS=, read -r -a scrub_periods <<<"$SCRUB_PERIODS"
+if [ "${#scrub_periods[@]}" -eq 0 ]; then
+    echo "desktop-cost.sh: --scrub-periods needs at least one period" >&2
+    exit 2
+fi
 for period in "${scrub_periods[@]}"; do
     if ! [ "$period" -ge 1 ] 2>/dev/null; then
         echo "desktop-cost.sh: --scrub-periods must be whole seconds, one or more; got '$period'" >&2
@@ -257,6 +261,10 @@ got '$period'" >&2
     fi
 done
 IFS=, read -r -a frame_caps <<<"$FRAME_CAPS"
+if [ "${#frame_caps[@]}" -eq 0 ]; then
+    echo "desktop-cost.sh: --frame-caps needs at least one cap" >&2
+    exit 2
+fi
 for cap in "${frame_caps[@]}"; do
     if ! [ "$cap" -ge "$MIN_FRAME_INTERVAL_MS" ] 2>/dev/null; then
         echo "desktop-cost.sh: --frame-caps must be whole milliseconds, at least \
@@ -892,7 +900,7 @@ still_row() {
 # zero, which is a difference the run did not resolve rather than a
 # negative cost.
 term() {
-    if at_least 0 "$1"; then
+    if at_least 0 "$1" || at_least 0 "$2"; then
         echo ''
     else
         calc '%.0f' "$1 / $2 * 100"

@@ -1272,10 +1272,11 @@ mod tests {
         );
 
         let path = ticket.path().to_str().unwrap();
-        let message =
-            Args::try_parse_from(["andris", "--ticket-file", path, "--scrub-period", "0"])
-                .unwrap_err()
-                .to_string();
+        let refused = |value: &str| {
+            let args = ["andris", "--ticket-file", path, "--scrub-period", value];
+            Args::try_parse_from(args).unwrap_err().to_string()
+        };
+        let message = refused("0");
         assert!(message.contains("--scrub-period"), "{message}");
 
         let top = MAX_SCRUB_PERIOD_SECS.to_string();
@@ -1286,9 +1287,8 @@ mod tests {
             config.scrub_period,
             Duration::from_secs(MAX_SCRUB_PERIOD_SECS)
         );
-        let over = (MAX_SCRUB_PERIOD_SECS + 1).to_string();
-        Args::try_parse_from(["andris", "--ticket-file", path, "--scrub-period", &over])
-            .unwrap_err();
+        let message = refused(&(MAX_SCRUB_PERIOD_SECS + 1).to_string());
+        assert!(message.contains("--scrub-period"), "{message}");
     }
 
     #[test]

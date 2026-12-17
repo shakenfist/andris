@@ -194,7 +194,7 @@ as each phase comes up.
 | 10. Packaging and dogfood soak | PLAN-x11-desktop-phase-10-packaging.md | Complete | andris `553ecfb` (#28), `c0617e9` (#29), `c36e87a` (#49) |
 | 11. Human review | PLAN-x11-desktop-phase-11-review.md | Complete | andris `568a43b` (#51); development `810ce4d` (#335) |
 | 12. Push audit | PLAN-x11-desktop-phase-12-push-audit.md | Complete | andris `3e60a74` (#95) |
-| 13. The two numbers | PLAN-x11-desktop-phase-13-measurement.md | Complete | |
+| 13. The two numbers | PLAN-x11-desktop-phase-13-measurement.md | Complete | andris: this pull request (#193); its merge commit is owed by a follow-up on `develop` |
 
 Phase 13 was not in the plan as written. It exists because the push
 audit closed with two of the success criteria never measured, and a
@@ -903,10 +903,9 @@ carry no audit record in any pull request body or commit message. That
 is ryll's to resolve, was filed there as ryll#738, and that issue is
 closed.
 
-Why this plan is not `Complete`. Of the three conditions recorded
-here, one is outstanding and two have been discharged. All three are
-kept, struck through as they are met, so that a reader can see what
-the status waited on.
+What the `Complete` status waited on. Three conditions were recorded
+and all three are now discharged. They are kept, struck through as they
+were met, so that a reader can see what the status waited on.
 
 1. ~~**Findings remain unresolved.**~~ Discharged.
    `PLAN-TEMPLATE.md`'s `plan-push-audit-phase` block and
@@ -915,8 +914,7 @@ the status waited on.
    fixed and none is declined; the last of them, X1, was fixed in the
    pull request closing #140, and until then filing it was tracking
    rather than resolution. This was a rule rather than a judgement,
-   and settled the status on its own while it stood; condition 2 below
-   is why the plan is still not `Complete` now that it has gone. The
+   and settled the status on its own while it stood. The
    first version of this paragraph named only the unmeasured criteria
    and called #87 "a third reason to hesitate", which read as optional
    weighing of something that was actually the governing condition.

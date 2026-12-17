@@ -116,13 +116,18 @@ def main():
     scratch = tempfile.mkdtemp(prefix='e2e-scroll.')
     fifo = os.path.join(scratch, 'lines')
     size_file = os.path.join(scratch, 'size')
+    xterm_log = os.path.join(scratch, 'xterm.log')
     os.mkfifo(fifo)
     # The shell records the terminal's real size, then shows whatever arrives
     # on the fifo. -hold keeps the last screen up after the writer stops.
     shell = 'stty size > "$1"; exec cat "$2"'
+    # -geometry is in cells, so the size the shell reports is the requested one
+    # whatever font loaded. xterm substitutes its default for a missing font
+    # and says so only on stderr, which is therefore what is checked.
+    log = open(xterm_log, 'w')
     proc = subprocess.Popen(
         [xterm, '-hold', '-fn', FONT, '-b', '0', '-bw', '0', '+sb', '-geometry', f'{cols}x{rows}+0+0',
-         '-e', 'sh', '-c', shell, 'sh', size_file, fifo])
+         '-e', 'sh', '-c', shell, 'sh', size_file, fifo], stderr=log)
     try:
         # Opening the write end blocks until cat has opened the read end, which
         # is the terminal being up.
@@ -138,9 +143,14 @@ def main():
 
         with open(size_file) as f:
             got_rows, got_cols = (int(v) for v in f.read().split())
+        with open(xterm_log) as f:
+            font_complaints = [line.strip() for line in f if 'font' in line.lower()]
+        if font_complaints:
+            raise SystemExit(f'xterm could not use font {FONT}, so the terminal is not the size asked for: '
+                             f'{font_complaints[0]}; is xfonts-base installed?')
         if (got_cols, got_rows) != (cols, rows):
             raise SystemExit(f'asked for a {cols}x{rows} terminal and got {got_cols}x{got_rows}; '
-                             f'is font {FONT} installed?')
+                             f'is the display large enough?')
         print('READY', flush=True)
 
         rng = random.Random(args.seed)

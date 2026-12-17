@@ -425,8 +425,11 @@ at the geometry step 1 reported:
     timeout 150 scripts/e2e-scroll.py --geometry 2176x1360 --rate 60 --duration 120
 
 The host being measured needs `xterm` and `xfonts-base` (the `9x15` bitmap
-font the terminal's cell size depends on); without them the script exits
-before writing anything, which looks like a rig fault and is a missing package.
+font the terminal's cell size depends on). Without xterm the script exits
+before writing anything, which looks like a rig fault and is a missing
+package. Without the font xterm substitutes a smaller one; the script reads
+xterm's own complaint from its stderr and refuses, because a terminal that
+no longer fills the screen would record a flattering figure.
 
 It prints `READY` and then writes, and prints `STOPPED lines=... rate=...`
 when the duration is up. While it is writing, read the frame rate from

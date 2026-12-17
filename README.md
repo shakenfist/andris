@@ -73,6 +73,13 @@ Project reference files:
 - [ARCHITECTURE.md](https://github.com/shakenfist/andris/blob/develop/ARCHITECTURE.md) - Andris's components, data flow and relationship to ryll and kerbside
 - [AGENTS.md](https://github.com/shakenfist/andris/blob/develop/AGENTS.md) - Guide for AI coding assistants
 
+## Commercial support and sponsorship
+
+Paid support for Andris, commercial development and sponsorship are
+arranged with its maintainer, Michael Still: see
+[Work with us](https://mach33labs.com/work-with-us/). Bug reports and
+questions are welcome in the issue tracker either way.
+
 ## License
 
 Apache-2.0

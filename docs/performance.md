@@ -318,6 +318,9 @@ time between them. `--frame-interval-ms` caps that rate, so the scroll
 is measured at the shipped default of 33 ms and at the 20 ms minimum
 andris accepts.
 
+The display column is the rig's `display (kbit/s)` figure converted to
+Mbit/s, so a re-run's column is a thousand times the one here.
+
 | geometry | frame cap | the cap in fps | fps at the client, six runs | CPU (% of a core) | display (Mbit/s) |
 |---|---|---|---|---|---|
 | 2212x1308 | 33 ms | 30.3 | 28.86 to 29.30, median 29.29 | 51.3 to 52.7 | 324 to 329 |
@@ -421,6 +424,10 @@ at the geometry step 1 reported:
 
     timeout 150 scripts/e2e-scroll.py --geometry 2176x1360 --rate 60 --duration 120
 
+The host being measured needs `xterm` and `xfonts-base` (the `9x15` bitmap
+font the terminal's cell size depends on); without them the script exits
+before writing anything, which looks like a rig fault and is a missing package.
+
 It prints `READY` and then writes, and prints `STOPPED lines=... rate=...`
 when the duration is up. While it is writing, read the frame rate from
 `ryll`'s own display, which counts the marks it received -- the same
@@ -467,7 +474,8 @@ rather than in the rig.** A real session is not still in the sense the
 rig means. With nobody touching this one, its metrics line reports no
 frames at all on the draws path but a video stream ticking over at
 about 1.3 frames a second, which the rig's still pass would refuse as a
-desktop that was not still. So 4.77% is what a real, unattended desktop
+desktop that was not still: stream frames carry no `MARK`, but any
+interval that sent frames logs a metrics line, and the pass fails on one. So 4.77% is what a real, unattended desktop
 costs, and 2.56 to 3.05% is what a genuinely static one costs; the
 difference is a stream nobody asked for rather than a rig that
 mispredicts. Both are over the 2% of one core the

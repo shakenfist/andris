@@ -53,7 +53,7 @@ pub const MIN_SCRUB_PERIOD_SECS: u64 = 1;
 pub const DEFAULT_SCRUB_PERIOD_SECS: u64 = SCRUB_PERIOD.as_secs();
 
 const _: () = assert!(
-    Duration::from_secs(DEFAULT_SCRUB_PERIOD_SECS).as_millis() == SCRUB_PERIOD.as_millis(),
+    Duration::from_secs(DEFAULT_SCRUB_PERIOD_SECS).as_nanos() == SCRUB_PERIOD.as_nanos(),
     "SCRUB_PERIOD must be whole seconds, since --scrub-period is in seconds"
 );
 
@@ -1259,7 +1259,7 @@ mod tests {
     }
 
     #[test]
-    fn scrub_period_minimum() {
+    fn scrub_period_bounds() {
         let ticket = ticket_file(b"secret", 0o600);
         let config = parse(&ticket, &["--scrub-period", "60"])
             .validate()
@@ -1277,6 +1277,18 @@ mod tests {
                 .unwrap_err()
                 .to_string();
         assert!(message.contains("--scrub-period"), "{message}");
+
+        let top = MAX_SCRUB_PERIOD_SECS.to_string();
+        let config = parse(&ticket, &["--scrub-period", &top])
+            .validate()
+            .unwrap();
+        assert_eq!(
+            config.scrub_period,
+            Duration::from_secs(MAX_SCRUB_PERIOD_SECS)
+        );
+        let over = (MAX_SCRUB_PERIOD_SECS + 1).to_string();
+        Args::try_parse_from(["andris", "--ticket-file", path, "--scrub-period", &over])
+            .unwrap_err();
     }
 
     #[test]

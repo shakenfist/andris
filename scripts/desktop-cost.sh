@@ -632,9 +632,10 @@ run_still() {
     start_pass "$pass" "$STILL_FRAME_INTERVAL_MS" "$period" '' "$sound" || return 1
     warm_up "$pass" || return 1
 
-    local cpu_open wall_open marks_open channel_open
+    local cpu_open wall_open marks_open channel_open metrics_open
     ryll_stats "$pass" "$work/ryll-$pass.sock" || return 1
     marks_open=${measured[$pass:marks]}
+    metrics_open=$(metrics_count)
     channel_open=${measured[$pass:channel]}
     cpu_open=$(proc_cpu_us "${pids[andris-$pass]}")
     wall_open=$(now_us)
@@ -671,6 +672,14 @@ ${measured[$pass:channel]}) during the window, so the frames in it cannot be cou
     if [ "${measured[$pass:marks_window]}" -gt "$STILL_MARKS_ALLOWED" ]; then
         say "FAIL: ${measured[$pass:marks_window]} frames were marked in the window, over the \
 ${STILL_MARKS_ALLOWED} a still desktop is allowed, so the desktop was not still"
+        return 1
+    fi
+    # Stream frames carry no MARK, so the count above cannot see a
+    # stream; any metrics line can, since an interval that sent
+    # anything at all logs one.
+    if [ "$(metrics_count)" -gt "$metrics_open" ]; then
+        say "FAIL: andris logged $(($(metrics_count) - metrics_open)) metrics lines in the window, \
+so it sent frames (possibly a video stream, which is not marked) and the desktop was not still"
         return 1
     fi
     machine_was_quiet "$pass" || return 1
@@ -858,7 +867,7 @@ report() {
     echo
     echo "| frame cap (ms) | the cap in fps | fps (ryll's marks) | fps (andris) | apart |" \
         "marks in the window | lines a second written | CPU (% of a core) | /proc says |" \
-        "display (kbit/s) | nearer | cores idle, least | cores idle, mean |"
+        "display (kbit/s; the write-up converts to Mbit/s) | nearer | cores idle, least | cores idle, mean |"
     echo "|---|---|---|---|---|---|---|---|---|---|---|---|---|"
     for interval in "${frame_caps[@]}"; do
         local pass=scroll-$interval

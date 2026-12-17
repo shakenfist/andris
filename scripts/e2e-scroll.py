@@ -8,8 +8,9 @@ clock. One line scrolls the terminal by one row, so the rate is also the
 number of times a second the desktop changes, and it has to exceed the frame
 rate being measured or the workload becomes the limit: 60 is above the 50
 frames a second that andris's shortest frame interval allows. The rate is
-the script's statement, never "as fast as the terminal goes": a terminal asked to scroll faster than it can draw coalesces its
-redraws, and the frame rate seen at the far end would then measure xterm's
+the script's statement, never "as fast as the terminal goes": a terminal
+asked to scroll faster than it can draw coalesces its redraws,
+and the frame rate seen at the far end would then measure xterm's
 scheduling rather than the desktop. A line is written, then the script sleeps
 until the next is due; if the terminal stalls the script falls behind and says
 so in the rate it reports, but never bursts to catch up.

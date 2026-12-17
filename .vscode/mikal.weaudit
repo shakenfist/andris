@@ -101,6 +101,10 @@
       "author": "mikal"
     },
     {
+      "path": "andris/src/platform/x11/clipboard.rs",
+      "author": "mikal"
+    },
+    {
       "path": "andris/src/platform/x11/cursor.rs",
       "author": "mikal"
     },
@@ -301,6 +305,10 @@
       "author": "mikal"
     },
     {
+      "path": "scripts/client-cost.sh",
+      "author": "mikal"
+    },
+    {
       "path": "scripts/docker-build-retry.sh",
       "author": "mikal"
     },
@@ -314,6 +322,10 @@
     },
     {
       "path": "scripts/e2e-keylogger.py",
+      "author": "mikal"
+    },
+    {
+      "path": "scripts/e2e-lib.sh",
       "author": "mikal"
     },
     {
@@ -362,6 +374,322 @@
     },
     {
       "path": "scripts/wheel-smoke.sh",
+      "author": "mikal"
+    },
+    {
+      "path": "tools/ci-prune-reviews.sh",
+      "author": "mikal"
+    },
+    {
+      "path": "tools/comment-block-exclude",
+      "author": "mikal"
+    },
+    {
+      "path": "tools/parse-andris-session.py",
+      "author": "mikal"
+    },
+    {
+      "path": "tools/propose-release.sh",
+      "author": "mikal"
+    },
+    {
+      "path": "tools/release-version.sh",
+      "author": "mikal"
+    },
+    {
+      "path": "tools/review-tracking.sh",
+      "author": "mikal"
+    },
+    {
+      "path": "tools/sign-release-tag.sh",
+      "author": "mikal"
+    },
+    {
+      "path": "tools/source-size-exclude",
+      "author": "mikal"
+    },
+    {
+      "path": "tools/source-size-ratchet.py",
+      "author": "mikal"
+    },
+    {
+      "path": "tools/tag-release.sh",
+      "author": "mikal"
+    },
+    {
+      "path": "tools/test-parse-andris-session.sh",
+      "author": "mikal"
+    },
+    {
+      "path": "tools/test-release-version.sh",
+      "author": "mikal"
+    },
+    {
+      "path": "README.md",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/src/config.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/src/lib.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/src/platform/qemu/listener.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/src/platform/x11/damage.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/src/platform/damage.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/src/server/metrics.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/src/server/mod.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/src/server/session.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/tests/cli.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/tests/cursor.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/tests/link.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/tests/support/mod.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "Makefile",
+      "author": "mikal"
+    },
+    {
+      "path": "deny.toml",
+      "author": "mikal"
+    },
+    {
+      "path": ".cargo/audit.toml",
+      "author": "mikal"
+    },
+    {
+      "path": ".cargo",
+      "author": "mikal"
+    },
+    {
+      "path": "clippy.toml",
+      "author": "mikal"
+    },
+    {
+      "path": "renovate.json",
+      "author": "mikal"
+    },
+    {
+      "path": ".gitignore",
+      "author": "mikal"
+    },
+    {
+      "path": ".pre-commit-config.yaml",
+      "author": "mikal"
+    },
+    {
+      "path": ".skillsaw.yaml",
+      "author": "mikal"
+    },
+    {
+      "path": ".devcontainer/Dockerfile",
+      "author": "mikal"
+    },
+    {
+      "path": ".devcontainer/devcontainer.json",
+      "author": "mikal"
+    },
+    {
+      "path": ".devcontainer/wheel/Dockerfile",
+      "author": "mikal"
+    },
+    {
+      "path": ".devcontainer/wheel/requirements.txt",
+      "author": "mikal"
+    },
+    {
+      "path": ".devcontainer/wheel",
+      "author": "mikal"
+    },
+    {
+      "path": ".devcontainer/wheel-smoke/Dockerfile",
+      "author": "mikal"
+    },
+    {
+      "path": ".devcontainer/wheel-smoke",
+      "author": "mikal"
+    },
+    {
+      "path": ".devcontainer",
+      "author": "mikal"
+    },
+    {
+      "path": "AGENTS.md",
+      "author": "mikal"
+    },
+    {
+      "path": "PLAN-TEMPLATE.md",
+      "author": "mikal"
+    },
+    {
+      "path": "PUSH-AUDIT.md",
+      "author": "mikal"
+    },
+    {
+      "path": "SECURITY.md",
+      "author": "mikal"
+    },
+    {
+      "path": "docs/performance.md",
+      "author": "mikal"
+    },
+    {
+      "path": ".github/actions/cargo-cache/action.yml",
+      "author": "mikal"
+    },
+    {
+      "path": ".github/actions/cargo-cache",
+      "author": "mikal"
+    },
+    {
+      "path": ".github/actions",
+      "author": "mikal"
+    },
+    {
+      "path": ".github/workflows/ci.yml",
+      "author": "mikal"
+    },
+    {
+      "path": ".github/workflows/pr-re-review.yml",
+      "author": "mikal"
+    },
+    {
+      "path": ".github/workflows/release.yml",
+      "author": "mikal"
+    },
+    {
+      "path": ".github/workflows/secret-scan.yml",
+      "author": "mikal"
+    },
+    {
+      "path": ".github/workflows/supply-chain.yml",
+      "author": "mikal"
+    },
+    {
+      "path": ".github/actionlint.yaml",
+      "author": "mikal"
+    },
+    {
+      "path": "ARCHITECTURE.md",
+      "author": "mikal"
+    },
+    {
+      "path": "docs/development.md",
+      "author": "mikal"
+    },
+    {
+      "path": "docs/reading-guide.md",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/src/platform/qemu/framebuffer.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/src/server/channel.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/src/server/display.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/src/server/stats.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/src/server/updates/heat.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/src/server/updates",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/src/server",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/tests/display.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/tests/stream.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/tests/support/display.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/tests/support",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/tests",
+      "author": "mikal"
+    },
+    {
+      "path": "Cargo.toml",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/Cargo.toml",
+      "author": "mikal"
+    },
+    {
+      "path": "docs/performance/flow-control-baseline.md",
+      "author": "mikal"
+    },
+    {
+      "path": "docs/performance",
+      "author": "mikal"
+    },
+    {
+      "path": "docs/running.md",
+      "author": "mikal"
+    },
+    {
+      "path": "scripts/desktop-cost.sh",
+      "author": "mikal"
+    },
+    {
+      "path": "scripts/e2e-scroll.py",
+      "author": "mikal"
+    },
+    {
+      "path": "scripts",
       "author": "mikal"
     }
   ],

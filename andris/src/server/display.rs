@@ -86,9 +86,9 @@
 //! be sent one H.264 stream at a time, which [`Streams`] holds; the
 //! stream module says what its messages carry.
 //!
-//! - **Starting.** Each frame that changed something is recorded in the
-//!   [`HeatMap`]: the tiles it changed, and which of them went out
-//!   photographic. When no stream lives, the largest area the heat map
+//! - **Starting.** The platform's changes go into the [`HeatMap`] as the
+//!   damage hub delivers them, and each frame settles which of its
+//!   tiles went out photographic on the change already recorded. When no stream lives, the largest area the heat map
 //!   finds starts one.
 //! - **Feeding.** While a stream lives, damage to its tiles (whole
 //!   tiles: no tile is part stream and part draws) is taken out of the
@@ -464,9 +464,10 @@ struct Display {
     damage_pending: bool,
     /// The earliest the next frame may start.
     next_frame: Instant,
-    /// The framed bytes the last frame sent, which is what the byte
-    /// budget sizes the next frame by. Zero before the first frame, so
-    /// that one always goes.
+    /// The framed bytes the last send put on the wire, which is what
+    /// the byte budget sizes the next frame by. A lossless refresh
+    /// counts, being bytes the client has to take like any other. Zero
+    /// before the first frame, so that one always goes.
     last_frame_bytes: u64,
     /// The earliest the next capture of any kind may start, after a
     /// failed one.
@@ -724,7 +725,8 @@ impl Display {
     /// [`Display::frame`], measuring what it put on the wire: that is
     /// the size the budget holds the next frame against. Measured here
     /// because `frame` has several exits, and every one of them has
-    /// sent what that frame was going to send.
+    /// sent what that frame was going to send. [`Display::refresh`]
+    /// measures itself the same way, for the same reason.
     async fn send_frame(&mut self) -> Result<()> {
         let before = self.conn.sent_bytes();
         let result = self.frame().await;
@@ -966,6 +968,18 @@ impl Display {
         Ok(())
     }
 
+    /// The sends of a refresh of `due`, which `refresh` measures as one.
+    async fn send_refresh(&mut self, due: &Region, draws: &[Draw]) -> Result<()> {
+        self.send_draws(draws).await?;
+        // Every tile of the region was sent losslessly, whether or not a
+        // draw covered it wholly.
+        self.lossy.clear(due);
+        if !draws.is_empty() {
+            self.mark_frame(true).await?;
+        }
+        Ok(())
+    }
+
     /// Send the lossy tiles that are due again losslessly, from the
     /// shadow, and then `MARK`: a frame of its own, which counts against
     /// the rate cap as any frame does.
@@ -991,14 +1005,16 @@ impl Display {
             draws = draws.len(),
             "sending lossy tiles again losslessly"
         );
-        self.send_draws(&draws).await?;
-        // Every tile of the region was sent losslessly, whether or not a
-        // draw covered it wholly.
-        self.lossy.clear(&due);
+        let before = self.conn.sent_bytes();
+        let result = self.send_refresh(&due, &draws).await;
+        // A refresh is bytes on the wire like any frame, and a lossless
+        // one is large, so the budget sizes the next frame by it rather
+        // than by a frame two sends ago. Nothing sent leaves the
+        // prediction alone.
         if !draws.is_empty() {
-            self.mark_frame(true).await?;
+            self.last_frame_bytes = self.conn.sent_bytes().saturating_sub(before);
         }
-        Ok(())
+        result
     }
 
     /// Record a frame sent at `now`, which changed `changed`, of which

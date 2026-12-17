@@ -303,6 +303,13 @@ impl AckWindow {
     fn ack_owed(&self) -> bool {
         self.synced && self.window != 0 && self.unacked >= u64::from(self.window)
     }
+
+    /// Whether an `ACK` arriving now would retire a window nobody
+    /// completed. Unsynced or windowless channels do not count windows,
+    /// so none of their `ACK`s is unearned.
+    fn ack_unearned(&self) -> bool {
+        self.synced && self.window != 0 && !self.ack_owed()
+    }
 }
 
 /// One message read from the client.
@@ -595,6 +602,16 @@ impl<O: ServerOpcode> ChannelConn<O> {
             }
             main_client::ACK => {
                 self.acks = self.acks.saturating_add(1);
+                // An unearned `ACK` opens both gates, so a client sending
+                // them faster than it reads makes `server_drops` read zero
+                // while the channel outruns it. It is not refused -- the
+                // client only removes its own protection -- but say so.
+                if self.ack.as_ref().is_some_and(AckWindow::ack_unearned) {
+                    debug!(
+                        session = self.session.id(),
+                        "an ACK arrived with no window outstanding"
+                    );
+                }
                 if let Some(lag) = self.ack.as_mut().and_then(AckWindow::ack) {
                     self.session.counters().ack_lag(lag);
                 }

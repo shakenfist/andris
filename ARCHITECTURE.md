@@ -89,11 +89,18 @@ screen ends up exact. A capture of a new size re-creates the surface
 first. [`docs/running.md`](docs/running.md) describes what an operator
 sees of all this.
 
-**The stream path.** Each frame the display channel sends also feeds the
-heat map (`server/updates/heat.rs`), which records per tile when it
-changed and whether it went out as JPEG. A cluster of tiles that has
-changed in enough recent frames without a long gap, partly as JPEG,
-becomes a stream (`server/updates/stream.rs`) if the client has the
+**The stream path.** The heat map (`server/updates/heat.rs`) records per
+tile when it changed and whether it went out as JPEG, and the two come
+from different places: the change times are the platform's, drained from
+the damage hub at the rate the platform reports them, while each frame
+the display channel sends supplies the JPEG verdict, settling in place
+the change the platform had already recorded. A frame records
+a change of its own only where no platform damage preceded it: the tiles
+the scrub found, and the first frame of a new or resized surface. Counting
+the changes rather than the frames is what lets a desktop changing faster
+than andris can send start a stream at all. A cluster of tiles that has
+changed often enough within the window without a long gap, partly as
+JPEG, becomes a stream (`server/updates/stream.rs`) if the client has the
 H.264 capabilities. [`docs/running.md`](docs/running.md) has the
 trigger's numbers. While it lives, damage inside its
 rectangle is not encoded as draws: the whole rectangle is captured

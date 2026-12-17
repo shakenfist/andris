@@ -186,8 +186,9 @@ impl HeatMap {
     /// Record a frame sent at `now`: it changed the tiles of `changed`,
     /// and those also in `photographic` went out photographic. Where the
     /// platform already recorded the change this frame carries, the
-    /// verdict settles that change in place; where it did not, as on the
-    /// refresh path, the frame records a change of its own. Regions of
+    /// verdict settles that change in place; where it did not (the
+    /// scrub's findings, the first frame of a new or resized surface),
+    /// the frame records a change of its own. Regions of
     /// another size than the surface's record nothing.
     pub fn record(&mut self, now: Instant, changed: &Region, photographic: &Region) {
         if changed.size() != self.grid.size() {

@@ -963,9 +963,9 @@ async fn a_client_that_stops_acknowledging_cuts_the_target() {
     assert_eq!(stream_target(&server), cap);
 
     // A client that stops acknowledging retires nothing, so a gate
-    // shuts: the byte budget's first, while a budget paces the channel,
-    // and the message ceiling's without one. Frames due meanwhile are
-    // server drops either way, which is what this asserts.
+    // shuts: the byte budget's first, and the message ceiling's behind
+    // it. Frames due meanwhile are server drops either way, which is
+    // what this asserts.
     viewer.acking = false;
     viewer.read_for(&mut client, Duration::from_secs(1)).await;
     wait_until("the target falls", || stream_target(&server) < cap).await;

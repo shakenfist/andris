@@ -378,6 +378,67 @@ machine being busy, quieten the machine rather than lowering
 `--min-idle-cores`: the threshold is what makes the figure comparable
 with the ones above.
 
+#### The operator pass: the same two figures on the real path
+
+Everything above is an Xvfb, a synthetic workload and a client on
+loopback. The case the project actually promises is a real desktop
+watched from another machine over the LAN, and the two differ in the X
+server, the window manager, the content and the network. So the figures
+are also taken by hand on that path, and this is the procedure, written
+down so that a pass which went wrong can be told from a figure that
+came in low, and so that it can be repeated after a change.
+
+On the development host the desktop is an xrdp session on `:20` and
+andris runs as the user unit `andris@20.service`. Substitute the
+display number elsewhere.
+
+**1. Record the conditions.** The session's size is set by whichever
+client resized it last, so read it rather than assuming:
+
+    DISPLAY=:20 xdpyinfo | grep dimensions
+    systemctl --user show andris@20 -p ActiveEnterTimestamp -p ExecMainStartTimestamp
+    uptime
+
+**2. The still figure.** Connect the client, leave the desktop
+untouched -- no typing, no mouse, no window with a clock or a blinking
+cursor in view -- and read the unit's own CPU accounting across two
+minutes:
+
+    u=andris@20
+    a=$(systemctl --user show -P CPUUsageNSec $u); t0=$(date +%s)
+    sleep 120
+    b=$(systemctl --user show -P CPUUsageNSec $u); t1=$(date +%s)
+    awk -v a="$a" -v b="$b" -v s="$((t1 - t0))" \
+        'BEGIN { printf "%.2f%% of a core over %ds\n", (b - a) / 1e9 / s * 100, s }'
+
+`CPUUsageNSec` counts from the unit's current start, so check
+`ActiveEnterTimestamp` has not moved between the two reads: a restart
+in the middle makes the difference meaningless rather than wrong-looking.
+
+**3. The scroll figure.** With the client still connected and its
+window at the session's full size, run the same workload the rig uses,
+at the geometry step 1 reported:
+
+    scripts/e2e-scroll.py --geometry 2176x1360 --rate 60 --duration 120
+
+It prints `READY` and then writes, and prints `STOPPED lines=... rate=...`
+at the end. While it runs, read the frame rate from `ryll`'s own display,
+which counts the marks it received -- the same measure as the rig's
+`fps at the client` column. Record the rate it settles on, not its
+first second, and record the `rate=` the workload reports: a line rate
+under the 60 it was asked for means the terminal, not andris, was the
+limit, and the pass is not a frame-rate figure.
+
+Take the scroll at the shipped cap and again with andris started
+`--frame-interval-ms 20`, as the rig does, since the default cap is
+itself below 30 frames a second only by a hair's breadth.
+
+**4. Record it**, with the geometry, the client, the network between
+them and the date, beside the rig's figures here. Where the operator
+pass and the rig disagree, the operator pass is the figure that counts:
+it is the case the criteria are about, and a rig that does not predict
+it needs that noted under *Limits of these figures*.
+
 ## Method
 
 Everything except the still and scrolling figures is

@@ -441,6 +441,40 @@ Take the scroll at the shipped cap and again with andris started
 `--frame-interval-ms 20`, as the rig does, since the default cap is
 itself below 30 frames a second only by a hair's breadth.
 
+**What it reported, 2026-12-17.** The development host's session at
+2176x1360, watched by `ryll` on a laptop across the LAN, andris running
+as the user unit with no option touching audio or the frame cap:
+
+| | operator pass | the rig, 2212x1308 |
+|---|---|---|
+| Still, % of one core | 4.77 over 120 s | 2.56 to 3.05 |
+| Scroll, fps at the client | 29.3 | 28.86 to 29.30 |
+| Scroll, fps andris sent | 28.9 to 29.3 | 28.86 to 29.30 |
+| Workload's own line rate | 60.00 of 60 asked | 60.00 |
+
+**The frame rate agrees, and that is the result the rig could not
+produce for itself.** Its own two readings are of the same `MARK`
+messages over a loopback socket, so their agreement says nothing about
+delivery. Here the client's displayed rate, 29.3, sits inside the range
+andris's metrics line reported sending, 28.9 to 29.3, across a real
+network to a real client: the link delivered what the desktop produced,
+and the rig's frame-rate figures can be read as figures about the real
+path. The first attempt was discarded because the client's displayed
+rate did not settle; the second settled within a few seconds and held.
+
+**The still figure does not agree, and the reason is in the journal
+rather than in the rig.** A real session is not still in the sense the
+rig means. With nobody touching this one, its metrics line reports no
+frames at all on the draws path but a video stream ticking over at
+about 1.3 frames a second, which the rig's still pass would refuse as a
+desktop that was not still. So 4.77% is what a real, unattended desktop
+costs, and 2.56 to 3.05% is what a genuinely static one costs; the
+difference is a stream nobody asked for rather than a rig that
+mispredicts. Both are over the 2% of one core the plan's criterion
+asked for, and the open playback capture described in
+[#192](https://github.com/shakenfist/andris/issues/192) is the largest
+single term in both.
+
 **4. Record it**, with the geometry, the client, the network between
 them and the date, beside the rig's figures here. Where the operator
 pass and the rig disagree, the operator pass is the figure that counts:
@@ -546,6 +580,12 @@ The rig never touches a display it did not start: `DISPLAY`,
   not as quiet as it looked, and read 30 to 60% low in the windows
   that were contended. The idle-core check exists because of it, and
   every still figure here was taken with it in force.
+* The rig's still figure is for a desktop that is genuinely static,
+  which a real session is not: the one the operator pass measured was
+  streaming about 1.3 frames a second with nobody at it, and cost 4.77%
+  of a core against the rig's 2.56 to 3.05%. Read the rig's figure as
+  the floor for a session doing nothing at all rather than as a
+  prediction of an unattended desktop.
 * The scrolling terminal is an `xterm` on an Xvfb under software
   rendering, written to at a fixed rate. A real terminal on a real
   desktop differs in how much of each row changes and in how fast the

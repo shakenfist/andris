@@ -91,14 +91,18 @@ Options:
                        empty for none (default 4)
   --frame-caps LIST    comma-separated frame intervals in milliseconds,
                        one scroll pass each (default 33,20)
+  --min-idle-cores N   how much of the machine must be idle at every
+                       sample through a window, counted in cores, for
+                       that window's figure to count (default 2)
   --help               print this and exit
 
 A pass fails, and the run exits non-zero, if the client never reaches
 the desktop at the stated geometry, if the client drops during the
 window, if andris's count of the frames it marked disagrees with ryll's
 count of the marks it received, if andris's own CPU figure disagrees
-with /proc, if ryll's counters change display channel mid-window, or if
-the desktop was not still in a still pass.
+with /proc, if ryll's counters change display channel mid-window, if
+the desktop was not still in a still pass, or if anything other than
+this run left the machine short of idle cores while a window was open.
 
 Environment: RYLL (required), ANDRIS (default target/release/andris),
 PORT (default 5941).
@@ -124,6 +128,13 @@ SILENT_SCRUB_PERIODS=$SHIPPED_SCRUB_SECS
 # MIN_FRAME_INTERVAL_MS: the cap as shipped, and the shortest andris
 # accepts.
 FRAME_CAPS=33,20
+# How much of the machine must be idle at every sample through a window
+# for its figure to be a figure about andris. A machine with nothing
+# spare does not inflate andris's CPU, it starves it: andris waits for a
+# core, takes less time than its work wanted, and the window reads low.
+# Counted in cores rather than as a share of the machine, so that the
+# bar does not move with how many cores there are.
+MIN_IDLE_CORES=2
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -137,6 +148,10 @@ while [ $# -gt 0 ]; do
             shift 2
             ;;
         --frame-caps) FRAME_CAPS=${2:?--frame-caps needs a list of milliseconds}; shift 2 ;;
+        --min-idle-cores)
+            MIN_IDLE_CORES=${2:?--min-idle-cores needs a number of cores}
+            shift 2
+            ;;
         --help | -h) usage; exit 0 ;;
         *) echo "desktop-cost.sh: unknown option '$1'" >&2; usage >&2; exit 2 ;;
     esac
@@ -177,6 +192,11 @@ CPU_TOLERANCE_SHARE=0.15
 # refresh of something the warm-up drew, not room for a desktop that is
 # quietly moving.
 STILL_MARKS_ALLOWED=2
+# How often MIN_IDLE_CORES is checked while a window is open.
+IDLE_SAMPLE_SECS=5
+# Readings a window needs before the rig will speak for the machine
+# being quiet through it.
+IDLE_SAMPLES_NEEDED=3
 # How many times one term of the still floor must be the other before the
 # report calls it the bigger part of what a still desktop costs. Below
 # it the run has not separated them, and saying which is larger would be
@@ -204,6 +224,11 @@ if ! [ "$WARMUP" -ge 0 ] 2>/dev/null; then
 fi
 if ! awk -v r="$RATE" 'BEGIN { exit !(r > 0) }'; then
     echo "desktop-cost.sh: --rate must be a positive number of lines a second" >&2
+    exit 2
+fi
+if ! awk -v c="$MIN_IDLE_CORES" 'BEGIN { exit !(c == c + 0 && c >= 0) }'; then
+    echo "desktop-cost.sh: --min-idle-cores must be a number of cores, zero or more; \
+got '$MIN_IDLE_CORES'" >&2
     exit 2
 fi
 if ! [[ $GEOMETRY =~ ^[0-9]+x[0-9]+$ ]]; then
@@ -394,6 +419,60 @@ now_us() {
     echo $(($(date +%s%N) / 1000))
 }
 
+# The machine's cores, and its total and idle jiffies, from the
+# kernel's own counters. A container shares the host's /proc/stat, so
+# all three are the whole machine's: that is the point of reading them,
+# since the cores andris competes for are the host's. proc(5) puts idle
+# in field 5 and iowait, which is also not work, in field 6.
+host_cpu() {
+    awk '/^cpu[0-9]/ { cores++ }
+         $1 == "cpu" { for (i = 2; i <= NF; i++) total += $i; idle = $5 + $6 }
+         END { print cores, total, idle }' /proc/stat
+}
+
+# idle_cores: how many cores were idle over each IDLE_SAMPLE_SECS slice,
+# one a line, until killed. Run in the background for the length of a
+# window, so that a figure can be refused for the machine it was taken
+# on rather than published with a caveat about it.
+idle_cores() {
+    local cores total_open idle_open total_close idle_close
+    read -r cores total_open idle_open < <(host_cpu)
+    while sleep "$IDLE_SAMPLE_SECS"; do
+        read -r _ total_close idle_close < <(host_cpu)
+        if [ "$total_close" -gt "$total_open" ]; then
+            calc '%.2f' "($idle_close - $idle_open) / ($total_close - $total_open) * $cores"
+            echo
+        fi
+        total_open=$total_close
+        idle_open=$idle_close
+    done
+}
+
+# machine_was_quiet PASS: fails, with a FAIL line, unless the machine
+# kept MIN_IDLE_CORES spare at every sample while the window was open.
+# This is a validity check and not a figure: a window the machine was
+# busy through measures how little CPU andris was given, not how much
+# its work costs.
+machine_was_quiet() {
+    local pass=$1 samples min mean
+    read -r samples min mean < <(awk 'NF { n++; sum += $1; if (n == 1 || $1 < min) min = $1 }
+        END { printf "%d %s %.2f\n", n, (n ? min : "-"), (n ? sum / n : 0) }' \
+        "$work/idle-$pass.log")
+    measured[$pass:idle_min]=$min
+    measured[$pass:idle_mean]=$mean
+    if [ "$samples" -lt "$IDLE_SAMPLES_NEEDED" ]; then
+        say "FAIL: the window took $samples readings of how busy the machine was, under the \
+${IDLE_SAMPLES_NEEDED} it takes to speak for the machine having been quiet"
+        return 1
+    fi
+    if ! at_least "$min" "$MIN_IDLE_CORES"; then
+        say "FAIL: the machine had ${min} cores idle at its busiest point in the window, under \
+the ${MIN_IDLE_CORES} a figure is measured with here, so something other than this run was \
+taking the cores and andris's figure reads low"
+        return 1
+    fi
+}
+
 # The metrics lines in andris's log for this pass, colour stripped.
 metrics_lines() {
     plain "$log" | grep 'metrics: ' || true
@@ -559,7 +638,9 @@ run_still() {
     wall_open=$(now_us)
 
     say "measuring for ${DURATION}s with nothing touching the desktop"
+    start "idle-$pass" idle_cores
     sleep "$DURATION"
+    stop "idle-$pass" TERM any || return 1
     if ! alive "${pids[andris-$pass]}"; then
         say "FAIL: andris exited during the window"
         return 1
@@ -590,8 +671,10 @@ ${measured[$pass:channel]}) during the window, so the frames in it cannot be cou
 ${STILL_MARKS_ALLOWED} a still desktop is allowed, so the desktop was not still"
         return 1
     fi
+    machine_was_quiet "$pass" || return 1
     say "andris used ${measured[$pass:cpu]}% of a core over ${measured[$pass:window]}s, \
-marking ${measured[$pass:marks_window]} frames"
+marking ${measured[$pass:marks_window]} frames, with ${measured[$pass:idle_min]} cores idle at \
+the machine's busiest"
 }
 
 # One scroll pass: a full-screen terminal scrolling at the workload's
@@ -625,8 +708,10 @@ run_scroll() {
     wall_open=$(now_us)
 
     say "measuring for ${WINDOW_SECONDS}s (${WINDOW_TICKS} metrics intervals)"
+    start "idle-$pass" idle_cores
     wait_until "$((WINDOW_SECONDS + 2 * STATS_INTERVAL + 10))" "andris-$pass" \
         "${WINDOW_TICKS} metrics intervals" window_full "$WINDOW_TICKS" || return 1
+    stop "idle-$pass" TERM any || return 1
 
     local cpu_close wall_close
     ryll_stats "$pass" "$work/ryll-$pass.sock" || return 1
@@ -705,6 +790,7 @@ ${apart} points apart, where ${allowed} is the most allowed"
         return 1
     fi
     say "andris reported ${reported}% of a core; /proc says ${external}%, within ${allowed} points"
+    machine_was_quiet "$pass" || return 1
 
     # Which of the two limits the figure sits nearer. The cap is the
     # thing being measured; the workload's line rate is the thing that
@@ -739,8 +825,8 @@ report() {
         "started with --no-audio, which offers no playback channel at all."
     echo
     echo "| scrub period (s) | sound | CPU (% of a core) | window (s) |" \
-        "frames marked in the window |"
-    echo "|---|---|---|---|---|"
+        "frames marked in the window | cores idle, least | cores idle, mean |"
+    echo "|---|---|---|---|---|---|---|"
     for period in "${scrub_periods[@]}"; do
         still_row "$period" on
     done
@@ -770,24 +856,26 @@ report() {
     echo
     echo "| frame cap (ms) | the cap in fps | fps (ryll's marks) | fps (andris) | apart |" \
         "marks in the window | lines a second written | CPU (% of a core) | /proc says |" \
-        "display (kbit/s) | nearer |"
-    echo "|---|---|---|---|---|---|---|---|---|---|---|"
+        "display (kbit/s) | nearer | cores idle, least | cores idle, mean |"
+    echo "|---|---|---|---|---|---|---|---|---|---|---|---|---|"
     for interval in "${frame_caps[@]}"; do
         local pass=scroll-$interval
-        printf '| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |\n' \
+        printf '| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |\n' \
             "$interval" "${measured[$pass:cap_fps]}" "${measured[$pass:fps_client]}" \
             "${measured[$pass:fps]}" "${measured[$pass:fps_apart]}" \
             "${measured[$pass:marks_window]}" "${measured[$pass:workload_rate]}" \
             "${measured[$pass:cpu]}" "${measured[$pass:cpu_external]}" \
-            "${measured[$pass:display_kbps]}" "${measured[$pass:nearer]}"
+            "${measured[$pass:display_kbps]}" "${measured[$pass:nearer]}" \
+            "${measured[$pass:idle_min]}" "${measured[$pass:idle_mean]}"
     done
 }
 
 # still_row PERIOD SOUND: one row of the still table.
 still_row() {
     local pass=still-$1-$2
-    printf '| %s | %s | %s | %s | %s |\n' "$1" "$2" "${measured[$pass:cpu]}" \
-        "${measured[$pass:window]}" "${measured[$pass:marks_window]}"
+    printf '| %s | %s | %s | %s | %s | %s | %s |\n' "$1" "$2" "${measured[$pass:cpu]}" \
+        "${measured[$pass:window]}" "${measured[$pass:marks_window]}" \
+        "${measured[$pass:idle_min]}" "${measured[$pass:idle_mean]}"
 }
 
 # term DIFFERENCE: a difference between two still figures as a share of

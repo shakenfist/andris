@@ -369,8 +369,11 @@ which measures what one desktop costs andris: the CPU of a session
 watching a still desktop, and the frame rate a scrolling full-screen
 terminal reaches. Like `client-cost` it is run by hand, never in CI,
 and on a machine with nothing else of consequence running. This rig
-needs that at least as much: the still figure is a fraction of one
-percent of a core, so contention shows up directly in it.
+needs that at least as much, and it checks rather than trusts: it
+samples how many cores are idle while each window is open and refuses
+the pass if the machine ran short, because a busy machine does not
+inflate andris's figure but starves it, so the window reads low. The
+least and the mean it saw sit beside every figure it prints.
 
 The still figure is a floor, not a cost, and the rig reports it as
 three terms: the scrub, which re-reads the whole desktop over its
@@ -391,8 +394,9 @@ It refuses rather than reports a figure it cannot stand behind: a pass
 fails if the client never reaches the desktop at the stated geometry or
 drops during the window, if andris's count of the frames it marked
 disagrees with ryll's count of the marks it received, if andris's own
-CPU figure disagrees with `/proc`, or if the desktop was not still in a
-still pass. Every figure it prints carries its geometry, window, frame
+CPU figure disagrees with `/proc`, if the desktop was not still in a
+still pass, or if the machine had fewer than `--min-idle-cores` cores
+idle at any sample while a window was open. Every figure it prints carries its geometry, window, frame
 cap and scrub period. The rig runs on its own Xvfb and never touches
 the display it was started from.
 

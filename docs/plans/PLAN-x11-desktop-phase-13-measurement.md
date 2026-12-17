@@ -430,6 +430,7 @@ is a separate decision and not an escape hatch.
 | 13g | — | — | — | **Operator pass (Michael, not a sub-agent).** Write the runbook into `docs/performance.md` per decision 7 -- exact commands, fields to read, what to record -- then Michael runs it: ryll's GUI on the laptop, over the LAN, against the xrdp session on the development host at its native 2,212x1,308. He records the GUI's fps on a scrolling full-screen terminal, and andris's CPU from the systemd unit with the session still. This step is a gate: the plan cannot close without it. |
 | 13h | high | opus | none | Close the plan out. The planning commit already corrected the stale premises, the ryll#738 Future work entry and the #13 state, so do not revisit those -- read the end of *What the survey found* first. What is left is the outcome. In `docs/plans/PLAN-x11-desktop.md`: rewrite both unmeasured success criteria (search for `**Not measured.**`, two hits) to cite `docs/performance.md`'s new section per decision 8, with the 30 fps one reworded per decision 4 -- old wording struck through with its reason, in the form the kerbside drop in that same criterion already uses. Strike completion condition 2 (`**Two success criteria are short.**`) as discharged; conditions 1 and 3 beside it show the form. Set phase 13's Execution row and the `docs/plans/index.md` row to `Complete`, and make that row's phase-13 parenthetical say what the figures turned out to be rather than what the phase set out to do. If decision 10's miss case applies, do not set `Complete`: report and stop. |
 | 13i | medium | sonnet | none | The clipboard test, per decision 9. In `andris/src/platform/x11/clipboard.rs`'s existing test module, test that clipboard bytes which are not valid UTF-8 are repaired rather than refused: the behaviour at `:258` (`from_utf8_lossy`), documented at `:253`. The function under test is the one at `:253-259`; `:1311-1350` shows the module's atom-stub style. The file is 1,509 lines against the ratchet's 1,500, so it is already over and **must not grow further than the test needs** -- if the test cannot be added without pushing it further, say so and stop rather than inventing a split, which is #15's work. The planning commit has already corrected the plan's text about #13's state, so this step adds the test and nothing else. |
+| 13k | high | opus | none | **Management session, after 13f's first series.** The rig takes a figure about andris only if andris could have a core when it wanted one, so sample how many cores the machine has idle while each window is open and refuse the pass below `--min-idle-cores`, default 2. The least and the mean belong beside every figure the rig prints, so a marginal run is visible rather than silent. This is the same shape as the five validity checks already in `scripts/desktop-cost.sh`, and it exists because the first series was taken on a machine that was not as quiet as the write-up said. Prove the refusal fires against real contention, not only against an absurd threshold, and then re-run the still series. |
 | 13j | medium | sonnet | none | Verify and prepare the landing. `pre-commit run --all-files`, `make lint`, `make test`, and `make e2e` since 13a touched the shared shell library every e2e lane sources. Run the `mutation-check` helper over 13d's two pass-validity checks -- the server-versus-client fps disagreement and the `/proc` cross-check -- breaking each and proving the rig reports a failed pass. A rig whose validity checks do not fire is the failure mode this whole phase is guarding against, so this is the step that proves the guard. Draft the PR body. Do not file anything or open anything. |
 
 Steps run in sequence. 13d depends on 13a, 13b and 13c; 13e depends on
@@ -551,6 +552,34 @@ other two predate it. All four are corrected without quoting a figure,
 since every figure so far comes from a busy machine at a geometry the
 criteria do not name. What is stated is the ordering, which held in
 every run.
+
+**2026-12-17 (AEDT), reviewing 13f: the first series was measured on a
+machine that was not quiet, so it was re-run.** Every figure in 13f's
+write-up traced correctly to a line in a saved run log -- all twelve
+still figures, all twenty-four frame-rate rows, the ranges, the
+medians, the counts. The conditions did not. The write-up said 75 to
+98% of the CPU was idle through the still windows; 13f's own load
+sampler recorded repeated bursts to 0% idle at load 13 to 20, inside
+the still windows of at least four of the twelve runs, and a backup
+running again inside another, where the write-up said it had finished
+before the first run. This host was carrying two other Claude sessions
+at the time.
+
+The direction of the error is what made it worth acting on. Contention
+does not inflate andris's CPU figure, it starves it: the quiet windows
+measured *high* (2.96, 2.81, 2.80) and the contended ones *low* (1.03,
+0.83, 1.37), consistently. So the threefold spread the write-up
+presented as a property of andris was substantially the host's other
+work, and "read it as one to three points, not as its median" was the
+wrong lesson to publish.
+
+The fix is step 13k, in the rig rather than in the prose: a window is
+refused if the machine was short of idle cores while it was open, on
+the same principle the rig already applies to a desktop that was not
+still. A caveat in `docs/performance.md` would have described one
+afternoon; a check makes the figure reproducible for whoever runs it
+next. Michael chose the check and offered to keep the machine quiet
+while the series re-ran.
 
 **One consequence worth flagging for review.** Decision 2's amendment
 means this phase now adds production code -- a command-line flag --

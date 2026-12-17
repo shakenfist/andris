@@ -422,7 +422,7 @@ in the middle makes the difference meaningless rather than wrong-looking.
 window at the session's full size, run the same workload the rig uses,
 at the geometry step 1 reported:
 
-    timeout 150 scripts/e2e-scroll.py --geometry 2176x1360 --rate 60 --duration 120
+    DISPLAY=:20 timeout 150 scripts/e2e-scroll.py --geometry 2176x1360 --rate 60 --duration 120
 
 The host being measured needs `xterm` and `xfonts-base` (the `9x15` bitmap
 font the terminal's cell size depends on). Without xterm the script exits

@@ -77,7 +77,7 @@ Options:
                        exactly this long, and is printed beside each
                        still figure
   --warmup SECS        seconds discarded after the client is watching and
-                       before a window opens, at least 10 so the
+                       before a window opens, at least 20 so the
                        first frame's metrics line is logged first
                        (default 20)
   --rate LINES_PER_SEC lines a second the scroll workload writes, which
@@ -101,8 +101,8 @@ the desktop at the stated geometry, if the client drops during the
 window, if andris's count of the frames it marked disagrees with ryll's
 count of the marks it received, if andris's own CPU figure disagrees
 with /proc, if ryll's counters change display channel mid-window, if
-the desktop was not still in a still pass, or if anything other than
-this run left the machine short of idle cores while a window was open.
+the desktop was not still in a still pass, or if the machine as a
+whole (this run included) was short of idle cores while a window was open.
 
 Environment: RYLL (required), ANDRIS (default target/release/andris),
 PORT (default 5941).
@@ -187,10 +187,11 @@ FPS_TOLERANCE_SHARE=0.15
 CPU_TOLERANCE_POINTS=2.0
 CPU_TOLERANCE_SHARE=0.15
 # How many frames a still desktop may be marked in its window and still
-# count as still. The scrub finds nothing to send on a desktop that is
-# not changing, so the honest number is zero; two is room for a lossless
-# refresh of something the warm-up drew, not room for a desktop that is
-# quietly moving.
+# count as still. A marked frame also makes andris log a metrics line for
+# its interval, and the check that no metrics line appeared in the window
+# fails the pass first, so this allowance only covers a mark whose line is
+# logged after that check reads the log. It is not room for a desktop that
+# is quietly moving.
 STILL_MARKS_ALLOWED=2
 # How often MIN_IDLE_CORES is checked while a window is open.
 IDLE_SAMPLE_SECS=5
@@ -220,9 +221,10 @@ if ! [ "$DURATION" -ge $((2 * STATS_INTERVAL)) ] 2>/dev/null; then
 fi
 # The client's first frame is always sent at session start, and the metrics
 # line covering it is logged up to one interval later. A window opening
-# sooner would contain that line and a still pass would refuse itself.
-if ! [ "$WARMUP" -ge "$STATS_INTERVAL" ] 2>/dev/null; then
-    echo "desktop-cost.sh: --warmup must be a whole number of seconds, at least $STATS_INTERVAL" >&2
+# at that moment would contain that line and a still pass would refuse
+# itself, so the floor is two intervals.
+if ! [ "$WARMUP" -ge $((2 * STATS_INTERVAL)) ] 2>/dev/null; then
+    echo "desktop-cost.sh: --warmup must be a whole number of seconds, at least $((2 * STATS_INTERVAL))" >&2
     exit 2
 fi
 if ! awk -v r="$RATE" 'BEGIN { exit !(r > 0) }'; then
@@ -475,8 +477,8 @@ ${IDLE_SAMPLES_NEEDED} it takes to speak for the machine having been quiet"
     fi
     if ! at_least "$min" "$MIN_IDLE_CORES"; then
         say "FAIL: the machine had ${min} cores idle at its busiest point in the window, under \
-the ${MIN_IDLE_CORES} a figure is measured with here, so something other than this run was \
-taking the cores and andris's figure reads low"
+the ${MIN_IDLE_CORES} a figure is measured with here, so the machine as a whole (this run \
+included) was short of cores and andris's figure may read low"
         return 1
     fi
 }

@@ -42,6 +42,7 @@ on it.
 import argparse
 import os
 import random
+import re
 import shutil
 import signal
 import subprocess
@@ -144,7 +145,7 @@ def main():
         with open(size_file) as f:
             got_rows, got_cols = (int(v) for v in f.read().split())
         with open(xterm_log) as f:
-            font_complaints = [line.strip() for line in f if 'font' in line.lower()]
+            font_complaints = [line.strip() for line in f if re.search(r'(unable|cannot|can.t|could not) (to )?(open|load|find)\b.*font', line, re.I)]
         if font_complaints:
             raise SystemExit(f'xterm could not use font {FONT}, so the terminal is not the size asked for: '
                              f'{font_complaints[0]}; is xfonts-base installed?')

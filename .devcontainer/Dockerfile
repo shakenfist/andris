@@ -23,7 +23,8 @@ RUN apt-get update && apt-get install -y \
     && rm -rf /var/lib/apt/lists/*
 
 # A headless X server, to test the X11 backend against, and the X
-# clients the end-to-end test (`make e2e`) runs on it:
+# clients the end-to-end test (`make e2e`) and the cost measurements
+# run on it:
 #   - xvfb: the virtual framebuffer X server
 #   - xauth: X authorisation cookies, for Xvfb -auth and xvfb-run
 #   - x11-utils: xdpyinfo, which scripts/e2e.sh polls until Xvfb answers
@@ -32,6 +33,11 @@ RUN apt-get update && apt-get install -y \
 #   - xclip: copies to and pastes from the X clipboard, for the clipboard
 #     tests in andris/tests/x11.rs
 #   - x11-xserver-utils: xrandr, to look at and change the screen size
+#   - xterm: a real terminal for scripts/e2e-scroll.py to scroll, the
+#     workload the desktop's cost is measured under
+#   - xfonts-base: the 9x15 bitmap font that script sizes its terminal in
+#     cells of. xterm pulls it in today; naming it here keeps the rig's
+#     geometry from resting on another package's dependencies
 #   - pulseaudio: a sound server, for the audio tests
 #   - pulseaudio-utils: pacat, to play and record on it in those tests
 # Ryll's headless build (`make ryll-headless`) needs nothing beyond the
@@ -45,6 +51,8 @@ RUN apt-get update && apt-get install -y \
     python3-xlib \
     xclip \
     x11-xserver-utils \
+    xterm \
+    xfonts-base \
     pulseaudio \
     pulseaudio-utils \
     && rm -rf /var/lib/apt/lists/*

@@ -36,6 +36,11 @@ use support::{TestClient, TestServer, display_options, wait_until};
 /// 192-row desktop of three slices, a pass takes 75 ms.
 const SHORT_SCRUB: Duration = Duration::from_millis(400);
 
+/// A scrub period long enough that its first slice is not due until
+/// long after any test has finished: ten minutes is thirty-seven
+/// seconds a tick.
+const LONG_SCRUB: Duration = Duration::from_secs(600);
+
 /// Move the square, and return the rectangles andris should send: the
 /// tiles the square left and entered, merged. Every one of those tiles
 /// changes, since the square moves by less than a tile.
@@ -879,6 +884,22 @@ async fn a_change_damage_missed_arrives_through_the_scrub() {
     assert_eq!(boxes, vec![wire_rect(Rectangle::new(192, 128, 64, 64))]);
     screen.assert_shows(&server.platform.desktop().unwrap());
     expect_quiet(&mut client).await;
+}
+
+#[tokio::test]
+async fn a_long_scrub_period_leaves_an_unreported_change_waiting() {
+    let server = TestServer::start_with_intervals(INTERVAL, LONG_SCRUB).await;
+    let (server, _main, mut client) = open_display_on(server, capabilities::DEFAULT_DISPLAY).await;
+    let _screen = start(&server, &mut client, image_compression::AUTO_GLZ).await;
+
+    // The same paint as the test above, which reaches the client within
+    // SHORT_SCRUB there. Nothing else differs, so what arrives and what
+    // does not is the period and only the period.
+    server
+        .platform
+        .paint_undamaged(Rectangle::new(200, 140, 20, 20), (1, 2, 3))
+        .unwrap();
+    expect_quiet_for(&mut client, SHORT_SCRUB * 4).await;
 }
 
 #[tokio::test]

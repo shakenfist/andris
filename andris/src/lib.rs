@@ -337,6 +337,7 @@ fn server_options(config: Config) -> ServerOptions {
         ticket: config.ticket,
         display: DisplayOptions {
             frame_interval: config.frame_interval,
+            scrub_period: config.scrub_period,
             jpeg_quality: config.jpeg_quality,
             ..DisplayOptions::default()
         },
@@ -580,6 +581,7 @@ mod tests {
                 },
             },
             frame_interval: Duration::from_millis(40),
+            scrub_period: Duration::from_secs(90),
             jpeg_quality: JpegQuality::new(70),
             max_clients: NonZeroUsize::new(2).unwrap(),
             client_timeout: Some(Duration::from_secs(45)),
@@ -604,6 +606,7 @@ mod tests {
         assert_eq!(options.max_clients.get(), 2);
         assert_eq!(options.client_timeout, Some(Duration::from_secs(45)));
         assert_eq!(options.display.frame_interval, Duration::from_millis(40));
+        assert_eq!(options.display.scrub_period, Duration::from_secs(90));
         assert_eq!(options.display.jpeg_quality, JpegQuality::new(70));
         assert_eq!(
             options.display.byte_budget, DEFAULT_DISPLAY_BYTE_BUDGET,

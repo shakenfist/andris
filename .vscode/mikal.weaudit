@@ -417,35 +417,7 @@
       "author": "mikal"
     },
     {
-      "path": "ARCHITECTURE.md",
-      "author": "mikal"
-    },
-    {
-      "path": "docs/running.md",
-      "author": "mikal"
-    },
-    {
-      "path": "docs/reading-guide.md",
-      "author": "mikal"
-    },
-    {
-      "path": "andris/src/config.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "andris/src/lib.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "andris/src/platform/qemu/framebuffer.rs",
-      "author": "mikal"
-    },
-    {
       "path": "andris/src/platform/qemu/listener.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "andris/src/platform/qemu",
       "author": "mikal"
     },
     {
@@ -454,14 +426,6 @@
     },
     {
       "path": "andris/src/platform/damage.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "andris/src/server/channel.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "andris/src/server/display.rs",
       "author": "mikal"
     },
     {
@@ -477,22 +441,6 @@
       "author": "mikal"
     },
     {
-      "path": "andris/src/server/stats.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "andris/src/server/updates/heat.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "andris/src/server/updates",
-      "author": "mikal"
-    },
-    {
-      "path": "andris/src/server",
-      "author": "mikal"
-    },
-    {
       "path": "andris/tests/cli.rs",
       "author": "mikal"
     },
@@ -501,43 +449,11 @@
       "author": "mikal"
     },
     {
-      "path": "andris/tests/display.rs",
-      "author": "mikal"
-    },
-    {
       "path": "andris/tests/link.rs",
       "author": "mikal"
     },
     {
-      "path": "andris/tests/stream.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "andris/tests/support/display.rs",
-      "author": "mikal"
-    },
-    {
       "path": "andris/tests/support/mod.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "andris/tests/support",
-      "author": "mikal"
-    },
-    {
-      "path": "andris/tests",
-      "author": "mikal"
-    },
-    {
-      "path": "Cargo.toml",
-      "author": "mikal"
-    },
-    {
-      "path": "andris/Cargo.toml",
-      "author": "mikal"
-    },
-    {
-      "path": "Makefile",
       "author": "mikal"
     },
     {
@@ -573,10 +489,6 @@
       "author": "mikal"
     },
     {
-      "path": ".devcontainer/Dockerfile",
-      "author": "mikal"
-    },
-    {
       "path": ".devcontainer/devcontainer.json",
       "author": "mikal"
     },
@@ -601,10 +513,6 @@
       "author": "mikal"
     },
     {
-      "path": ".devcontainer",
-      "author": "mikal"
-    },
-    {
       "path": "AGENTS.md",
       "author": "mikal"
     },
@@ -618,22 +526,6 @@
     },
     {
       "path": "SECURITY.md",
-      "author": "mikal"
-    },
-    {
-      "path": "docs/development.md",
-      "author": "mikal"
-    },
-    {
-      "path": "docs/performance.md",
-      "author": "mikal"
-    },
-    {
-      "path": "docs/performance/flow-control-baseline.md",
-      "author": "mikal"
-    },
-    {
-      "path": "docs/performance",
       "author": "mikal"
     },
     {
@@ -670,6 +562,62 @@
     },
     {
       "path": ".github/actionlint.yaml",
+      "author": "mikal"
+    },
+    {
+      "path": "ARCHITECTURE.md",
+      "author": "mikal"
+    },
+    {
+      "path": "docs/reading-guide.md",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/src/platform/qemu/framebuffer.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/src/server/channel.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/src/server/stats.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/src/server/updates/heat.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/src/server/updates",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/tests/stream.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/tests/support/display.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/tests/support",
+      "author": "mikal"
+    },
+    {
+      "path": "Cargo.toml",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/Cargo.toml",
+      "author": "mikal"
+    },
+    {
+      "path": "docs/performance/flow-control-baseline.md",
+      "author": "mikal"
+    },
+    {
+      "path": "docs/performance",
       "author": "mikal"
     }
   ],

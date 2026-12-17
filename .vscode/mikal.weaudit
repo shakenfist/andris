@@ -101,10 +101,6 @@
       "author": "mikal"
     },
     {
-      "path": "andris/src/platform/x11/clipboard.rs",
-      "author": "mikal"
-    },
-    {
       "path": "andris/src/platform/x11/cursor.rs",
       "author": "mikal"
     },
@@ -305,10 +301,6 @@
       "author": "mikal"
     },
     {
-      "path": "scripts/client-cost.sh",
-      "author": "mikal"
-    },
-    {
       "path": "scripts/docker-build-retry.sh",
       "author": "mikal"
     },
@@ -322,10 +314,6 @@
     },
     {
       "path": "scripts/e2e-keylogger.py",
-      "author": "mikal"
-    },
-    {
-      "path": "scripts/e2e-lib.sh",
       "author": "mikal"
     },
     {
@@ -374,10 +362,6 @@
     },
     {
       "path": "scripts/wheel-smoke.sh",
-      "author": "mikal"
-    },
-    {
-      "path": "scripts",
       "author": "mikal"
     }
   ],

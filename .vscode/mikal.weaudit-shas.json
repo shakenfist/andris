@@ -81,10 +81,6 @@
       "sha": "0b097ede652cecbdfbffa9be40a0cb298e2b2a58",
       "date": "2026-12-14"
     },
-    "andris/src/platform/x11/clipboard.rs": {
-      "sha": "4f8d4ae8e49b0bb9341b4b435c93494c57c90489",
-      "date": "2026-12-14"
-    },
     "andris/src/platform/x11/cursor.rs": {
       "sha": "8d9ab25648fb4bc9fec093f53f52cef75875bc8a",
       "date": "2026-12-14"
@@ -257,10 +253,6 @@
       "sha": "1d131696725062764a43c0d37b6b228614b3d9e1",
       "date": "2026-12-16"
     },
-    "scripts/client-cost.sh": {
-      "sha": "544419d6ac13f5637e24aedfae05d26bc88edf3a",
-      "date": "2026-12-16"
-    },
     "scripts/docker-build-retry.sh": {
       "sha": "2cd100f5bb6fad4cbd9c76b6fedde24aa3910f33",
       "date": "2026-12-16"
@@ -275,10 +267,6 @@
     },
     "scripts/e2e-keylogger.py": {
       "sha": "d03a138468dec60666e8bc385a9972e7e5e813e0",
-      "date": "2026-12-16"
-    },
-    "scripts/e2e-lib.sh": {
-      "sha": "121e0568d4e9d50c8614eb31a174e82f0f2e3f03",
       "date": "2026-12-16"
     },
     "scripts/e2e-pasteboard.py": {

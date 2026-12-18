@@ -5,10 +5,6 @@
   "treeEntries": [],
   "auditedFiles": [
     {
-      "path": "andris/pyproject.toml",
-      "author": "mikal"
-    },
-    {
       "path": "andris/src/install.rs",
       "author": "mikal"
     },
@@ -425,10 +421,6 @@
       "author": "mikal"
     },
     {
-      "path": "README.md",
-      "author": "mikal"
-    },
-    {
       "path": "andris/src/config.rs",
       "author": "mikal"
     },
@@ -686,10 +678,6 @@
     },
     {
       "path": "scripts",
-      "author": "mikal"
-    },
-    {
-      "path": "Cargo.toml",
       "author": "mikal"
     }
   ],

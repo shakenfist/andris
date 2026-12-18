@@ -73,10 +73,6 @@
       "sha": "de46382dcb6315b96168a5d5a2711bfbf73e53a7",
       "date": "2026-12-18"
     },
-    "Cargo.toml": {
-      "sha": "623d2d169065307036eb44ddfed58aec1cc5e22e",
-      "date": "2026-12-18"
-    },
     "Makefile": {
       "sha": "3663ac4b0d5549f2d4282dd68f20a94296df85f4",
       "date": "2026-12-18"
@@ -89,10 +85,6 @@
       "sha": "e46dcba726b12e6e0e65550e7237f57c64ac5651",
       "date": "2026-12-17"
     },
-    "README.md": {
-      "sha": "f57661de027e8fa09837b6073e8b05e64b4366c0",
-      "date": "2026-12-17"
-    },
     "SECURITY.md": {
       "sha": "a3a7f9487eb15c52a2efa7be175868e6637bdf79",
       "date": "2026-12-17"
@@ -100,10 +92,6 @@
     "andris/Cargo.toml": {
       "sha": "5452d617c06d9393b1e31ecef2cd8711d029fba1",
       "date": "2026-12-18"
-    },
-    "andris/pyproject.toml": {
-      "sha": "e549ee07e9e012d5eb8cc9d240544067749e4e17",
-      "date": "2026-12-14"
     },
     "andris/src/config.rs": {
       "sha": "2c216751980f8d1a7fc7339cfef743220a78efe1",

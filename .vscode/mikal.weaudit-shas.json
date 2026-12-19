@@ -13,10 +13,6 @@
       "sha": "ada465c2ba4e320842e0425ee0ebf0348cadc457",
       "date": "2026-12-17"
     },
-    ".devcontainer/wheel-smoke/Dockerfile": {
-      "sha": "7e71216fab9e30d2cfa49b3b0b3c891379bb5ce2",
-      "date": "2026-12-17"
-    },
     ".devcontainer/wheel/Dockerfile": {
       "sha": "20a913f46d54194e5a82730575c9996972501f89",
       "date": "2026-12-17"

@@ -525,18 +525,6 @@
       "author": "mikal"
     },
     {
-      "path": ".devcontainer/wheel-smoke/Dockerfile",
-      "author": "mikal"
-    },
-    {
-      "path": ".devcontainer/wheel-smoke",
-      "author": "mikal"
-    },
-    {
-      "path": ".devcontainer",
-      "author": "mikal"
-    },
-    {
       "path": "AGENTS.md",
       "author": "mikal"
     },

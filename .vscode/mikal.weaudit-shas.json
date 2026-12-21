@@ -13,6 +13,10 @@
       "sha": "ada465c2ba4e320842e0425ee0ebf0348cadc457",
       "date": "2026-12-17"
     },
+    ".devcontainer/wheel-smoke/Dockerfile": {
+      "sha": "c664b1d68543bb2f08d535413f28589d387670e2",
+      "date": "2026-12-22"
+    },
     ".devcontainer/wheel/Dockerfile": {
       "sha": "20a913f46d54194e5a82730575c9996972501f89",
       "date": "2026-12-17"
@@ -69,6 +73,10 @@
       "sha": "de46382dcb6315b96168a5d5a2711bfbf73e53a7",
       "date": "2026-12-18"
     },
+    "Cargo.toml": {
+      "sha": "79499d9ee2ecc38c1d84303a336b4ed817c7f568",
+      "date": "2026-12-22"
+    },
     "Makefile": {
       "sha": "3663ac4b0d5549f2d4282dd68f20a94296df85f4",
       "date": "2026-12-18"
@@ -81,6 +89,10 @@
       "sha": "e46dcba726b12e6e0e65550e7237f57c64ac5651",
       "date": "2026-12-17"
     },
+    "README.md": {
+      "sha": "c6617a5fef96c767b60a085856bef92e6ce51bca",
+      "date": "2026-12-22"
+    },
     "SECURITY.md": {
       "sha": "a3a7f9487eb15c52a2efa7be175868e6637bdf79",
       "date": "2026-12-17"
@@ -88,6 +100,10 @@
     "andris/Cargo.toml": {
       "sha": "5452d617c06d9393b1e31ecef2cd8711d029fba1",
       "date": "2026-12-18"
+    },
+    "andris/pyproject.toml": {
+      "sha": "1b5f06fa0ba85ee61bbdaf20b0beabdbfdbdd481",
+      "date": "2026-12-22"
     },
     "andris/src/config.rs": {
       "sha": "2c216751980f8d1a7fc7339cfef743220a78efe1",

@@ -10,7 +10,7 @@ use anyhow::{Context, Result, anyhow, bail, ensure};
 use pipewire::context::ContextRc;
 use pipewire::main_loop::MainLoopRc;
 use pipewire::properties::properties;
-use pipewire::spa::buffer::meta::MetaVideoDamage;
+use pipewire::spa::buffer::meta::{MetaCursor, MetaVideoDamage};
 use pipewire::spa::buffer::{ChunkFlags, DataType};
 use pipewire::spa::param::ParamType;
 use pipewire::spa::param::format::{FormatProperties, MediaSubtype, MediaType};
@@ -35,6 +35,13 @@ use crate::geometry::{BufferLayout, Damage, Frame, FrameDiff, Rectangle, Size};
 /// what was actually negotiated.
 pub const DAMAGE_SLOTS: u32 = 32;
 
+/// The largest cursor bitmap to negotiate room for.
+///
+/// Mutter asks for 384x384 on its own side; a client that negotiates less
+/// would see the metadata arrive with no bitmap rather than a smaller one, so
+/// the figure is matched rather than guessed at.
+pub const CURSOR_BITMAP_SIDE: u32 = 384;
+
 /// What to measure.
 #[derive(Clone, Copy, Debug)]
 pub struct CaptureRequest {
@@ -42,6 +49,9 @@ pub struct CaptureRequest {
     pub frames: usize,
     pub damage_slots: u32,
     pub timeout: Duration,
+    /// Negotiate `SPA_META_Cursor` and record what arrives on it. Off for the
+    /// damage measurement, which hides the cursor instead.
+    pub cursor_meta: bool,
 }
 
 /// The format the stream settled on.
@@ -74,6 +84,9 @@ pub struct Tally {
     pub buffers_unmappable: u64,
     pub buffers_short: u64,
     pub buffers_with_damage_metadata: u64,
+    pub buffers_with_cursor_metadata: u64,
+    pub cursor_updates: u64,
+    pub cursor_bitmaps: u64,
     pub damage_slots_negotiated: Option<u32>,
     pub comparisons: u64,
     pub diff: FrameDiff,
@@ -96,11 +109,46 @@ pub struct FrameRecord {
     pub diff: Option<FrameDiff>,
 }
 
+/// One `SPA_META_Cursor` update, as it arrived.
+#[derive(Clone, Debug)]
+pub struct CursorRecord {
+    pub buffer_index: u64,
+    pub id: u32,
+    pub flags: u32,
+    pub position: (i32, i32),
+    pub hotspot: (i32, i32),
+    pub bitmap_offset: u32,
+    /// Whether the buffer carrying this update had no pixels, which is how a
+    /// compositor sends a cursor move on its own.
+    pub cursor_only_frame: bool,
+    pub bitmap: Option<CursorBitmap>,
+}
+
+/// The cursor image inside a cursor update.
+#[derive(Clone, Debug)]
+pub struct CursorBitmap {
+    pub format: String,
+    pub width: u32,
+    pub height: u32,
+    pub stride: i32,
+    /// `width` times the bytes a pixel takes, which is the stride a row-packed
+    /// image would have.
+    pub row_bytes: u64,
+    pub data_len: usize,
+    /// Which byte of a pixel holds alpha, `None` for a format the spike does
+    /// not know the byte order of.
+    pub alpha_byte: Option<u32>,
+    pub transparent_pixels: u64,
+    pub translucent_pixels: u64,
+    pub opaque_pixels: u64,
+}
+
 /// What a run came to.
 pub struct CaptureOutcome {
     pub negotiated: Option<Negotiated>,
     pub tally: Tally,
     pub frames: Vec<FrameRecord>,
+    pub cursors: Vec<CursorRecord>,
     pub stream_error: Option<String>,
     pub timed_out: bool,
     pub buffer_types: Vec<String>,
@@ -119,6 +167,7 @@ struct Measure {
     have_previous: bool,
     tally: Tally,
     frames: Vec<FrameRecord>,
+    cursors: Vec<CursorRecord>,
     buffer_types: Vec<String>,
     failure: Option<anyhow::Error>,
     stream_error: Option<String>,
@@ -135,6 +184,7 @@ impl Measure {
             have_previous: false,
             tally: Tally::default(),
             frames: Vec::new(),
+            cursors: Vec::new(),
             buffer_types: Vec::new(),
             failure: None,
             stream_error: None,
@@ -146,6 +196,11 @@ impl Measure {
         self.failure.is_some()
             || self.stream_error.is_some()
             || self.tally.buffers_measured as usize >= self.request.frames
+            // A cursor update rides on a buffer with no pixels of its own, so
+            // a run asking about the cursor must be allowed to finish on
+            // cursor images rather than on measured frames.
+            || (self.request.cursor_meta
+                && self.tally.cursor_bitmaps as usize >= self.request.frames)
     }
 
     fn note_buffer_type(&mut self, data_type: DataType) {
@@ -256,6 +311,7 @@ pub fn capture(pipewire_fd: OwnedFd, request: CaptureRequest) -> Result<CaptureO
         negotiated: state.negotiated,
         tally: std::mem::take(&mut state.tally),
         frames: std::mem::take(&mut state.frames),
+        cursors: std::mem::take(&mut state.cursors),
         stream_error: state.stream_error.take(),
         timed_out: state.timed_out,
         buffer_types: std::mem::take(&mut state.buffer_types),
@@ -349,6 +405,50 @@ fn damage_meta_pod(slots: u32) -> Result<Vec<u8>> {
                     ChoiceEnum::Range {
                         default: all,
                         min: one,
+                        max: all,
+                    },
+                ))),
+            ),
+        ],
+    };
+    serialize(&Value::Object(object))
+}
+
+/// Room for a cursor update and an image of up to `side` by `side` pixels,
+/// asked for as a range so that a compositor offering a smaller image narrows
+/// the negotiation rather than failing it.
+///
+/// The minimum is the two structures with no pixels behind them, which is what
+/// a cursor update that only moves the pointer needs.
+fn cursor_meta_pod(side: u32) -> Result<Vec<u8>> {
+    let header = std::mem::size_of::<spa_sys::spa_meta_cursor>()
+        .checked_add(std::mem::size_of::<spa_sys::spa_meta_bitmap>())
+        .context("the cursor metadata header does not fit in a usize")?;
+    let header =
+        i32::try_from(header).context("the cursor metadata header does not fit in an i32")?;
+    let pixels = i32::try_from(side)
+        .ok()
+        .and_then(|side| side.checked_mul(side))
+        .and_then(|area| area.checked_mul(4))
+        .context("room for that cursor image does not fit in an i32")?;
+    let all = header
+        .checked_add(pixels)
+        .context("room for that cursor image does not fit in an i32")?;
+    let object = Object {
+        type_: SpaTypes::ObjectParamMeta.as_raw(),
+        id: ParamType::Meta.as_raw(),
+        properties: vec![
+            Property::new(
+                spa_sys::SPA_PARAM_META_type,
+                Value::Id(Id(spa_sys::SPA_META_Cursor)),
+            ),
+            Property::new(
+                spa_sys::SPA_PARAM_META_size,
+                Value::Choice(ChoiceValue::Int(Choice(
+                    ChoiceFlags::empty(),
+                    ChoiceEnum::Range {
+                        default: all,
+                        min: header,
                         max: all,
                     },
                 ))),
@@ -470,15 +570,85 @@ fn on_param_changed(
     let buffers = buffers_pod()?;
     let header = header_meta_pod()?;
     let damage = damage_meta_pod(request.damage_slots)?;
-    let mut params = [
+    let cursor = cursor_meta_pod(CURSOR_BITMAP_SIDE)?;
+    let mut params = vec![
         Pod::from_bytes(&buffers).ok_or_else(|| anyhow!("built a malformed buffers pod"))?,
         Pod::from_bytes(&header).ok_or_else(|| anyhow!("built a malformed header meta pod"))?,
         Pod::from_bytes(&damage).ok_or_else(|| anyhow!("built a malformed damage meta pod"))?,
     ];
+    if request.cursor_meta {
+        params.push(
+            Pod::from_bytes(&cursor).ok_or_else(|| anyhow!("built a malformed cursor meta pod"))?,
+        );
+    }
     stream
         .update_params(&mut params)
         .context("asking the stream for buffers and damage metadata")?;
     Ok(())
+}
+
+/// Which byte of a four-byte pixel holds alpha, for the cursor formats whose
+/// byte order the spike knows. `None` means the alpha of that image cannot be
+/// read, not that the image has none.
+fn alpha_byte(format: VideoFormat) -> Option<u32> {
+    match format {
+        VideoFormat::BGRA | VideoFormat::RGBA => Some(3),
+        VideoFormat::ARGB | VideoFormat::ABGR => Some(0),
+        _ => None,
+    }
+}
+
+/// Read a cursor update off a buffer, if it carries one.
+///
+/// An id of zero means "no new cursor data" in SPA's contract, so such an
+/// update is counted as metadata that arrived and nothing more.
+fn read_cursor(cursor: &MetaCursor) -> CursorRecord {
+    let bitmap = cursor.bitmap().and_then(|bitmap| {
+        let data = bitmap.bitmap_data()?;
+        let size = bitmap.size();
+        let format = bitmap.format();
+        let alpha = alpha_byte(format);
+        let stride = usize::try_from(bitmap.stride()).unwrap_or(0);
+        let mut transparent = 0;
+        let mut translucent = 0;
+        let mut opaque = 0;
+        if let Some(alpha) = alpha {
+            for row in 0..size.height as usize {
+                let start = row.saturating_mul(stride);
+                for column in 0..size.width as usize {
+                    let at = start + column * 4 + alpha as usize;
+                    match data.get(at) {
+                        Some(0) => transparent += 1,
+                        Some(255) => opaque += 1,
+                        Some(_) => translucent += 1,
+                        None => {}
+                    }
+                }
+            }
+        }
+        Some(CursorBitmap {
+            format: format!("{format:?}"),
+            width: size.width,
+            height: size.height,
+            stride: bitmap.stride(),
+            row_bytes: u64::from(size.width) * 4,
+            data_len: data.len(),
+            alpha_byte: alpha,
+            transparent_pixels: transparent,
+            translucent_pixels: translucent,
+            opaque_pixels: opaque,
+        })
+    });
+    CursorRecord {
+        buffer_index: 0,
+        id: cursor.id(),
+        flags: cursor.flags(),
+        position: (cursor.position().x, cursor.position().y),
+        hotspot: (cursor.hotspot().x, cursor.hotspot().y),
+        bitmap_offset: cursor.bitmap_offset(),
+        cursor_only_frame: false,
+        bitmap,
+    }
 }
 
 /// Measure one buffer.
@@ -520,6 +690,20 @@ fn on_process(stream: &pipewire::stream::Stream, measure: &Rc<RefCell<Measure>>)
         None => false,
     };
 
+    // Read while the buffer is only borrowed, as the damage array was. The
+    // chunk decides whether this frame carried pixels, so the record is
+    // completed below and pushed before any early return: a cursor-only frame
+    // is precisely where a cursor update arrives.
+    let mut cursor_update = if state.request.cursor_meta {
+        let update = buffer.find_meta::<MetaCursor>().map(read_cursor);
+        if update.is_some() {
+            state.tally.buffers_with_cursor_metadata += 1;
+        }
+        update
+    } else {
+        None
+    };
+
     let datas = buffer.datas_mut();
     let Some(data) = datas.first_mut() else {
         state.tally.buffers_without_data += 1;
@@ -534,7 +718,19 @@ fn on_process(stream: &pipewire::stream::Stream, measure: &Rc<RefCell<Measure>>)
     // and flags it corrupted, and leaves the damage array holding whatever the
     // previous frame on this buffer wrote. Measuring it would attribute a
     // stale damage array to a frame that changed nothing.
-    if chunk_flags.contains(ChunkFlags::CORRUPTED) || chunk_size == 0 {
+    let cursor_only = chunk_flags.contains(ChunkFlags::CORRUPTED) || chunk_size == 0;
+    if let Some(mut update) = cursor_update.take() {
+        update.buffer_index = state.tally.buffers_dequeued.saturating_sub(1);
+        update.cursor_only_frame = cursor_only;
+        if update.id != 0 {
+            state.tally.cursor_updates += 1;
+        }
+        if update.bitmap.is_some() {
+            state.tally.cursor_bitmaps += 1;
+        }
+        state.cursors.push(update);
+    }
+    if cursor_only {
         state.tally.buffers_corrupted += 1;
         return Ok(());
     }
@@ -649,6 +845,10 @@ mod tests {
                 "damage meta",
                 damage_meta_pod(DAMAGE_SLOTS).expect("a damage meta pod"),
             ),
+            (
+                "cursor meta",
+                cursor_meta_pod(CURSOR_BITMAP_SIDE).expect("a cursor meta pod"),
+            ),
         ] {
             assert!(Pod::from_bytes(&bytes).is_some(), "{what} pod is malformed");
         }
@@ -662,5 +862,15 @@ mod tests {
         assert_eq!(pixel_layout(VideoFormat::RGBA), Some((4, 4)));
         assert_eq!(pixel_layout(VideoFormat::RGB), None);
         assert_eq!(pixel_layout(VideoFormat::NV12), None);
+    }
+
+    #[test]
+    fn alpha_is_located_only_in_the_four_byte_formats_with_an_alpha_channel() {
+        assert_eq!(alpha_byte(VideoFormat::BGRA), Some(3));
+        assert_eq!(alpha_byte(VideoFormat::RGBA), Some(3));
+        assert_eq!(alpha_byte(VideoFormat::ARGB), Some(0));
+        assert_eq!(alpha_byte(VideoFormat::ABGR), Some(0));
+        assert_eq!(alpha_byte(VideoFormat::BGRx), None);
+        assert_eq!(alpha_byte(VideoFormat::RGB), None);
     }
 }

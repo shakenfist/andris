@@ -477,7 +477,7 @@ pub fn summarise(report: &Report, out: &mut impl Write) -> Result<()> {
 
 /// The current time as `YYYY-MM-DDTHH:MM:SSZ`, so a findings document can name
 /// the date a number was measured on without a dependency on a date crate.
-fn timestamp() -> String {
+pub fn timestamp() -> String {
     match SystemTime::now().duration_since(UNIX_EPOCH) {
         Ok(since) => format_utc(since.as_secs()),
         Err(_) => "before 1970".to_string(),

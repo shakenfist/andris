@@ -2,6 +2,7 @@
 //! metadata, and measure arrival, coarseness and soundness.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::os::fd::OwnedFd;
 use std::rc::Rc;
 use std::time::Duration;
@@ -108,6 +109,9 @@ pub struct FrameRecord {
     pub index: u64,
     pub damage_metadata_present: bool,
     pub reported_rectangles: usize,
+    /// Reported rectangles identical, slot for slot, to what the previous frame on this buffer reported: the
+    /// part of the array that may be a stale tail rather than this frame's damage. None for a buffer's first frame.
+    pub rectangles_repeated_from_buffer: Option<usize>,
     pub damage_rectangles: usize,
     pub damage_slots: Option<u32>,
     pub damage_union_area: u64,
@@ -177,6 +181,8 @@ struct Measure {
     previous: Vec<u8>,
     current: Vec<u8>,
     have_previous: bool,
+    /// What each buffer's damage array held the last time it was measured, keyed by file descriptor and map offset.
+    damage_by_buffer: HashMap<(i32, u32), Vec<Rectangle>>,
     tally: Tally,
     frames: Vec<FrameRecord>,
     cursors: Vec<CursorRecord>,
@@ -195,6 +201,7 @@ impl Measure {
             previous: Vec::new(),
             current: Vec::new(),
             have_previous: false,
+            damage_by_buffer: HashMap::new(),
             tally: Tally::default(),
             frames: Vec::new(),
             cursors: Vec::new(),
@@ -717,7 +724,9 @@ fn on_process(stream: &pipewire::stream::Stream, measure: &Rc<RefCell<Measure>>)
     // stops at the first entry with a zero side, which is SPA's end marker;
     // Mutter writes the rectangles it has and leaves whatever an earlier frame
     // put in the slots behind them, so this can over-report. That inflates the
-    // coarseness ratio but cannot conceal a changed region.
+    // coarseness ratio and can also hide an omitted region inside a stale
+    // rectangle, biasing soundness toward zero; each frame records how many of
+    // its rectangles repeat the buffer's previous frame so the exposure shows.
     let mut rectangles = Vec::new();
     let mut slots = None;
     let damage_present = match buffer.find_meta::<MetaVideoDamage>() {
@@ -762,6 +771,7 @@ fn on_process(stream: &pipewire::stream::Stream, measure: &Rc<RefCell<Measure>>)
         return Ok(());
     };
     let data_type = data.type_();
+    let buffer_key = (data.fd(), data.as_raw().mapoffset);
     let chunk = data.chunk();
     let (chunk_size, chunk_offset, chunk_stride, chunk_flags) =
         (chunk.size(), chunk.offset(), chunk.stride(), chunk.flags());
@@ -861,11 +871,23 @@ fn on_process(stream: &pipewire::stream::Stream, measure: &Rc<RefCell<Measure>>)
         None
     };
 
+    let repeated = state.damage_by_buffer.get(&buffer_key).map(|earlier| {
+        rectangles
+            .iter()
+            .zip(earlier)
+            .filter(|(now, before)| now == before)
+            .count()
+    });
+    state
+        .damage_by_buffer
+        .insert(buffer_key, rectangles.clone());
+
     let index = state.tally.buffers_measured;
     state.frames.push(FrameRecord {
         index,
         damage_metadata_present: damage_present,
         reported_rectangles: rectangles.len(),
+        rectangles_repeated_from_buffer: repeated,
         damage_rectangles: damage.rectangles().len(),
         damage_slots: slots,
         damage_union_area: union_area,

@@ -163,10 +163,14 @@ or end-of-array" (`spa/include/spa/buffer/meta.h:32` in pipewire
 So on the virtual path, a frame reporting fewer rectangles than an
 earlier frame on the same buffer leaves the earlier frame's
 rectangles readable in the slots behind it, and a client iterating to
-the first invalid entry will read them as current. That over-reports:
-it inflates the damage-area ratio, but it cannot conceal a changed
-region, so it does not threaten the question of whether damage is
-sound.
+the first invalid entry will read them as current. That over-reports, and
+over-reporting is not harmless: it inflates the damage-area ratio, and
+a stale rectangle can also cover a region the compositor omitted from
+this frame, which biases the soundness number toward zero. The spike
+records, per frame, how many reported rectangles equal the same slot of
+the previous frame on that buffer
+(`rectangles_repeated_from_buffer`), so a reader can see how much of
+the coverage may be stale.
 
 ### Unverified
 
@@ -413,6 +417,18 @@ reaches the soundness number. Both rules apply to anything that measures this.
 | Headless virtual monitor, `--source virtual` | `RecordVirtual` | 18/18 | mean 0.7247, min 0.0011, max 1.0000 | 0 outside, of 1998 changed | 32 of 32 |
 | Headless virtual monitor, `--source window` | `RecordWindow` | not tried | not tried | not tried | not tried |
 | Physical monitor, any source | -- | not tried | not tried | not tried | not tried |
+
+Both measured rows had the same stimulus on screen: `gnome-terminal`
+running `watch -n 0.2 date`, and nothing else. They differ in the
+session and the source:
+
+| Row | Session | Subcommand |
+|---|---|---|
+| `--source monitor` | `session.sh wayland-spike 1920x1080` | `wayland-spike capture --source monitor` |
+| `--source virtual` | `session.sh wayland-spike none` | `wayland-spike capture --source virtual` |
+
+The `--frames` value each run used was not recorded; the README's
+`capture` section lists the flags.
 
 Two rows were not tried, and neither is blocked by a gate in the
 plan's list. `--source window` needs a window chosen from the

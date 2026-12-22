@@ -195,8 +195,11 @@ impl Notes {
                                 and neither zeroes nor terminates the slots behind them, so a \
                                 frame reporting fewer rectangles than an earlier frame on the \
                                 same buffer can leave the earlier frame's readable. That \
-                                over-reports damage, which inflates coarseness but cannot conceal \
-                                a changed region.",
+                                over-reports damage: it inflates coarseness, and a stale \
+                                rectangle can also cover a region the compositor omitted, which \
+                                biases soundness toward zero. Each frame's \
+                                rectangles_repeated_from_buffer says how much of its array may be \
+                                stale.",
             slot_starvation: SLOT_STARVATION_WARNING,
             cursor: "The cursor mode is reported above. With the cursor embedded in the stream, \
                      cursor movement puts pixels on the screen that the compositor need not \
@@ -213,6 +216,8 @@ pub struct FrameRow {
     /// Valid entries in the damage array, and how many of them still had
     /// pixels inside the framebuffer once clipped to it.
     pub reported_rectangles: usize,
+    /// Of those, how many equal the same slot of the previous frame on this buffer, so may be stale.
+    pub rectangles_repeated_from_buffer: Option<usize>,
     pub damage_rectangles: usize,
     pub damage_slots: Option<u32>,
     pub damage_area_union_pixels: u64,
@@ -335,6 +340,7 @@ pub fn build(
                 index: frame.index,
                 damage_metadata_present: frame.damage_metadata_present,
                 reported_rectangles: frame.reported_rectangles,
+                rectangles_repeated_from_buffer: frame.rectangles_repeated_from_buffer,
                 damage_rectangles: frame.damage_rectangles,
                 damage_slots: frame.damage_slots,
                 damage_area_union_pixels: frame.damage_union_area,

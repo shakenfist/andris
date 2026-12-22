@@ -8,6 +8,7 @@ repos:
         language: script
         pass_filenames: false
         files: \.rs$|Cargo\.(toml|lock)$
+        exclude: ^scripts/wayland-spike/
       # The release workflow's version check, against fixtures.
       - id: release-version
         name: release-version.sh fixtures

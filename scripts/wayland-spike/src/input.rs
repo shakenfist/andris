@@ -179,9 +179,11 @@ pub async fn probe(session: &OpenSession, request: &InputRequest) -> Result<Inpu
     let mut toggle = None;
     if let Some(lock) = request.toggle {
         let before = state.last_modifiers.clone();
+        let events_before = state.modifier_events;
         tap_lock(&connection, &mut state, lock, started)?;
         events.until(&mut state, request.settle, deadline).await?;
         let toggled = state.last_modifiers.clone();
+        let events_seen_after_first_tap = state.modifier_events - events_before;
         tap_lock(&connection, &mut state, lock, started)?;
         events.until(&mut state, request.settle, deadline).await?;
         toggle = Some(ToggleProbe {
@@ -191,7 +193,8 @@ pub async fn probe(session: &OpenSession, request: &InputRequest) -> Result<Inpu
             locked_before: before.as_ref().map(|m| m.locked),
             locked_while_toggled: toggled.as_ref().map(|m| m.locked),
             locked_after: state.last_modifiers.as_ref().map(|m| m.locked),
-            observed: toggled.is_some(),
+            modifier_events_after_key: state.modifier_events - events_before,
+            observed: events_seen_after_first_tap > 0,
         });
     }
 
@@ -777,9 +780,12 @@ pub struct ToggleProbe {
     pub locked_before: Option<u32>,
     pub locked_while_toggled: Option<u32>,
     pub locked_after: Option<u32>,
-    /// Whether a modifiers event arrived at all after the key was pressed,
-    /// which is the whole of the read-back question.
+    /// Whether a modifiers event arrived after the first tap, which is the
+    /// whole of the read-back question. An event from before the tap does not
+    /// count.
     pub observed: bool,
+    /// Modifiers events that arrived across both taps.
+    pub modifier_events_after_key: u64,
 }
 
 #[derive(Serialize)]
@@ -967,12 +973,12 @@ pub fn summarise(report: &InputReport, out: &mut impl Write) -> Result<()> {
     if let Some(toggle) = &report.lock_state.toggle {
         writeln!(
             out,
-            "  toggle        {} (evdev {}): locked 0x{} before, 0x{} while on, 0x{} after; {}",
+            "  toggle        {} (evdev {}): locked {} before, {} while on, {} after; {}",
             toggle.key,
             toggle.evdev_code,
-            toggle.locked_before.unwrap_or(0),
-            toggle.locked_while_toggled.unwrap_or(0),
-            toggle.locked_after.unwrap_or(0),
+            mask_or_none(toggle.locked_before),
+            mask_or_none(toggle.locked_while_toggled),
+            mask_or_none(toggle.locked_after),
             if toggle.observed {
                 "the change was read back"
             } else {
@@ -986,8 +992,24 @@ pub fn summarise(report: &InputReport, out: &mut impl Write) -> Result<()> {
     Ok(())
 }
 
+/// A locked mask in hex, or a plain statement that no modifiers event ever
+/// carried one, which is not the same thing as a mask of zero.
+fn mask_or_none(mask: Option<u32>) -> String {
+    mask.map_or_else(
+        || "(no modifiers event)".to_string(),
+        |mask| format!("0x{mask:x}"),
+    )
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_lock_mask_prints_in_hex_and_a_missing_one_is_not_zero() {
+        assert_eq!(super::mask_or_none(Some(16)), "0x10");
+        assert_eq!(super::mask_or_none(Some(0)), "0x0");
+        assert_ne!(super::mask_or_none(None), super::mask_or_none(Some(0)));
+    }
+
     use super::*;
 
     // Shaped like the keymap a GNOME session sends: `modifier_map` names

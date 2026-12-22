@@ -2,9 +2,11 @@
 # Start the headless GNOME Shell session the Wayland spike measures against,
 # with the host's own desktop walled off from it.
 #
-# Usage: scripts/wayland-spike/session.sh [wayland-display] [WIDTHxHEIGHT]
+# Usage: scripts/wayland-spike/session.sh [wayland-display] [WIDTHxHEIGHT|none]
 #
-# Defaults to wayland-spike at 1920x1080, as docs/wayland.md's measurements.
+# Defaults to wayland-spike at 1920x1080. 'none' omits --virtual-monitor, so the
+# portal's virtual monitor is the only screen: the configuration docs/wayland.md's
+# virtual row was measured in.
 #
 # DISPLAY and XAUTHORITY are cleared because GNOME Shell starts an
 # ibus-daemon, and ibus keys its published bus address file on the display
@@ -25,8 +27,8 @@ if [[ ! "$WAYLAND_NAME" =~ ^[A-Za-z0-9_-]+$ ]]; then
     exit 1
 fi
 
-if [[ ! "$MONITOR" =~ ^[0-9]+x[0-9]+$ ]]; then
-    echo "error: monitor size must be WIDTHxHEIGHT, got '$MONITOR'" >&2
+if [[ "$MONITOR" != none && ! "$MONITOR" =~ ^[0-9]+x[0-9]+$ ]]; then
+    echo "error: monitor size must be WIDTHxHEIGHT or none, got '$MONITOR'" >&2
     exit 1
 fi
 
@@ -63,6 +65,11 @@ echo "    (DISPLAY and XAUTHORITY cleared; the host's X desktop is not reachable
 # env -u, rather than unsetting in this shell, so that what the compositor is
 # given is stated at the point it is started and cannot drift from a guard set
 # somewhere further up.
+MONITOR_ARGS=()
+if [[ "$MONITOR" != none ]]; then
+    MONITOR_ARGS=(--virtual-monitor "$MONITOR")
+fi
+
 env -u DISPLAY -u XAUTHORITY \
     gnome-shell --wayland --headless --no-x11 \
-    --virtual-monitor "$MONITOR" --wayland-display "$WAYLAND_NAME"
+    "${MONITOR_ARGS[@]}" --wayland-display "$WAYLAND_NAME"

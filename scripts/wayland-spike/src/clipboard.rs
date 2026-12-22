@@ -205,10 +205,13 @@ where
     let mut read_error = None;
     match clipboard.selection_read(session.session(), TEXT_MIME).await {
         Ok(fd) => {
-            let mut file = std::fs::File::from(std::os::fd::OwnedFd::from(fd));
+            let file = std::fs::File::from(std::os::fd::OwnedFd::from(fd));
             // One byte past the cap tells a selection of exactly the cap from a
             // longer one that was cut short.
-            match file.take(INWARD_CAP_BYTES as u64 + 1).read_to_end(&mut bytes) {
+            match file
+                .take(INWARD_CAP_BYTES as u64 + 1)
+                .read_to_end(&mut bytes)
+            {
                 Err(error) => read_error = Some(error.to_string()),
                 Ok(_) if bytes.len() > INWARD_CAP_BYTES => {
                     bytes.truncate(INWARD_CAP_BYTES);

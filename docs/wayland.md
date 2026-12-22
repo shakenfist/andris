@@ -290,8 +290,8 @@ first, was **not tried**.
 consent dialog in front of the user, and on a headless session
 nobody can see it. Each attempt hangs until the client gives up, and
 the backend logs `Failed to associate portal window with parent
-window` at the moment of the call -- 17:31:57 for a `capture
---source virtual` run started at 17:31:57, for instance. That is the
+window` at the moment of the call -- 17:31:57 (backend journal local time, a run before the measurement window below) for a `capture
+--source virtual` run started at that time, for instance. That is the
 dialog being realised with no parent to attach to.
 
 A consent given earlier in the day, by hand, in the nested session
@@ -422,8 +422,8 @@ does (`meta-screen-cast-window-stream-src.c`), so it is predicted to
 be whole-frame and measuring it would have spent a consent to
 confirm what the monitor row already shows. The physical-monitor row
 is the one that matters and could not be reached at all: it needs a
-GNOME Wayland login at `seat0`, which is gate 1, and that gate was
-not opened -- see the gates table below. Mutter issue #4380 is
+GNOME Wayland login at `seat0`, which needs a GNOME Wayland session at `seat0`, and
+that gate was not opened -- see the gates table below. Mutter issue #4380 is
 specifically about physical monitors, so nothing here tests the case
 the issue describes.
 
@@ -489,7 +489,7 @@ all -- `gnome-shell --wayland --headless --no-x11` without
 `--virtual-monitor`, which starts cleanly and reports no monitor --
 so that the portal's virtual monitor is the only screen there is and
 every window must open on it. That is the configuration the virtual
-row was measured in.
+row was measured in: `scripts/wayland-spike/session.sh wayland-spike none`.
 
 ### The PipeWire stream, and the buffer parameter that was wrong
 
@@ -730,7 +730,7 @@ half with the three numbers in the table above: damage differs
 absolutely between a monitor source and a virtual one, 1.0000 against
 a minimum of 0.0011. But that is virtual *against monitor*, not
 physical against virtual: every run here used a headless virtual
-monitor, because gate 1 was not opened. The comparison #4380
+monitor, because a GNOME Wayland session at `seat0` was not available. The comparison #4380
 actually makes is untested.
 
 **2. If damage is whole-screen, is andris still worth running? Not
@@ -749,7 +749,7 @@ on the evidence above -- its daemon is a client of Mutter's private
 would. `mutter --headless` needs no package: the installed
 `gnome-shell` 48.7 does it, and `scripts/wayland-spike/session.sh`
 is the invocation every number here was taken against. The console
-`seat0` session was not tried; gate 1 was not opened.
+`seat0` session was not tried; that gate was not opened.
 
 **4. Does a restore token survive a user-unit restart and a reboot?
 Restarts answered, reboot not.** `wayland-spike persist` restored in
@@ -761,7 +761,7 @@ is that the answer depends on the source -- a virtual session's
 stream is stored as a type tag and comes back every time, a monitor
 session's is stored by monitor identity and was watched degrading to
 input-only once the compositor restarted. The reboot half was not
-taken; gate 4 was not opened, and it is tracked outside this repository.
+taken; the gate on a reboot of the host was not opened, and it is tracked outside this repository.
 
 **5. Does the Clipboard portal work? Not answered.** `wayland-spike
 clipboard` never reached a round trip: `RequestClipboard` was

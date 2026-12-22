@@ -391,8 +391,8 @@ fn enum_format_pod() -> Result<Vec<u8>> {
                 height: 1
             },
             pipewire::spa::utils::Rectangle {
-                width: 16384,
-                height: 16384
+                width: 8192,
+                height: 8192
             }
         ),
         property!(
@@ -652,7 +652,12 @@ fn read_cursor(cursor: &MetaCursor) -> CursorRecord {
         let stride = usize::try_from(bitmap.stride())
             .ok()
             .filter(|stride| *stride as u64 >= u64::from(size.width) * 4);
-        let alpha = alpha_byte(format).filter(|_| stride.is_some());
+        // Likewise a bitmap shorter than its own geometry: the missing pixels
+        // are unknown, not transparent.
+        let complete = stride.is_some_and(|stride| {
+            data.len() as u64 >= (size.height as u64).saturating_mul(stride as u64)
+        });
+        let alpha = alpha_byte(format).filter(|_| complete);
         let stride = stride.unwrap_or(0);
         let mut transparent = 0;
         let mut translucent = 0;
@@ -752,6 +757,8 @@ fn on_process(stream: &pipewire::stream::Stream, measure: &Rc<RefCell<Measure>>)
     let datas = buffer.datas_mut();
     let Some(data) = datas.first_mut() else {
         state.tally.buffers_without_data += 1;
+        // As for any skipped buffer, the next measured buffer is a baseline.
+        state.have_previous = false;
         return Ok(());
     };
     let data_type = data.type_();

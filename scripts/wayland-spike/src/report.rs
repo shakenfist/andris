@@ -149,7 +149,8 @@ pub struct Soundness {
     pub changed_tiles_partly_covered: u64,
     pub changed_pixels: u64,
     pub changed_pixels_outside_damage: u64,
-    pub sound: bool,
+    /// None when nothing was compared, so a run that measured nothing cannot be quoted as sound.
+    pub sound: Option<bool>,
 }
 
 #[derive(Serialize)]
@@ -324,7 +325,7 @@ pub fn build(
             changed_tiles_partly_covered: tally.diff.changed_tiles_partly_covered,
             changed_pixels: tally.diff.changed_pixels,
             changed_pixels_outside_damage: tally.diff.changed_pixels_outside_damage,
-            sound: tally.diff.changed_tiles_outside_damage == 0,
+            sound: (tally.comparisons > 0).then_some(tally.diff.changed_tiles_outside_damage == 0),
         },
         notes: Notes::new(),
         frames: outcome
@@ -454,7 +455,7 @@ pub fn summarise(report: &Report, out: &mut impl Write) -> Result<()> {
         report.soundness.changed_pixels_outside_damage,
         report.soundness.changed_tiles_partly_covered
     )?;
-    if !report.soundness.sound {
+    if report.soundness.sound == Some(false) {
         writeln!(
             out,
             "  UNSOUND: the compositor reported no damage for {} changed tile(s). A backend that \

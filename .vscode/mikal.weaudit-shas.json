@@ -113,10 +113,6 @@
       "sha": "90c4c3f4470ffedf33cf2230a40b376cd3e4f55e",
       "date": "2026-12-14"
     },
-    "andris/src/platform/mod.rs": {
-      "sha": "dbf4b6ddda32881fc391927a74c66db53e55f424",
-      "date": "2026-12-14"
-    },
     "andris/src/platform/pulse/ffi.rs": {
       "sha": "b828ef16813e9cd21b6b7cec3b531045e18f632f",
       "date": "2026-12-14"
@@ -161,10 +157,6 @@
       "sha": "136fa51754f082e7579b862f7840b3ea837a1a26",
       "date": "2026-12-14"
     },
-    "andris/src/platform/synthetic/mod.rs": {
-      "sha": "6eea7fe9ec1176d89991cebe8373686cb480bb94",
-      "date": "2026-12-14"
-    },
     "andris/src/platform/synthetic/tests.rs": {
       "sha": "cda8d2387f8e5a57c50e2c95e78d75b361b2e7d5",
       "date": "2026-12-14"
@@ -193,16 +185,8 @@
       "sha": "3a1db8b90b38d7773ebe5073768ab0e1afa99e54",
       "date": "2026-12-17"
     },
-    "andris/src/platform/x11/input.rs": {
-      "sha": "3e78cbfde6b515b576f419ac98411fc34180e815",
-      "date": "2026-12-14"
-    },
     "andris/src/platform/x11/keymap.rs": {
       "sha": "2ee1ed764698ee515b1f2248c78bd34018fc26e6",
-      "date": "2026-12-14"
-    },
-    "andris/src/platform/x11/mod.rs": {
-      "sha": "30926c1f081a51af0adac24b291cf2b123b7fe60",
       "date": "2026-12-14"
     },
     "andris/src/platform/x11/randr.rs": {
@@ -325,10 +309,6 @@
       "sha": "41bc1bf0d00379d256dacf1f3c7df832353128b1",
       "date": "2026-12-18"
     },
-    "andris/tests/inputs.rs": {
-      "sha": "9081446840ed4b7f5044416ec1faf3d2fa8e5229",
-      "date": "2026-12-16"
-    },
     "andris/tests/jpeg_corpus.rs": {
       "sha": "71eb74f665e39b695d23d9bd3936a0cf1a1eccfb",
       "date": "2026-12-16"
@@ -372,10 +352,6 @@
     "andris/tests/support/mod.rs": {
       "sha": "1fd372fa52dca640fc887cdc4aed09d587155412",
       "date": "2026-12-17"
-    },
-    "andris/tests/x11.rs": {
-      "sha": "264a9aac2cd813ed90f36fc1918157bd2d50251b",
-      "date": "2026-12-16"
     },
     "clippy.toml": {
       "sha": "e9dfec6ca5951f49aecfd2035b1453b88ac30547",

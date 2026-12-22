@@ -29,10 +29,6 @@
       "author": "mikal"
     },
     {
-      "path": "andris/src/platform/mod.rs",
-      "author": "mikal"
-    },
-    {
       "path": "andris/src/platform/resize.rs",
       "author": "mikal"
     },
@@ -73,19 +69,11 @@
       "author": "mikal"
     },
     {
-      "path": "andris/src/platform/synthetic/mod.rs",
-      "author": "mikal"
-    },
-    {
       "path": "andris/src/platform/synthetic/tests.rs",
       "author": "mikal"
     },
     {
       "path": "andris/src/platform/synthetic/tone.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "andris/src/platform/synthetic",
       "author": "mikal"
     },
     {
@@ -105,15 +93,7 @@
       "author": "mikal"
     },
     {
-      "path": "andris/src/platform/x11/input.rs",
-      "author": "mikal"
-    },
-    {
       "path": "andris/src/platform/x11/keymap.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "andris/src/platform/x11/mod.rs",
       "author": "mikal"
     },
     {
@@ -193,10 +173,6 @@
       "author": "mikal"
     },
     {
-      "path": "andris/tests/inputs.rs",
-      "author": "mikal"
-    },
-    {
       "path": "andris/tests/jpeg_corpus.rs",
       "author": "mikal"
     },
@@ -218,10 +194,6 @@
     },
     {
       "path": "andris/tests/pulse.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "andris/tests/x11.rs",
       "author": "mikal"
     },
     {

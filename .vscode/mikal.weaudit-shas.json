@@ -33,10 +33,6 @@
       "sha": "55c965c127be1f6fb342d431401c90f799ae0ddc",
       "date": "2026-12-17"
     },
-    ".github/workflows/ci.yml": {
-      "sha": "b7bba0902001e13470964b04f37f21b9dd1bcea1",
-      "date": "2026-12-17"
-    },
     ".github/workflows/pr-re-review.yml": {
       "sha": "c7fe14603b162294f32435b14eb7b18de5e05b91",
       "date": "2026-12-17"
@@ -45,20 +41,12 @@
       "sha": "1be2707543a709c5241926b8e9605bbf43a82346",
       "date": "2026-12-17"
     },
-    ".github/workflows/secret-scan.yml": {
-      "sha": "67f5b41293d7c7b5724c78b73b439d68c4ce1be5",
-      "date": "2026-12-17"
-    },
     ".github/workflows/supply-chain.yml": {
       "sha": "1b6be78509fd3bde4549ad09aa6009ed6c858373",
       "date": "2026-12-17"
     },
     ".gitignore": {
       "sha": "53553e8909be727e308d512c528b82a9ed6295ee",
-      "date": "2026-12-17"
-    },
-    ".pre-commit-config.yaml": {
-      "sha": "574b8546c72cb7efb150dfd90c1470d1a062d72b",
       "date": "2026-12-17"
     },
     ".skillsaw.yaml": {
@@ -397,20 +385,12 @@
       "sha": "fab972fd46ebb1fb34eb195e163ca9a4be628226",
       "date": "2026-12-17"
     },
-    "docs/development.md": {
-      "sha": "f8f0fc471c875cacf99df925e531a600603efc4d",
-      "date": "2026-12-18"
-    },
     "docs/own-session.md": {
       "sha": "3225d0a7d91cefd4fdf8c00bca6158a5243cae4a",
       "date": "2026-12-16"
     },
     "docs/performance.md": {
       "sha": "7a611acc4bd5673f42a589e181d07b156a0d6dc2",
-      "date": "2026-12-18"
-    },
-    "docs/performance/flow-control-baseline.md": {
-      "sha": "74f7dd7755ed44630412687a76a7f52738681691",
       "date": "2026-12-18"
     },
     "docs/releasing.md": {

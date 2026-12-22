@@ -481,10 +481,6 @@
       "author": "mikal"
     },
     {
-      "path": ".pre-commit-config.yaml",
-      "author": "mikal"
-    },
-    {
       "path": ".skillsaw.yaml",
       "author": "mikal"
     },
@@ -541,10 +537,6 @@
       "author": "mikal"
     },
     {
-      "path": ".github/workflows/ci.yml",
-      "author": "mikal"
-    },
-    {
       "path": ".github/workflows/pr-re-review.yml",
       "author": "mikal"
     },
@@ -553,19 +545,11 @@
       "author": "mikal"
     },
     {
-      "path": ".github/workflows/secret-scan.yml",
-      "author": "mikal"
-    },
-    {
       "path": ".github/workflows/supply-chain.yml",
       "author": "mikal"
     },
     {
       "path": ".github/actionlint.yaml",
-      "author": "mikal"
-    },
-    {
-      "path": "docs/development.md",
       "author": "mikal"
     },
     {
@@ -610,14 +594,6 @@
     },
     {
       "path": "andris/Cargo.toml",
-      "author": "mikal"
-    },
-    {
-      "path": "docs/performance/flow-control-baseline.md",
-      "author": "mikal"
-    },
-    {
-      "path": "docs/performance",
       "author": "mikal"
     },
     {

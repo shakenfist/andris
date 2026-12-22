@@ -28,8 +28,8 @@ pub(super) enum InputRequest {
     InputMethods(SyncSender<Result<Vec<InputMethod>>>),
 }
 
-/// Longs of `XIM_SERVERS` to read: the property holds one atom per
-/// input method, and a desktop runs one.
+/// Longs of `XIM_SERVERS` to read: one atom per input method, and a
+/// desktop runs one, so 32 is ample headroom. Any beyond are ignored.
 const XIM_SERVERS_LONGS: u32 = 32;
 
 /// The sending end of the input thread's queue.
@@ -40,7 +40,7 @@ const XIM_SERVERS_LONGS: u32 = 32;
 /// [`InputSink::inject`] and [`InputSink::inject_release`] differ only in
 /// the limit they pass. A second queue for releases, drained first, would
 /// let a release overtake its own press still waiting here, leaving the
-/// key held. Lock-state reads are not counted: each caller blocks for its
+/// key held. Lock-state and input-method reads are not counted: each caller blocks for its
 /// answer, so there are never more than there are callers.
 pub(super) struct InputQueue {
     pub(super) requests: Sender<InputRequest>,
@@ -323,10 +323,17 @@ impl Injector {
         };
         let mut methods = Vec::new();
         for method in advertised {
-            let name = xproto::get_atom_name(&self.conn, method)?.reply()?.name;
-            let owner = xproto::get_selection_owner(&self.conn, method)?
-                .reply()?
-                .owner;
+            // One unreadable entry must not cost the diagnosis of the rest.
+            let read = |method| -> Result<(Vec<u8>, u32), x11rb::errors::ReplyError> {
+                let name = xproto::get_atom_name(&self.conn, method)?.reply()?.name;
+                let owner = xproto::get_selection_owner(&self.conn, method)?
+                    .reply()?
+                    .owner;
+                Ok((name, owner))
+            };
+            let Ok((name, owner)) = read(method) else {
+                continue;
+            };
             methods.push(InputMethod {
                 name: String::from_utf8_lossy(&name).into_owned(),
                 running: owner != x11rb::NONE,

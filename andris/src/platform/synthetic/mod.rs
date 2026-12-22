@@ -264,7 +264,7 @@ impl SyntheticPlatform {
     }
 
     /// Advertise an input method, as a desktop does, with whether
-    /// anything is answering for it. A platform advertises none until
+    /// anything owns it. A platform advertises none until
     /// this is called.
     pub fn advertise_input_method(&self, name: &str, running: bool) -> Result<()> {
         self.advertised()?.push(InputMethod {

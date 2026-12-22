@@ -1345,6 +1345,33 @@ fn rig(display: &str) -> (Arc<X11Platform>, RustConnection, Window) {
     (platform, conn, root)
 }
 
+/// Restores the root window's `XIM_SERVERS` and destroys the owner window on drop.
+struct RestoreXimServers<'a> {
+    conn: &'a RustConnection,
+    root: Window,
+    servers: xproto::Atom,
+    before: Vec<u32>,
+    owner: Window,
+}
+
+impl Drop for RestoreXimServers<'_> {
+    fn drop(&mut self) {
+        if self.before.is_empty() {
+            let _ = self.conn.delete_property(self.root, self.servers);
+        } else {
+            let _ = self.conn.change_property32(
+                xproto::PropMode::REPLACE,
+                self.root,
+                self.servers,
+                AtomEnum::ATOM,
+                &self.before,
+            );
+        }
+        let _ = self.conn.destroy_window(self.owner);
+        let _ = self.conn.sync();
+    }
+}
+
 /// The atom named `name`, interned on `conn`.
 fn atom(conn: &RustConnection, name: &str) -> xproto::Atom {
     conn.intern_atom(false, name.as_bytes())
@@ -1585,6 +1612,14 @@ async fn an_advertised_input_method_is_reported_once_its_owner_goes() {
     // A window to own the selection with, as an input method's own
     // process owns it.
     let owner = conn.generate_id().unwrap();
+    // Puts the display back as it was found, however the test ends.
+    let _restore = RestoreXimServers {
+        conn: &conn,
+        root,
+        servers,
+        before,
+        owner,
+    };
     conn.create_window(
         x11rb::COPY_DEPTH_FROM_PARENT,
         owner,
@@ -1633,22 +1668,6 @@ async fn an_advertised_input_method_is_reported_once_its_owner_goes() {
         ["@server=andris-test"],
         "advertised, owned by nobody: the desktop takes no typing and andris says so"
     );
-
-    // Put the display back as it was found.
-    if before.is_empty() {
-        conn.delete_property(root, servers).unwrap();
-    } else {
-        conn.change_property32(
-            xproto::PropMode::REPLACE,
-            root,
-            servers,
-            AtomEnum::ATOM,
-            &before,
-        )
-        .unwrap();
-    }
-    conn.destroy_window(owner).unwrap();
-    conn.sync().unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]

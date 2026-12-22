@@ -5,8 +5,9 @@
 //! - [`DisplayGeometry`] reports the size of the desktop;
 //! - [`ScreenSource`] reports where the desktop changed, as damage, and
 //!   captures parts of it, or all of it, as BGRX;
-//! - [`InputSink`] injects keys, pointer motion and buttons, and reads
-//!   the lock-key state;
+//! - [`InputSink`] injects keys, pointer motion and buttons, reads
+//!   the lock-key state, and reads the input methods the desktop
+//!   advertises;
 //! - [`CursorSource`] yields the cursor shape as it changes;
 //! - [`DisplayControl`] asks the desktop to change its size;
 //! - [`Clipboard`] follows the text on the desktop's clipboard, and puts
@@ -439,20 +440,22 @@ pub struct LockState {
     pub scroll: bool,
 }
 
-/// An input method the desktop advertises, and whether anything is
-/// still answering for it.
+/// An input method the desktop advertises, and whether anything still
+/// owns it.
 ///
 /// A desktop's applications hand each key to its input method before
 /// acting on it, so one that has died takes every key andris injects
 /// and drops it, while the picture, the pointer and the window manager
 /// all keep working. A desktop advertises its method where it outlives
 /// the process that registered it, so the advertisement alone says
-/// nothing; whether that method still answers is the fact worth having.
+/// nothing; whether something still owns its selection is how a method
+/// that has died is told from one that is there. A method that is alive
+/// but wedged still owns its selection, and is not detected.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InputMethod {
     /// What the desktop advertises it as, such as `@server=ibus`.
     pub name: String,
-    /// Whether anything is answering for it.
+    /// Whether anything owns its selection.
     pub running: bool,
 }
 
@@ -947,7 +950,7 @@ mod tests {
             "an advertised method nobody answers for is named, so the log says which"
         );
         assert_eq!(
-            dead_input_methods(&[method("@server=fcitx", false), method("@server=ibus", true),]),
+            dead_input_methods(&[method("@server=fcitx", false), method("@server=ibus", true)]),
             ["@server=fcitx"],
             "the dead ones only, since a desktop may advertise more than one"
         );

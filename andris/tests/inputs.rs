@@ -81,7 +81,7 @@ async fn a_dead_input_method_is_warned_about_as_the_channel_opens() {
 
     let logged = logs.text();
     assert!(
-        logged.contains("advertises an input method that nothing is answering for"),
+        logged.contains("advertises an input method that nothing owns"),
         "the channel warns that the desktop takes no typing: {logged}"
     );
     assert!(

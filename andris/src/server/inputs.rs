@@ -137,7 +137,7 @@ pub async fn run(ctx: ChannelContext, mut conn: ChannelConn<InputsOpcode>) -> Re
 }
 
 /// Warn, once per inputs channel, for each input method the desktop
-/// advertises that nothing is answering for.
+/// advertises that nothing owns.
 ///
 /// Such a desktop drops every key andris injects, and nothing else on
 /// it says so: the picture, the pointer and the window manager all go
@@ -162,7 +162,7 @@ async fn warn_of_dead_input_methods(sink: &Arc<dyn InputSink>, session: u32) {
         warn!(
             session,
             input_method = name,
-            "the desktop advertises an input method that nothing is answering for, so its \
+            "the desktop advertises an input method that nothing owns, so its \
              applications hand it every key andris injects and drop them: the desktop takes no \
              typing, though the picture and the pointer still work. Restart the desktop's input \
              method (for ibus: `ibus-daemon --replace`)"

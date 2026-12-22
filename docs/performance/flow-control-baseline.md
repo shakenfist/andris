@@ -91,9 +91,9 @@ cd "$KERBSIDE"
 
    Put the sha you mean there. Each run recorded below names the one it
    built, and they differ: following this runbook with another run's sha
-   measures that run's code rather than yours, which is how a reader
-   reproducing the phase 4 figures could end up measuring a build from
-   before the byte budget existed.
+   measures that run's code rather than yours. Reproducing the
+   2026-12-16 figures with the 2026-12-11 run's sha, say, measures a
+   build from before the byte budget existed.
 
    `ANDRIS_SRC` defaults to `../andris` beside the kerbside checkout. The
    script prints `[build-andris] andris <sha>`, which is the sha to
@@ -985,8 +985,8 @@ this plan changed.
 
 Every pair agrees within a few per cent, including 7315 ms against
 7299 ms on the slowest cell in the matrix, taken five weeks apart under
-load averages of 5 to 21 and of 1.93. This phase measured the references
-in the same run as the helper on the grounds that October's margins were
+load averages of 5 to 21 and of 1.93. This run measured the references
+alongside the helper on the grounds that October's margins were
 the kind a load average of 5 to 21 can manufacture, and so could not be
 trusted. That premise was wrong: this rig's spice-server figures are
 stable to a few per cent across the host's moods, and a comparison
@@ -1180,5 +1180,5 @@ helper row. The display Mbit/s taken from `/metrics` is `nan` in the
 The fourth corner of the comparison -- the byte budget on with heat
 counting off -- was not run. Two cells of it were measured on
 2026-12-13, and with the budget and the heat counting shown here to
-compose rather than to overlap, nothing in this phase's conclusions
+compose rather than to overlap, nothing in this run's conclusions
 turns on the missing corner.

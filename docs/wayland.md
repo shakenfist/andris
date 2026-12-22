@@ -670,3 +670,68 @@ sharing the pointer is confined to the monitor being shared, so a
 window cannot be dragged onto a virtual monitor that the capture
 created -- which is why the virtual measurement needs a session with
 no pre-created monitor instead.
+
+## How andris would depend on PipeWire
+
+The spike takes the `pipewire` crate without arguing the case,
+because a spike outside the workspace can. Andris cannot: the crate
+is the only dependency in the spike that needs a C toolchain, and
+what it needs, it needs at build time. `libspa-sys` and
+`pipewire-sys` run `pkg-config` for `libpipewire-0.3` and
+`libspa-0.2`, compile glue with `cc`, and generate bindings with
+`bindgen`, which wants `libclang`. `ashpd` and `reis` bring none of
+that -- both are pure Rust over `zbus`, so the portal and libei
+halves of a Wayland backend cost andris nothing at build time. The
+whole question is PipeWire.
+
+There are three ways to answer it.
+
+**Take the crate, behind the Wayland feature.** The build-time
+dependency lands on anyone who builds with the feature enabled and
+on nobody else, which is how `andris/Cargo.toml` already gates
+`qemu`. The development image gains `libpipewire-0.3-dev`,
+`libspa-0.2-dev` and `clang`; so does whatever CI builds the
+feature. A default build is untouched, and a machine that runs the
+binary needs only `libpipewire-0.3.so.0` at run time, as it would
+with any of these options.
+
+**Speak the wire protocol.** PipeWire's protocol is not its public
+interface: the client library is, and the protocol is versioned
+between a client and a server that are expected to ship together.
+Writing it by hand buys independence from a build dependency and
+pays for it with a protocol that upstream is free to change, which
+is the wrong trade for a feature whose whole value is working
+against the compositor the distribution shipped.
+
+**Dlopen `libpipewire`, as `platform/pulse/ffi.rs` dlopens
+`libpulse-simple.so.0`.** This is the option that looks most like
+andris's existing habits, and having used the crate it is the one I
+would not take. The pulse module is 459 lines for *five* functions,
+and its tests hold those declarations against `libpulse-sys` so they
+cannot drift unseen. The PipeWire surface a capture backend touches
+is not five functions: it is the core and context, `pw_stream` with
+its connect, dequeue, queue and listener calls, and then the part
+that matters -- SPA pods, for format negotiation, buffer parameters
+and reading damage and cursor metadata off a buffer.
+
+Pods are the problem. They are built and parsed through macros and
+inline functions in SPA's headers, not through exported symbols:
+`spa_pod_builder_add_object` is a variadic macro, and the metadata
+is read by walking structs. `dlopen` reaches none of it, so taking
+this option means reimplementing the pod serialiser and parser in
+Rust against a binary format defined by headers -- and doing it
+without the one thing that makes the pulse bindings safe, a
+`*-sys` crate to test against, unless the build-time dependency is
+kept for the tests anyway, which concedes the point.
+
+So: **take the crate behind the feature.** It is least bad because
+the cost is confined to builds that ask for Wayland, is paid in a
+container andris already builds in, and is three package names
+rather than a hand-written implementation of someone else's
+serialisation format. The spike is the evidence that it works: the
+crate builds and runs against this host's PipeWire with no patching,
+and the one thing that had to be got right -- refusing Mutter's
+first buffer parameter -- was a matter of what the client asks for,
+not of how it binds.
+
+This is an assessment, not a decision. Phase 3 takes it.

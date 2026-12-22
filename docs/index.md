@@ -46,6 +46,11 @@ is meant to become.
 - [Flow-control baseline](performance/flow-control-baseline.md) - Running
   the shaped-link rig against andris: how to build its inputs, the exact
   invocations, how to read the results, and what each run recorded
+- [Serving a Wayland desktop](wayland.md) - What the portal, PipeWire
+  and libei actually deliver, read from Mutter's source and then
+  measured against a headless GNOME session: how coarse and how sound
+  the damage is for each session source, what a restore token survives,
+  and where input, the cursor and the clipboard stop
 - [Plans index](plans/index.md) - Every planning document, with its
   intent and status
 - [X11 desktop over SPICE](plans/PLAN-x11-desktop.md) - The master

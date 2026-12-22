@@ -4,8 +4,7 @@
 #
 # Usage: scripts/wayland-spike/session.sh [wayland-display] [WIDTHxHEIGHT]
 #
-# Defaults to the wayland-spike display at 1920x1080, which is what
-# docs/wayland.md's measurements were taken against.
+# Defaults to wayland-spike at 1920x1080, as docs/wayland.md's measurements.
 #
 # DISPLAY and XAUTHORITY are cleared because GNOME Shell starts an
 # ibus-daemon, and ibus keys its published bus address file on the display

@@ -1,5 +1,6 @@
-//! The input thread: injects events with XTest, and reads the lock state
-//! from XKB's indicators, in the order they were queued.
+//! The input thread: injects events with XTest, reads the lock state
+//! from XKB's indicators, and reads the input methods the desktop
+//! advertises, in the order they were queued.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -9,13 +10,13 @@ use anyhow::{Context, Result};
 use tracing::{debug, warn};
 use x11rb::connection::Connection;
 use x11rb::errors::ConnectionError;
-use x11rb::protocol::xproto::{self, Atom, Window};
+use x11rb::protocol::xproto::{self, Atom, AtomEnum, Window};
 use x11rb::protocol::{Event, xkb, xtest};
 use x11rb::rust_connection::RustConnection;
 
 use super::keymap::{self, KeyName, Keymap, Unmapped};
 use super::{Fault, answer, connection_failed, lost, stopped};
-use crate::platform::{Backlog, Button, GoneSender, InputEvent, LockState};
+use crate::platform::{Backlog, Button, GoneSender, InputEvent, InputMethod, LockState};
 
 /// A request to the input thread.
 pub(super) enum InputRequest {
@@ -23,7 +24,13 @@ pub(super) enum InputRequest {
     Event(InputEvent),
     /// Read the lock state, after every event queued before this.
     LockState(SyncSender<Result<LockState>>),
+    /// Read the input methods the desktop advertises.
+    InputMethods(SyncSender<Result<Vec<InputMethod>>>),
 }
+
+/// Longs of `XIM_SERVERS` to read: the property holds one atom per
+/// input method, and a desktop runs one.
+const XIM_SERVERS_LONGS: u32 = 32;
 
 /// The sending end of the input thread's queue.
 ///
@@ -287,6 +294,47 @@ impl Injector {
         Ok(self.locks.read(state.state))
     }
 
+    /// The input methods the desktop advertises in the root window's
+    /// `XIM_SERVERS`, each with whether its selection has an owner.
+    ///
+    /// The property is the XIM registration every X input method makes,
+    /// and it outlives the process that made it, so the owner is what
+    /// says whether the method is still there. No property means a
+    /// desktop that advertises none, which is not a fault.
+    fn input_methods(&self) -> Result<Vec<InputMethod>, Fault> {
+        let servers = xproto::intern_atom(&self.conn, true, b"XIM_SERVERS")?
+            .reply()?
+            .atom;
+        if servers == x11rb::NONE {
+            return Ok(Vec::new());
+        }
+        let listed = xproto::get_property(
+            &self.conn,
+            false,
+            self.root,
+            servers,
+            AtomEnum::ATOM,
+            0,
+            XIM_SERVERS_LONGS,
+        )?
+        .reply()?;
+        let Some(advertised) = listed.value32() else {
+            return Ok(Vec::new());
+        };
+        let mut methods = Vec::new();
+        for method in advertised {
+            let name = xproto::get_atom_name(&self.conn, method)?.reply()?.name;
+            let owner = xproto::get_selection_owner(&self.conn, method)?
+                .reply()?
+                .owner;
+            methods.push(InputMethod {
+                name: String::from_utf8_lossy(&name).into_owned(),
+                running: owner != x11rb::NONE,
+            });
+        }
+        Ok(methods)
+    }
+
     /// Flush a batch of requests, and log any error the server has
     /// returned for earlier ones, once.
     fn finish_batch(&mut self) -> Result<(), ConnectionError> {
@@ -341,6 +389,7 @@ pub(super) fn serve_input(mut injector: Injector, requests: InputReceiver, gone:
             let failed = match request {
                 InputRequest::Event(event) => injector.inject(event).err().map(connection_failed),
                 InputRequest::LockState(reply) => answer(reply, injector.lock_state()),
+                InputRequest::InputMethods(reply) => answer(reply, injector.input_methods()),
             };
             if let Some(e) = failed {
                 lost(&gone, "input", "input has stopped", &e);
@@ -449,7 +498,7 @@ mod tests {
         std::iter::from_fn(|| queue.try_recv())
             .filter_map(|request| match request {
                 InputRequest::Event(event) => Some(event),
-                InputRequest::LockState(_) => None,
+                InputRequest::LockState(_) | InputRequest::InputMethods(_) => None,
             })
             .collect()
     }

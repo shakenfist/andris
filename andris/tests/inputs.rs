@@ -24,7 +24,7 @@ use shakenfist_spice_protocol::messages::{
 };
 use shakenfist_spice_protocol::{ChannelType, inputs_client, inputs_server};
 
-use support::{TestClient, TestServer, WAIT};
+use support::{Captured, TestClient, TestServer, WAIT};
 
 /// How long to wait before concluding the server sends nothing.
 const QUIET: Duration = Duration::from_millis(100);
@@ -58,6 +58,65 @@ async fn open_inputs(server: &TestServer) -> (TestClient, TestClient, u16) {
     assert_eq!(message.header.message_type, inputs_server::INIT);
     let init = InputsInit::decode(message.payload()).unwrap();
     (main, inputs, init.keyboard_modifiers)
+}
+
+/// A desktop whose input method has died drops every key andris
+/// injects, while its picture, pointer and window manager go on
+/// working: andris cannot tell from the input it sends that any of it
+/// is being thrown away, so it says what the desktop advertises as each
+/// inputs channel opens.
+///
+/// The server's tasks run on this test's one thread, so a subscriber
+/// set for the thread sees what the channel logged.
+#[tokio::test(flavor = "current_thread")]
+async fn a_dead_input_method_is_warned_about_as_the_channel_opens() {
+    let (logs, _guard) = Captured::start(tracing::Level::WARN);
+    let server = TestServer::start().await;
+    server
+        .platform
+        .advertise_input_method("@server=ibus", false)
+        .unwrap();
+
+    let (_main, _inputs, _modifiers) = open_inputs(&server).await;
+
+    let logged = logs.text();
+    assert!(
+        logged.contains("advertises an input method that nothing is answering for"),
+        "the channel warns that the desktop takes no typing: {logged}"
+    );
+    assert!(
+        logged.contains("@server=ibus"),
+        "and names the method, so the log says which to restart: {logged}"
+    );
+}
+
+/// The quiet half, tested beside a dead method rather than alone: a
+/// desktop advertising only a living one would also pass this with the
+/// check never running at all.
+#[tokio::test(flavor = "current_thread")]
+async fn a_living_input_method_is_not_warned_about() {
+    let (logs, _guard) = Captured::start(tracing::Level::WARN);
+    let server = TestServer::start().await;
+    server
+        .platform
+        .advertise_input_method("@server=living", true)
+        .unwrap();
+    server
+        .platform
+        .advertise_input_method("@server=dead", false)
+        .unwrap();
+
+    let (_main, _inputs, _modifiers) = open_inputs(&server).await;
+
+    let logged = logs.text();
+    assert!(
+        logged.contains("@server=dead"),
+        "the dead one is named, so the check did run: {logged}"
+    );
+    assert!(
+        !logged.contains("@server=living"),
+        "and the one that answers is not worth a word: {logged}"
+    );
 }
 
 async fn send_key(client: &mut TestClient, opcode: u16, scancode: u32) {

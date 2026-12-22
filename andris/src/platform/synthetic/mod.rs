@@ -103,7 +103,7 @@ use tokio::sync::watch;
 use super::{
     Backlog, Capture, Clipboard, ClipboardReceiver, CursorReceiver, CursorShape, CursorSource,
     DamageHub, DamageSubscription, DisplayControl, DisplayGeometry, EvdevCode, Frame, Gone,
-    GoneSender, GoneSignal, INPUT_QUEUE_LIMIT, InputEvent, InputSink, LockState,
+    GoneSender, GoneSignal, INPUT_QUEUE_LIMIT, InputEvent, InputMethod, InputSink, LockState,
     MAX_CLIPBOARD_TEXT, Patch, Platform, RELEASE_RESERVE, Rectangle, Resize, ScreenSource, Size,
     SizeRange, Verdict, clamp, verdict,
 };
@@ -215,6 +215,8 @@ pub struct SyntheticPlatform {
     gone: GoneSender,
     /// What [`SyntheticPlatform::platform`] hands out.
     gone_signal: GoneSignal,
+    /// What [`SyntheticPlatform::advertise_input_method`] has set.
+    input_methods: Mutex<Vec<InputMethod>>,
 }
 
 /// What a capture draws from: a copy of the parts of [`State`] that
@@ -257,7 +259,27 @@ impl SyntheticPlatform {
             damage: DamageHub::new(size),
             gone,
             gone_signal,
+            input_methods: Mutex::new(Vec::new()),
         }))
+    }
+
+    /// Advertise an input method, as a desktop does, with whether
+    /// anything is answering for it. A platform advertises none until
+    /// this is called.
+    pub fn advertise_input_method(&self, name: &str, running: bool) -> Result<()> {
+        self.advertised()?.push(InputMethod {
+            name: name.to_string(),
+            running,
+        });
+        Ok(())
+    }
+
+    /// The advertised input methods, or an error if their lock is
+    /// poisoned.
+    fn advertised(&self) -> Result<MutexGuard<'_, Vec<InputMethod>>> {
+        self.input_methods
+            .lock()
+            .map_err(|_| anyhow!("the synthetic platform's input method lock is poisoned"))
     }
 
     /// This platform as its seams, and its gone signal, with no sound.
@@ -685,6 +707,11 @@ impl InputSink for SyntheticPlatform {
     fn lock_state(&self) -> Result<LockState> {
         self.still_here()?;
         Ok(self.state()?.locks)
+    }
+
+    fn input_methods(&self) -> Result<Vec<InputMethod>> {
+        self.still_here()?;
+        Ok(self.advertised()?.clone())
     }
 }
 

@@ -221,6 +221,23 @@ thread stops without answering. Key presses and pointer motion
 are only queued, so a stall shows there only once the queue fills or
 the lock keys are next read.
 
+A desktop whose input method has died is the other way a session goes
+quiet, and it looks nothing like a fault in andris: the picture, the
+pointer and the window manager all keep working, and only typing does
+nothing. The desktop's applications hand each key to their input
+method before acting on it -- GTK applications do when `GTK_IM_MODULE`
+names one -- so once that method is gone they drop every key andris
+injects. As each inputs channel opens, andris reads the input methods
+the desktop advertises in the root window's `XIM_SERVERS` and warns
+about any that nothing is answering for:
+`the desktop advertises an input method that nothing is answering for,
+so its applications hand it every key andris injects and drop them`.
+The property outlives the process that registered it, which is why
+andris checks for an owner rather than for the advertisement. A
+desktop that advertises no input method at all is not warned about:
+its applications take keys directly. Andris does not restart anything;
+for ibus the remedy is `ibus-daemon --replace`.
+
 ## The synthetic platform
 
 ```bash

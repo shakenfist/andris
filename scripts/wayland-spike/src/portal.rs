@@ -236,83 +236,96 @@ pub async fn open(request: &SessionRequest) -> Result<OpenSession> {
         .await
         .context("RemoteDesktop.CreateSession")?;
 
-    let mut devices = SelectDevicesOptions::default()
-        .set_devices(request.devices)
-        .set_persist_mode(request.persist_mode);
-    if let Some(token) = request.restore_token.as_deref() {
-        devices = devices.set_restore_token(token);
-    }
-    remote_desktop
-        .select_devices(&session, devices)
-        .await
-        .context("RemoteDesktop.SelectDevices")?
-        .response()
-        .context("RemoteDesktop.SelectDevices was refused")?;
-
-    if request.screen_cast {
-        // On the same session handle: a combined session, not a second one.
-        // persist_mode goes here only when the caller asked for the frontend's
-        // refusal, which is the point of that option.
-        let mut sources = SelectSourcesOptions::default()
-            .set_sources(request.sources)
-            .set_cursor_mode(request.cursor_mode)
-            .set_multiple(request.multiple);
-        if let Some(persist_mode) = request.screen_cast_persist_mode {
-            sources = sources.set_persist_mode(persist_mode);
+    // The portal deletes a stored grant when SelectDevices consumes its token and writes one back only when
+    // the session closes, so every failure from here on must close the session before it is reported.
+    let started = async {
+        let mut devices = SelectDevicesOptions::default()
+            .set_devices(request.devices)
+            .set_persist_mode(request.persist_mode);
+        if let Some(token) = request.restore_token.as_deref() {
+            devices = devices.set_restore_token(token);
         }
-        screen_cast
-            .select_sources(&session, sources)
+        remote_desktop
+            .select_devices(&session, devices)
             .await
-            .context("ScreenCast.SelectSources on the remote-desktop session")?
+            .context("RemoteDesktop.SelectDevices")?
             .response()
-            .context("ScreenCast.SelectSources was refused")?;
-    }
+            .context("RemoteDesktop.SelectDevices was refused")?;
 
-    // Before Start, which is the only time the portal accepts it.
-    let clipboard_version = if request.request_clipboard {
-        let clipboard = Clipboard::new()
-            .await
-            .with_context(|| format!("opening a proxy for {CLIPBOARD_INTERFACE}"))?;
-        clipboard
-            .request(&session, RequestClipboardOptions::default())
-            .await
-            .context("Clipboard.RequestClipboard before Start")?;
-        Some(clipboard.version())
-    } else {
-        None
-    };
-
-    let started = Instant::now();
-    let selected = remote_desktop
-        .start(&session, None, StartOptions::default())
-        .await
-        .context("RemoteDesktop.Start")?
-        .response()
-        .context("RemoteDesktop.Start was refused, or consent was declined")?;
-    let start_elapsed = started.elapsed();
-
-    let streams: Vec<StreamDescription> = selected
-        .streams()
-        .iter()
-        .map(StreamDescription::of)
-        .collect();
-    if request.screen_cast && streams.is_empty() {
-        bail!(
-            "RemoteDesktop.Start returned no screen-cast streams. SelectSources was called on the \
-             same session, so either the compositor shared input devices only, or it has no \
-             source of the requested type to share."
-        );
-    }
-
-    let pipewire_fd = if request.screen_cast {
-        Some(
+        if request.screen_cast {
+            // On the same session handle: a combined session, not a second one.
+            // persist_mode goes here only when the caller asked for the frontend's
+            // refusal, which is the point of that option.
+            let mut sources = SelectSourcesOptions::default()
+                .set_sources(request.sources)
+                .set_cursor_mode(request.cursor_mode)
+                .set_multiple(request.multiple);
+            if let Some(persist_mode) = request.screen_cast_persist_mode {
+                sources = sources.set_persist_mode(persist_mode);
+            }
             screen_cast
-                .open_pipe_wire_remote(&session, OpenPipeWireRemoteOptions::default())
+                .select_sources(&session, sources)
                 .await
-                .context("ScreenCast.OpenPipeWireRemote")?,
-        )
-    } else {
-        None
+                .context("ScreenCast.SelectSources on the remote-desktop session")?
+                .response()
+                .context("ScreenCast.SelectSources was refused")?;
+        }
+
+        // Before Start, which is the only time the portal accepts it.
+        let clipboard_version = if request.request_clipboard {
+            let clipboard = Clipboard::new()
+                .await
+                .with_context(|| format!("opening a proxy for {CLIPBOARD_INTERFACE}"))?;
+            clipboard
+                .request(&session, RequestClipboardOptions::default())
+                .await
+                .context("Clipboard.RequestClipboard before Start")?;
+            Some(clipboard.version())
+        } else {
+            None
+        };
+
+        let started = Instant::now();
+        let selected = remote_desktop
+            .start(&session, None, StartOptions::default())
+            .await
+            .context("RemoteDesktop.Start")?
+            .response()
+            .context("RemoteDesktop.Start was refused, or consent was declined")?;
+        let start_elapsed = started.elapsed();
+
+        let streams: Vec<StreamDescription> = selected
+            .streams()
+            .iter()
+            .map(StreamDescription::of)
+            .collect();
+        if request.screen_cast && streams.is_empty() {
+            bail!(
+                "RemoteDesktop.Start returned no screen-cast streams. SelectSources was called on the \
+                 same session, so either the compositor shared input devices only, or it has no \
+                 source of the requested type to share."
+            );
+        }
+
+        let pipewire_fd = if request.screen_cast {
+            Some(
+                screen_cast
+                    .open_pipe_wire_remote(&session, OpenPipeWireRemoteOptions::default())
+                    .await
+                    .context("ScreenCast.OpenPipeWireRemote")?,
+            )
+        } else {
+            None
+        };
+        Ok::<_, anyhow::Error>((streams, selected, clipboard_version, start_elapsed, pipewire_fd))
+    }
+    .await;
+    let (streams, selected, clipboard_version, start_elapsed, pipewire_fd) = match started {
+        Ok(started) => started,
+        Err(error) => {
+            let _ = session.close().await;
+            return Err(error);
+        }
     };
 
     Ok(OpenSession {

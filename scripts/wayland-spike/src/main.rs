@@ -60,6 +60,11 @@ enum Command {
         /// How many damage rectangles to negotiate room for.
         #[arg(long, default_value_t = DAMAGE_SLOTS)]
         damage_slots: u32,
+        /// Negotiate exactly this many buffers rather than a range of 2 to 16.
+        /// `--buffers 1` is the check for partial writes behind a non-zero
+        /// soundness result.
+        #[arg(long, value_parser = clap::value_parser!(i32).range(1..=16))]
+        buffers: Option<i32>,
         /// How long to wait for the frames before giving up.
         #[arg(long, default_value_t = 30)]
         timeout_seconds: u64,
@@ -257,6 +262,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             source,
             cursor,
             damage_slots,
+            buffers,
             timeout_seconds,
             token_path,
             no_token,
@@ -275,6 +281,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 request,
                 frames,
                 damage_slots,
+                buffers,
                 Duration::from_secs(timeout_seconds),
                 token_path,
                 pipewire_node,
@@ -451,8 +458,11 @@ fn run_input(
     let runtime = runtime()?;
     runtime.block_on(async move {
         let session = portal::open(&session_request).await?;
-        keep_token(&session, token_path.as_deref())?;
-        let outcome = input::probe(&session, &input_request).await;
+        let outcome = async {
+            keep_token(&session, token_path.as_deref())?;
+            input::probe(&session, &input_request).await
+        }
+        .await;
         let _ = session.close().await;
         let report = outcome?;
         emit(&report, json)?;
@@ -475,8 +485,11 @@ fn run_clipboard(
     let runtime = runtime()?;
     runtime.block_on(async move {
         let session = portal::open(&session_request).await?;
-        keep_token(&session, token_path.as_deref())?;
-        let outcome = clipboard::probe(&session, &clipboard_request).await;
+        let outcome = async {
+            keep_token(&session, token_path.as_deref())?;
+            clipboard::probe(&session, &clipboard_request).await
+        }
+        .await;
         let _ = session.close().await;
         let report = outcome?;
         emit(&report, json)?;
@@ -498,45 +511,43 @@ fn run_cursor(
 ) -> Result<ExitCode> {
     let runtime = runtime()?;
     let session = runtime.block_on(portal::open(&request))?;
-    keep_token(&session, token_path.as_deref())?;
-    let stream = *session
-        .streams
-        .first()
-        .context("the portal returned no stream to read")?;
-    let capture_request = CaptureRequest {
-        node_id: stream.node_id,
-        frames,
-        damage_slots: DAMAGE_SLOTS,
-        timeout,
-        cursor_meta: true,
-    };
-    let fd = session
-        .pipewire_fd
-        .as_ref()
-        .context("the session has no ScreenCast half, so there is no cursor to read")?
-        .try_clone()
-        .context("duplicating the PipeWire socket the portal opened")?;
-
-    let outcome = match capture::capture(fd, capture_request) {
-        Ok(outcome) => outcome,
-        Err(error) => {
-            let _ = runtime.block_on(session.close());
-            return Err(error);
-        }
-    };
-
-    let report = cursor::build(
-        &session,
-        capture_request,
-        format!("{:?}", request.sources),
-        format!("{:?}", request.cursor_mode),
-        &outcome,
-    );
-    emit(&report, json)?;
-    cursor::summarise(&report, &mut std::io::stderr().lock()).context("writing the summary")?;
-    runtime
-        .block_on(session.close())
-        .context("closing the portal session")?;
+    // Everything between open and close runs in one place so that no error return skips the close, which is
+    // what writes the restore grant back.
+    let measured = (|| -> Result<_> {
+        keep_token(&session, token_path.as_deref())?;
+        let stream = *session
+            .streams
+            .first()
+            .context("the portal returned no stream to read")?;
+        let capture_request = CaptureRequest {
+            node_id: stream.node_id,
+            frames,
+            damage_slots: DAMAGE_SLOTS,
+            buffers: None,
+            timeout,
+            cursor_meta: true,
+        };
+        let fd = session
+            .pipewire_fd
+            .as_ref()
+            .context("the session has no ScreenCast half, so there is no cursor to read")?
+            .try_clone()
+            .context("duplicating the PipeWire socket the portal opened")?;
+        let outcome = capture::capture(fd, capture_request)?;
+        let report = cursor::build(
+            &session,
+            capture_request,
+            format!("{:?}", request.sources),
+            format!("{:?}", request.cursor_mode),
+            &outcome,
+        );
+        emit(&report, json)?;
+        cursor::summarise(&report, &mut std::io::stderr().lock()).context("writing the summary")?;
+        Ok((outcome, report))
+    })();
+    let closed = runtime.block_on(session.close());
+    let (outcome, report) = measured?;
+    closed?;
 
     if let Some(error) = &outcome.stream_error {
         bail!("the PipeWire stream failed: {error}");
@@ -559,7 +570,9 @@ fn run_persist(
         Some(path) => path,
         None => persist::default_token_path()?,
     };
-    let replayed = if no_replay {
+    // The refusal comes after SelectDevices has consumed a replayed token, and DoNot there means nothing is
+    // written back, so provoking it must not spend the stored grant.
+    let replayed = if no_replay || wrong_call {
         None
     } else {
         persist::load(&token_path)?
@@ -589,31 +602,34 @@ fn run_persist(
 
     let runtime = runtime()?;
     let session = runtime.block_on(portal::open(&request))?;
-
-    let stored = match session.restore_token.as_deref() {
-        Some(token) => {
-            persist::store(&token_path, token)?;
-            eprintln!(
-                "wayland-spike: restore token stored at {}",
-                token_path.display()
-            );
-            true
-        }
-        None => false,
-    };
-    let report = persist::build(
-        &session,
-        format!("{persist_mode:?}"),
-        sent_on,
-        replayed.as_deref(),
-        &token_path,
-        stored,
-    );
-    emit(&report, json)?;
-    persist::summarise(&report, &mut std::io::stderr().lock()).context("writing the summary")?;
-    runtime
-        .block_on(session.close())
-        .context("closing the portal session")?;
+    let measured = (|| -> Result<_> {
+        let stored = match session.restore_token.as_deref() {
+            Some(token) => {
+                persist::store(&token_path, token)?;
+                eprintln!(
+                    "wayland-spike: restore token stored at {}",
+                    token_path.display()
+                );
+                true
+            }
+            None => false,
+        };
+        let report = persist::build(
+            &session,
+            format!("{persist_mode:?}"),
+            sent_on,
+            replayed.as_deref(),
+            &token_path,
+            stored,
+        );
+        emit(&report, json)?;
+        persist::summarise(&report, &mut std::io::stderr().lock())
+            .context("writing the summary")?;
+        Ok(report)
+    })();
+    let closed = runtime.block_on(session.close());
+    let report = measured?;
+    closed?;
 
     if !report.token.returned {
         return Ok(ExitCode::from(3));
@@ -621,66 +637,62 @@ fn run_persist(
     Ok(ExitCode::SUCCESS)
 }
 
+// One argument per command-line option; a struct would only rename them.
+#[allow(clippy::too_many_arguments)]
 fn run_capture(
     request: SessionRequest,
     frames: usize,
     damage_slots: u32,
+    buffers: Option<i32>,
     timeout: Duration,
     token_path: Option<PathBuf>,
     pipewire_node: Option<u32>,
     json: Option<PathBuf>,
 ) -> Result<ExitCode> {
     if let Some(node_id) = pipewire_node {
-        return run_capture_self_test(node_id, frames, damage_slots, timeout, json);
+        return run_capture_self_test(node_id, frames, damage_slots, buffers, timeout, json);
     }
     let runtime = runtime()?;
     let session = runtime.block_on(portal::open(&request))?;
-    keep_token(&session, token_path.as_deref())?;
-    let stream = *session
-        .streams
-        .first()
-        .context("the portal returned no stream to read")?;
-
-    let capture_request = CaptureRequest {
-        node_id: stream.node_id,
-        frames,
-        damage_slots,
-        timeout,
-        // The damage measurement does not ask for the cursor; `cursor` does.
-        cursor_meta: false,
-    };
-    let outcome = capture::capture(
-        session
-            .pipewire_fd
-            .as_ref()
-            .context("the session has no ScreenCast half, so there are no pixels to read")?
-            .try_clone()
-            .context("duplicating the PipeWire socket the portal opened")?,
-        capture_request,
-    );
-
-    // Close the session whatever happened, then deal with the failure.
-    let outcome = match outcome {
-        Ok(outcome) => outcome,
-        Err(error) => {
-            let _ = runtime.block_on(session.close());
-            return Err(error);
-        }
-    };
-
-    let report = report::build(
-        Some(&session),
-        capture_request,
-        format!("{:?}", request.sources),
-        format!("{:?}", request.cursor_mode),
-        &outcome,
-    );
-    emit(&report, json)?;
-    report::summarise(&report, &mut std::io::stderr().lock()).context("writing the summary")?;
-
-    runtime
-        .block_on(session.close())
-        .context("closing the portal session")?;
+    // See run_cursor: one scope between open and close.
+    let measured = (|| -> Result<_> {
+        keep_token(&session, token_path.as_deref())?;
+        let stream = *session
+            .streams
+            .first()
+            .context("the portal returned no stream to read")?;
+        let capture_request = CaptureRequest {
+            node_id: stream.node_id,
+            frames,
+            damage_slots,
+            buffers,
+            timeout,
+            // The damage measurement does not ask for the cursor; `cursor` does.
+            cursor_meta: false,
+        };
+        let outcome = capture::capture(
+            session
+                .pipewire_fd
+                .as_ref()
+                .context("the session has no ScreenCast half, so there are no pixels to read")?
+                .try_clone()
+                .context("duplicating the PipeWire socket the portal opened")?,
+            capture_request,
+        )?;
+        let report = report::build(
+            Some(&session),
+            capture_request,
+            format!("{:?}", request.sources),
+            format!("{:?}", request.cursor_mode),
+            &outcome,
+        );
+        emit(&report, json)?;
+        report::summarise(&report, &mut std::io::stderr().lock()).context("writing the summary")?;
+        Ok(outcome)
+    })();
+    let closed = runtime.block_on(session.close());
+    let outcome = measured?;
+    closed?;
 
     if let Some(error) = &outcome.stream_error {
         bail!("the PipeWire stream failed: {error}");
@@ -705,6 +717,7 @@ fn run_capture_self_test(
     node_id: u32,
     frames: usize,
     damage_slots: u32,
+    buffers: Option<i32>,
     timeout: Duration,
     json: Option<PathBuf>,
 ) -> Result<ExitCode> {
@@ -712,6 +725,7 @@ fn run_capture_self_test(
         node_id,
         frames,
         damage_slots,
+        buffers,
         timeout,
         cursor_meta: false,
     };

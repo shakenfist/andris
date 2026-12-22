@@ -48,6 +48,9 @@ pub struct CaptureRequest {
     pub node_id: u32,
     pub frames: usize,
     pub damage_slots: u32,
+    /// Negotiate exactly this many buffers instead of the 2..=16 range. One buffer rules out a partial write
+    /// into a buffer the compositor is still filling, which is how a non-zero soundness result is checked.
+    pub buffers: Option<i32>,
     pub timeout: Duration,
     /// Negotiate `SPA_META_Cursor` and record what arrives on it. Off for the
     /// damage measurement, which hides the cursor instead.
@@ -511,7 +514,7 @@ fn header_meta_pod() -> Result<Vec<u8>> {
 /// it would read pixels the GPU has not finished writing; the second is the
 /// plain single-block fallback. Naming one block is true of what this reads
 /// and leaves only the fallback to agree on.
-fn buffers_pod() -> Result<Vec<u8>> {
+fn buffers_pod(fixed: Option<i32>) -> Result<Vec<u8>> {
     let memory = (1 << spa_sys::SPA_DATA_MemFd) | (1 << spa_sys::SPA_DATA_MemPtr);
     let object = Object {
         type_: SpaTypes::ObjectParamBuffers.as_raw(),
@@ -520,14 +523,17 @@ fn buffers_pod() -> Result<Vec<u8>> {
             Property::new(spa_sys::SPA_PARAM_BUFFERS_blocks, Value::Int(1)),
             Property::new(
                 spa_sys::SPA_PARAM_BUFFERS_buffers,
-                Value::Choice(ChoiceValue::Int(Choice(
-                    ChoiceFlags::empty(),
-                    ChoiceEnum::Range {
-                        default: 4,
-                        min: 2,
-                        max: 16,
-                    },
-                ))),
+                match fixed {
+                    Some(count) => Value::Int(count),
+                    None => Value::Choice(ChoiceValue::Int(Choice(
+                        ChoiceFlags::empty(),
+                        ChoiceEnum::Range {
+                            default: 4,
+                            min: 2,
+                            max: 16,
+                        },
+                    ))),
+                },
             ),
             Property::new(
                 spa_sys::SPA_PARAM_BUFFERS_dataType,
@@ -601,7 +607,7 @@ fn on_param_changed(
         measure.negotiated = Some(negotiated);
     }
 
-    let buffers = buffers_pod()?;
+    let buffers = buffers_pod(request.buffers)?;
     let header = header_meta_pod()?;
     let damage = damage_meta_pod(request.damage_slots)?;
     let cursor = cursor_meta_pod(CURSOR_BITMAP_SIDE)?;
@@ -876,7 +882,7 @@ mod tests {
 
     #[test]
     fn the_buffers_pod_asks_for_one_memory_backed_block() {
-        let bytes = buffers_pod().expect("a buffers pod");
+        let bytes = buffers_pod(None).expect("a buffers pod");
         let value = pipewire::spa::pod::deserialize::PodDeserializer::deserialize_any_from(&bytes)
             .expect("a parsable pod")
             .1;
@@ -906,10 +912,27 @@ mod tests {
     }
 
     #[test]
+    fn a_fixed_buffer_count_replaces_the_range() {
+        let bytes = buffers_pod(Some(1)).expect("a buffers pod");
+        let value = pipewire::spa::pod::deserialize::PodDeserializer::deserialize_any_from(&bytes)
+            .expect("a parsable pod")
+            .1;
+        let Value::Object(object) = value else {
+            panic!("the buffers pod is not an object");
+        };
+        let buffers = object
+            .properties
+            .iter()
+            .find(|property| property.key == spa_sys::SPA_PARAM_BUFFERS_buffers)
+            .expect("a buffers property");
+        assert_eq!(buffers.value, Value::Int(1));
+    }
+
+    #[test]
     fn every_pod_the_stream_sends_is_well_formed() {
         for (what, bytes) in [
             ("format", enum_format_pod().expect("a format pod")),
-            ("buffers", buffers_pod().expect("a buffers pod")),
+            ("buffers", buffers_pod(None).expect("a buffers pod")),
             ("header meta", header_meta_pod().expect("a header meta pod")),
             (
                 "damage meta",

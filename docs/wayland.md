@@ -392,9 +392,10 @@ measures "what changed since the last frame" only if the compositor
 writes every pixel of the frame into every buffer. Were it to blit
 just the damaged region into a recycled buffer, the diff would be
 between two buffers' histories. A non-zero soundness result must
-therefore first be checked against partial buffer writes, for
-instance by capturing with one buffer, before it is read as omitted
-damage.
+therefore first be checked against partial buffer writes before it
+is read as omitted damage. `wayland-spike capture --buffers 1`
+performs that check: it negotiates a single buffer rather than the
+default range of 2 to 16.
 
 | Session source | Record method | Arrival | Coarseness | Soundness | Slots negotiated |
 |---|---|---|---|---|---|
@@ -644,8 +645,8 @@ both interfaces, so asking on the wrong one compiles.
 ### Still unverified
 
 - The clipboard round trip, and whether `Invalid state` is caused by
-  the session having been restored. One run with no token settles
-  it, at the cost of one consent.
+  the session having been restored. `wayland-spike clipboard
+  --no-token` settles it, at the cost of one consent.
 - Whether a cursor bitmap and hot spot arrive. The metadata is
   negotiated and present on every buffer; what is missing is a
   pointer that moves onto a surface asking for a different shape.
@@ -685,6 +686,12 @@ as `/usr/libexec/gnome-remote-desktop-daemon` in the session's own
 environment, it shares the existing monitor and carries real pointer
 and keyboard input back to it. The operator sees the dialog and
 clicks it, which is an ordinary consent and not a bypass.
+
+The daemon's RDP listener accepts connections from off-host, with
+stored credentials and a self-signed certificate. Reach it over
+loopback or a tunnel only, and undo it when done: `grdctl rdp
+clear-credentials`, `grdctl rdp disable`, and delete the certificate
+and key it was given.
 
 Two practical notes for whoever repeats this. It binds 3390 when
 3389 is taken, and says so only at debug level, so check the port

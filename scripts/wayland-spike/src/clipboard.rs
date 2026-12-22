@@ -126,16 +126,17 @@ where
         .await
         .context("Clipboard.SelectionWrite")?;
     let mut file = std::fs::File::from(std::os::fd::OwnedFd::from(fd));
-    let written = file
-        .write(request.text.as_bytes())
-        .context("writing the text to the file descriptor SelectionWrite returned")?;
+    // A failed write is still reported to the portal, as a failed transfer, before the error is returned.
+    let wrote = file.write_all(request.text.as_bytes());
+    let written = if wrote.is_ok() { request.text.len() } else { 0 };
     // Closed before SelectionWriteDone, so the reader sees end of file rather
     // than waiting on a descriptor this process still holds.
     drop(file);
     clipboard
-        .selection_write_done(session.session(), serial, written == request.text.len())
+        .selection_write_done(session.session(), serial, wrote.is_ok())
         .await
         .context("Clipboard.SelectionWriteDone")?;
+    wrote.context("writing the text to the file descriptor SelectionWrite returned")?;
 
     Ok(Outward {
         set_selection: true,
@@ -143,7 +144,7 @@ where
         transfer_mime_type: Some(mime_type),
         transfer_serial: Some(serial),
         bytes_written: written,
-        write_done_reported: Some(written == request.text.len()),
+        write_done_reported: Some(true),
         waited_ms: u64::try_from(offered.elapsed().as_millis()).unwrap_or(u64::MAX),
     })
 }

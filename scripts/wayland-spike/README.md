@@ -130,6 +130,7 @@ scripts/wayland-spike/wayland-spike capture --frames 60
 | `--source monitor\|window\|virtual` | `monitor` | Which kind of source to ask the portal to share. |
 | `--cursor hidden\|embedded\|metadata` | `hidden` | Where the cursor goes. |
 | `--damage-slots N` | 32 | How many damage rectangles to negotiate room for. |
+| `--buffers N` | 2 to 16 | Negotiate exactly N buffers. `--buffers 1` is the partial-write check for a non-zero soundness result: a compositor cannot be half way through filling a second buffer if there is none. |
 | `--timeout-seconds N` | 30 | How long to wait for the frames before giving up. |
 | `--token-path PATH` | the path `persist` writes | Replay a stored restore token, so a consent already given is reused rather than asked for again. |
 | `--no-token` | off | Replay no token and ask for no persistence. Every such run needs its own consent. |
@@ -213,6 +214,8 @@ path needs no further translation table.
 | `--settle-seconds N` | 2 | How long to keep reading events after each action. |
 | `--timeout-seconds N` | 30 | How long the whole exchange may take. |
 | `--keymap-out PATH` | - | Write the keymap the server sent here. |
+| `--token-path PATH` | the path `persist` writes | Replay a stored restore token, so a consent already given is reused rather than asked for again. |
+| `--no-token` | off | Replay no token and ask for no persistence. Every such run needs its own consent. |
 
 ### `clipboard`: a UTF-8 round trip
 
@@ -243,6 +246,8 @@ side advertises is recorded in `mime_types_advertised` without being fetched.
 | `--transfer-seconds N` | 10 | How long to wait for the portal to ask for the text. |
 | `--inbound-seconds N` | 20 | How long to wait for another owner. Zero skips the inward half. |
 | `--with-screen-cast` | off | Put a ScreenCast half on the session too. |
+| `--token-path PATH` | the path `persist` writes | Replay a stored restore token, so a consent already given is reused rather than asked for again. |
+| `--no-token` | off | Replay no token and ask for no persistence. Every such run needs its own consent. |
 
 ### `cursor`: a bitmap and a hot spot
 
@@ -270,6 +275,15 @@ This does not change `capture`, which still hides the cursor by default and
 should stay that way: an embedded cursor puts pixels on the screen that the
 compositor need not report as damage, which reads as a soundness failure the
 measurement invented.
+
+| Option | Default | What it does |
+|--------|---------|--------------|
+| `--frames N` | 3 | How many cursor images to wait for. |
+| `--source monitor\|window\|virtual` | `monitor` | Which kind of source to ask the portal to share. |
+| `--timeout-seconds N` | 30 | How long to wait before giving up. |
+| `--token-path PATH` | the path `persist` writes | Replay a stored restore token, so a consent already given is reused rather than asked for again. |
+| `--no-token` | off | Replay no token and ask for no persistence. Every such run needs its own consent. |
+| `--json PATH` | - | Write the JSON report here as well as to stdout. |
 
 ### `persist`: a restorable session
 
@@ -309,7 +323,7 @@ its own.
 |--------|---------|--------------|
 | `--token-path PATH` | the state directory | Where the token is kept. |
 | `--no-replay` | off | Ask for a new token without replaying a stored one. |
-| `--wrong-call` | off | Put the persistence options on `SelectSources` instead, to see the refusal. |
+| `--wrong-call` | off | Put the persistence options on `SelectSources` instead, to see the refusal. Implies `--no-replay`: the refusal comes after `SelectDevices` has consumed a replayed token, so replaying one would spend the stored grant. |
 | `--no-screen-cast` | off | RemoteDesktop only, rather than the combined session the question is about. |
 
 ### Reproducing a number in the findings

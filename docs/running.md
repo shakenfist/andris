@@ -71,8 +71,8 @@ andris --ticket-file PATH [options]
 | `--jpeg-quality QUALITY` | `85` | The JPEG quality, 1 to 100, for areas that look photographic; `0` never sends JPEG (see [What a client gets](#what-a-client-gets)) |
 | `--no-audio` | off | Capture no sound, and offer clients no playback channel (see [Audio](#audio)) |
 | `--audio-source NAME` | `@DEFAULT_MONITOR@` | The PulseAudio source to capture the desktop's sound from; used by `--platform x11`, and refused with `--no-audio` and with `--platform synthetic` |
-| `--no-clipboard` | off | Share no clipboard in either direction, and announce no clipboard capability (see [Clipboard](#clipboard)) |
-| `--share-clipboard-secrets` | off | Read and share text a password manager marked as a secret, which andris otherwise leaves on the desktop; used by `--platform x11`, and refused with `--no-clipboard` and with any other platform (see [Clipboard](#clipboard)) |
+| `--no-clipboard` | off | Share no clipboard in either direction, and announce no clipboard capability (see [What a client gets](#what-a-client-gets)) |
+| `--share-clipboard-secrets` | off | Read and share text a password manager marked as a secret, which andris otherwise leaves on the desktop; used by `--platform x11`, and refused with `--no-clipboard` and with any other platform (see [What a client gets](#what-a-client-gets)) |
 
 `andris --help` prints the same list. Logs go to stderr at `info`
 level; set `RUST_LOG` (for example `RUST_LOG=andris=debug`) to

@@ -59,14 +59,14 @@ pub const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
 /// (one second, the tighter) when the desktop has gone, and
 /// [`STOP_GRACE`][super::STOP_GRACE] for a signal. Channels do this in
 /// parallel, so the bound does not grow with their number.
-const CANCEL_CLOSE_GRACE: Duration = Duration::from_millis(500);
+pub const CANCEL_CLOSE_GRACE: Duration = Duration::from_millis(500);
 
 /// How long ending andris's side of a cancelled channel's stream may
 /// take. Over TLS this write is the close-notify, so a client that gets
 /// it reports an orderly close rather than a truncated stream; a client
 /// that is gone, or whose socket will not drain, is not worth waiting
 /// for. Within [`CANCEL_CLOSE_GRACE`].
-const CLOSE_NOTIFY_TIMEOUT: Duration = Duration::from_millis(300);
+pub const CLOSE_NOTIFY_TIMEOUT: Duration = Duration::from_millis(300);
 
 /// The most client messages [`ChannelConn::wait_for_room`] holds for the
 /// handler while it waits for `ACK`s. A client that sends more than this
@@ -188,6 +188,10 @@ where
             session = session.id(),
             channel, "session ended before the channel opened"
         );
+        // Dropping the socket would truncate the stream just as a late
+        // cancellation does.
+        let mut conn = conn;
+        conn.send_close_notify().await;
         return;
     }
     debug!(session = session.id(), channel, "channel open");
@@ -339,7 +343,9 @@ impl<O: ServerOpcode> ChannelConn<O> {
 
     /// Frame `body` as an `op` message and write it. Not cancel-safe: a
     /// partial write leaves the stream mid-message, so call it from a
-    /// select arm's body, not as a branch.
+    /// select arm's body, not as a branch. Once the session is cancelled
+    /// [`ChannelConn::recv`] ends the stream, and a write after that is
+    /// expected to fail.
     pub async fn send(&mut self, op: O, body: &[u8]) -> Result<()> {
         ensure!(
             u32::try_from(body.len()).is_ok(),
@@ -960,7 +966,7 @@ mod tests {
     /// andris has finished with.
     #[tokio::test]
     async fn drive_does_not_open_a_channel_for_an_already_cancelled_session() {
-        let (conn, _client, session, _shut_down) = pair_recording::<MainOpcode>();
+        let (conn, _client, session, shut_down) = pair_recording::<MainOpcode>();
         session.cancel();
         let polled = Arc::new(AtomicBool::new(false));
         let handler_polled = polled.clone();
@@ -972,6 +978,10 @@ mod tests {
         .await;
 
         assert!(!polled.load(Ordering::SeqCst), "the handler was not polled");
+        assert!(
+            shut_down.load(Ordering::SeqCst),
+            "the stream was still ended in an orderly way"
+        );
     }
 
     #[test]
@@ -1354,6 +1364,22 @@ mod tests {
             0,
             "a wait the client never ends is not recorded"
         );
+    }
+
+    /// A display channel waiting for acks when the session ends fails
+    /// with the session-ended message, and ends its stream.
+    #[tokio::test]
+    async fn wait_for_room_ends_the_stream_when_the_session_is_cancelled() {
+        let (mut conn, _client, session, shut_down) = pair_recording::<DisplayOpcode>();
+        conn.start_acks(0).await.unwrap();
+        send_until_unacked(&mut conn, DisplayOpcode::Mark, MAX_UNACKED_MESSAGES).await;
+        session.cancel();
+        let error = conn.wait_for_room().await.unwrap_err();
+        assert!(
+            format!("{error:#}").contains("session"),
+            "names the session ending: {error:#}"
+        );
+        assert!(shut_down.load(Ordering::SeqCst), "the stream was ended");
     }
 
     #[tokio::test]

@@ -469,9 +469,14 @@ impl State {
             .map(ToOwned::to_owned);
         let maps = text.as_deref().map(modifier_maps).unwrap_or_default();
         let binding = |keysym: &str| {
-            modifier_for(&maps, keysym).map(|name| ModifierBinding {
+            let keys = text
+                .as_deref()
+                .map(|text| key_names_for_keysym(text, keysym))
+                .unwrap_or_default();
+            modifier_for(&maps, &keys).map(|name| ModifierBinding {
                 bit: real_modifier_bit(&name),
                 modifier: name,
+                keys,
             })
         };
         Ok(Some(KeymapFacts {
@@ -567,11 +572,55 @@ fn modifier_maps(keymap: &str) -> Vec<(String, Vec<String>)> {
     maps
 }
 
-/// The real modifier a keysym is bound to, if the keymap binds it.
-fn modifier_for(maps: &[(String, Vec<String>)], keysym: &str) -> Option<String> {
+/// The real modifier one of `keys` is bound to, if the keymap binds any.
+///
+/// `modifier_map` lists key names, not keysyms, which is why the keysym has to
+/// be resolved to its keys first.
+fn modifier_for(maps: &[(String, Vec<String>)], keys: &[String]) -> Option<String> {
     maps.iter()
-        .find(|(_, members)| members.iter().any(|member| member == keysym))
+        .find(|(_, members)| {
+            members
+                .iter()
+                .any(|member| keys.iter().any(|key| key == member))
+        })
         .map(|(name, _)| name.clone())
+}
+
+/// The key names an xkb keymap binds a keysym to, written as `<CAPS>`.
+///
+/// `modifier_map Lock { <CAPS> };` names keys, and `key <CAPS> { [ Caps_Lock
+/// ] };` is what ties a key to a keysym, so answering "which modifier does
+/// Caps_Lock feed" takes both statements. Keysyms are matched whole, or
+/// `Num_Lock` would be found inside a key bound to `Pointer_EnableKeys`.
+fn key_names_for_keysym(keymap: &str, keysym: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    for fragment in keymap.split("key <").skip(1) {
+        let Some((name, rest)) = fragment.split_once('>') else {
+            continue;
+        };
+        let Some((body, _)) = rest.split_once('}') else {
+            continue;
+        };
+        if !mentions_keysym(body, keysym) {
+            continue;
+        }
+        let name = format!("<{name}>");
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names
+}
+
+/// Whether `body` names `keysym` rather than merely containing its letters.
+fn mentions_keysym(body: &str, keysym: &str) -> bool {
+    let separate = |character: Option<char>| {
+        character.is_none_or(|character| !character.is_ascii_alphanumeric() && character != '_')
+    };
+    body.match_indices(keysym).any(|(at, _)| {
+        separate(body[..at].chars().next_back())
+            && separate(body[at + keysym.len()..].chars().next())
+    })
 }
 
 /// Which lock keys a modifier mask says are on, given the keymap's bindings.
@@ -706,6 +755,8 @@ pub struct KeymapFacts {
 pub struct ModifierBinding {
     pub modifier: String,
     pub bit: Option<u32>,
+    /// The keys the keysym resolved to, which is what `modifier_map` names.
+    pub keys: Vec<String>,
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -899,11 +950,12 @@ pub fn summarise(report: &InputReport, out: &mut impl Write) -> Result<()> {
             match binding {
                 Some(binding) => writeln!(
                     out,
-                    "                  {what}: {} (bit {})",
+                    "                  {what}: {} (bit {}) through {}",
                     binding.modifier,
                     binding
                         .bit
-                        .map_or_else(|| "unknown".to_string(), |bit| bit.to_string())
+                        .map_or_else(|| "unknown".to_string(), |bit| bit.to_string()),
+                    binding.keys.join(", ")
                 )?,
                 None => writeln!(out, "                  {what}: not bound in the keymap")?,
             }
@@ -935,15 +987,53 @@ pub fn summarise(report: &InputReport, out: &mut impl Write) -> Result<()> {
 mod tests {
     use super::*;
 
+    // Shaped like the keymap a GNOME session sends: `modifier_map` names
+    // keys, and a separate `key` statement ties each key to its keysym. An
+    // earlier fixture put keysyms straight into `modifier_map`, which xkb
+    // never does, and a parser written against it found no lock key at all on
+    // a real keymap.
     const KEYMAP: &str = r#"xkb_keymap {
 xkb_symbols "pc+us+inet(evdev)" {
-    modifier_map Shift { Shift_L, Shift_R };
-    modifier_map Lock { Caps_Lock };
-    modifier_map Control { Control_L, Control_R };
-    modifier_map Mod2 { Num_Lock };
-    modifier_map Mod3 { Scroll_Lock };
+    key <LFSH>               {	[       Shift_L ] };
+    key <RTSH>               {	[       Shift_R ] };
+    key <CAPS>               {	[     Caps_Lock ] };
+    key <NMLK>               {	[      Num_Lock ] };
+    key <SCLK>               {	[   Scroll_Lock ] };
+    key <I219>               {	[ Pointer_EnableKeys ] };
+    modifier_map Shift { <LFSH>, <RTSH> };
+    modifier_map Lock { <CAPS> };
+    modifier_map Control { <LCTL>, <RCTL> };
+    modifier_map Mod2 { <NMLK> };
+    modifier_map Mod3 { <SCLK> };
 };
 };"#;
+
+    #[test]
+    fn a_keysym_resolves_to_the_keys_a_modifier_map_can_name() {
+        assert_eq!(key_names_for_keysym(KEYMAP, "Caps_Lock"), ["<CAPS>"]);
+        assert_eq!(
+            key_names_for_keysym(KEYMAP, "Shift_L"),
+            ["<LFSH>".to_string()]
+        );
+        assert!(key_names_for_keysym(KEYMAP, "Hyper_L").is_empty());
+    }
+
+    #[test]
+    fn a_keysym_is_matched_whole_and_not_inside_a_longer_one() {
+        // Pointer_EnableKeys is bound in the fixture and does not end the
+        // search for a key bound to Enable.
+        assert!(key_names_for_keysym(KEYMAP, "Enable").is_empty());
+        assert_eq!(
+            key_names_for_keysym(KEYMAP, "Pointer_EnableKeys"),
+            ["<I219>".to_string()]
+        );
+    }
+
+    #[test]
+    fn a_keysym_bound_to_no_key_is_bound_to_no_modifier() {
+        let maps = modifier_maps(KEYMAP);
+        assert_eq!(modifier_for(&maps, &[]), None);
+    }
 
     #[test]
     fn modifier_maps_are_read_out_of_a_keymap() {
@@ -953,13 +1043,14 @@ xkb_symbols "pc+us+inet(evdev)" {
             maps[0],
             (
                 "Shift".to_string(),
-                vec!["Shift_L".to_string(), "Shift_R".to_string()]
+                vec!["<LFSH>".to_string(), "<RTSH>".to_string()]
             )
         );
-        assert_eq!(modifier_for(&maps, "Caps_Lock").as_deref(), Some("Lock"));
-        assert_eq!(modifier_for(&maps, "Num_Lock").as_deref(), Some("Mod2"));
-        assert_eq!(modifier_for(&maps, "Scroll_Lock").as_deref(), Some("Mod3"));
-        assert_eq!(modifier_for(&maps, "Hyper_L"), None);
+        let modifier = |keysym: &str| modifier_for(&maps, &key_names_for_keysym(KEYMAP, keysym));
+        assert_eq!(modifier("Caps_Lock").as_deref(), Some("Lock"));
+        assert_eq!(modifier("Num_Lock").as_deref(), Some("Mod2"));
+        assert_eq!(modifier("Scroll_Lock").as_deref(), Some("Mod3"));
+        assert_eq!(modifier("Hyper_L"), None);
     }
 
     #[test]
@@ -980,9 +1071,11 @@ xkb_symbols "pc+us+inet(evdev)" {
     fn a_locked_mask_is_decoded_through_the_keymaps_own_bindings() {
         let maps = modifier_maps(KEYMAP);
         let binding = |keysym: &str| {
-            modifier_for(&maps, keysym).map(|name| ModifierBinding {
+            let keys = key_names_for_keysym(KEYMAP, keysym);
+            modifier_for(&maps, &keys).map(|name| ModifierBinding {
                 bit: real_modifier_bit(&name),
                 modifier: name,
+                keys,
             })
         };
         let keymap = KeymapFacts {

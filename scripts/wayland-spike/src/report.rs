@@ -30,7 +30,9 @@ pub struct Report {
     pub subcommand: &'static str,
     pub recorded_at: String,
     pub environment: Environment,
-    pub portal: PortalFacts,
+    /// Absent on a self-test run, which connects to a PipeWire node directly
+    /// and so has no portal session to describe.
+    pub portal: Option<PortalFacts>,
     pub stream: StreamFacts,
     pub buffers: BufferFacts,
     pub arrival: Arrival,
@@ -97,11 +99,16 @@ pub struct StreamFacts {
     pub stream_error: Option<String>,
     pub timed_out: bool,
     pub final_stream_state: String,
+    pub stream_states: Vec<String>,
 }
 
 #[derive(Serialize)]
 pub struct BufferFacts {
     pub frames_requested: usize,
+    /// How many buffers the server allocated. Zero with a negotiated format
+    /// means the buffer parameters were never agreed, which leaves the stream
+    /// Paused and delivers nothing.
+    pub allocated: u64,
     pub dequeued: u64,
     pub measured: u64,
     pub corrupted_skipped: u64,
@@ -221,7 +228,7 @@ pub struct FrameRow {
 
 /// Build the report from a finished run.
 pub fn build(
-    session: &OpenSession,
+    session: Option<&OpenSession>,
     request: CaptureRequest,
     requested_sources: String,
     cursor_mode: String,
@@ -243,7 +250,7 @@ pub fn build(
         subcommand: "capture",
         recorded_at: timestamp(),
         environment: Environment::read(),
-        portal: PortalFacts {
+        portal: session.map(|session| PortalFacts {
             remote_desktop_version: session.remote_desktop_version,
             screen_cast_version: session.screen_cast_version,
             requested_sources,
@@ -261,7 +268,7 @@ pub fn build(
                     source_type: stream.source_type.map(|kind| format!("{kind:?}")),
                 })
                 .collect(),
-        },
+        }),
         stream: StreamFacts {
             node_id: request.node_id,
             negotiated_format: outcome
@@ -280,9 +287,11 @@ pub fn build(
             stream_error: outcome.stream_error.clone(),
             timed_out: outcome.timed_out,
             final_stream_state: outcome.final_state.clone(),
+            stream_states: outcome.state_history.clone(),
         },
         buffers: BufferFacts {
             frames_requested: request.frames,
+            allocated: tally.buffers_allocated,
             dequeued: tally.buffers_dequeued,
             measured,
             corrupted_skipped: tally.buffers_corrupted,
@@ -402,7 +411,17 @@ pub fn summarise(report: &Report, out: &mut impl Write) -> Result<()> {
     )?;
     writeln!(
         out,
-        "  buffers       {} dequeued, {} measured, {} corrupted and skipped, {} too short",
+        "  states        {}",
+        if report.stream.stream_states.is_empty() {
+            "none recorded".to_string()
+        } else {
+            report.stream.stream_states.join(" -> ")
+        }
+    )?;
+    writeln!(
+        out,
+        "  buffers       {} allocated, {} dequeued, {} measured, {} corrupted and skipped, {} too short",
+        report.buffers.allocated,
         report.buffers.dequeued,
         report.buffers.measured,
         report.buffers.corrupted_skipped,

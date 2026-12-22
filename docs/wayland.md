@@ -187,3 +187,317 @@ sound.
   down to 1 and the negotiated value depends on the client and on
   PipeWire, so the "not enough slots" fallback to whole-frame damage
   is reachable without any fault in Mutter.
+
+## What the spike measured: a headless GNOME Shell session
+
+**This is a measurement, not a source reading, and it is
+incomplete.** The damage numbers the section above predicts were
+**not obtained**: the portal would not start a screen-cast session
+without a fresh consent dialog, and obtaining one was out of this
+work's hands. What follows is what did run, what it found, and
+exactly what stopped the rest. Nothing below is an estimate.
+
+Run on 2026-12-22 against:
+
+| Package | Version |
+|---------|---------|
+| `gnome-shell` | 48.7-0+deb13u2 |
+| `libmutter-16-0` | 48.7-0+deb13u1 |
+| `xdg-desktop-portal` | 1.20.3+ds-1 |
+| `xdg-desktop-portal-gnome` | 48.0-2 |
+| `pipewire` | 1.4.2-1 |
+| `wireplumber` | 0.5.8-2 |
+| `gnome-text-editor` | 48.3-3 |
+
+### The session the measurement ran against
+
+No Wayland session existed on this host, and `gnome-remote-desktop`
+turned out not to create one: its daemon is a client of Mutter's
+private `org.gnome.Mutter.ScreenCast`, so it attaches to a running
+Mutter exactly as a SPICE server would. It is a consumer, not a
+session source, and it was not exercised for that reason.
+
+What was used instead needed no package installed and no unit
+enabled:
+
+```
+gnome-shell --wayland --headless --no-x11 \
+    --virtual-monitor 1920x1080 --wayland-display wayland-spike
+```
+
+That logs `Added virtual monitor Meta-0` and claims
+`org.gnome.Shell`, `org.gnome.Mutter.ScreenCast` and
+`org.gnome.Mutter.RemoteDesktop`. `org.gnome.Mutter.DisplayConfig`
+reports one logical monitor, `('Meta-0', 'MetaVendor',
+'MetaVirtualMonitor', '0x00')` at 1920x1080.
+
+The GNOME portal backend will not start under systemd here -- its
+unit has `Requisite=graphical-session.target`, which
+`RefuseManualStart` blocks -- so it was run as a plain user process
+with `XDG_SESSION_TYPE=wayland`, `XDG_CURRENT_DESKTOP=GNOME` and
+`WAYLAND_DISPLAY=wayland-spike`. With it running the frontend
+exports `ScreenCast`, `RemoteDesktop` and `Clipboard`, and reports
+`AvailableSourceTypes` 7 (monitor, window, virtual),
+`AvailableCursorModes` 7 and `AvailableDeviceTypes` 7. Without it
+the frontend exports none of them, which is what this host looked
+like before.
+
+A nested session -- `gnome-shell --nested --wayland`, which would
+put the portal's dialog on a desktop a person can see -- dumped core
+after about three minutes, with `Xwayland glamor: GBM Wayland
+interfaces not available`, `_amdgpu_device_initialize:
+amdgpu_query_info(ACCEL_WORKING) failed (-13)` and then `(EE) failed
+to read Wayland events: Broken pipe`. Headless with `--no-x11` ran
+for half an hour at a time without trouble. Whether `--nested
+--no-x11` avoids the crash, by leaving out the Xwayland that failed
+first, was **not tried**.
+
+### What stopped the damage measurement
+
+`RemoteDesktop.Start` on a session that is not being restored puts a
+consent dialog in front of the user, and on a headless session
+nobody can see it. Each attempt hangs until the client gives up, and
+the backend logs `Failed to associate portal window with parent
+window` at the moment of the call -- 17:31:57 for a `capture
+--source virtual` run started at 17:31:57, for instance. That is the
+dialog being realised with no parent to attach to.
+
+A consent given earlier in the day, by hand, in the nested session
+before it crashed, produced a restore token
+(`RemoteDesktop.SelectDevices` with `persist_mode` 2) that replayed
+without a dialog. Three things were then established about what such
+a token is worth, and the third is why no pixels were measured.
+
+**A restored session brings back input devices and not the
+screen cast.** Replaying the token returned `DeviceType(3)` -- the
+keyboard and pointer -- and zero screen-cast streams, so
+`RemoteDesktop.Start` answered with no stream to read. `--source
+monitor`, `--source window` and `--source virtual` all behaved the
+same way. The spike reported it as:
+
+```
+RemoteDesktop.Start returned no screen-cast streams. SelectSources
+was called on the same session, so either the compositor shared
+input devices only, or it has no source of the requested type to
+share.
+```
+
+The reason is visible in the stored grant. The permission store
+entry for the token held
+`('GNOME', uint32 1, <(int64 0, int64 1797919390088347, uint32 3, false, @a(uuv) [])>)`,
+read with `org.freedesktop.impl.portal.PermissionStore.Lookup` on
+table `remote-desktop`. The `uint32 3` is the device-type mask and
+the empty `a(uuv)` is the screen-cast stream list.
+`xdg-desktop-portal-gnome` 48.0 serialises each restorable monitor
+stream by its *match string*, `vendor:product:serial`
+(`src/screencast.c:117-161`, `src/displaystatetracker.c:317`), and
+on restore looks that string up among the monitors the compositor
+currently has (`find_monitor_by_string`, `src/screencast.c:419`);
+a stored monitor it cannot find makes
+`restore_screen_cast_streams` return `NULL`
+(`src/screencast.c:530-537`), and the session then starts with
+input devices alone. Worse, the session is re-serialised when it
+closes, with whatever streams it ended up with -- so a replay that
+lost the screen cast writes the loss back, and no later replay can
+recover it. By the time this was understood the stored grant held
+an empty stream list and nothing could restore pixels from it.
+
+**A replayed token is deleted at the moment it is replayed.**
+`xdg-desktop-portal` 1.20.3 removes the permission-store entry as
+soon as `SelectDevices` consumes the token and only writes one back
+when the session is closed -- the comment at
+`src/xdp-session-persistence.c:205-211` says so in those words
+("Immediately delete them now as a safety measure, since they'll be
+stored again when the session is closed"). A client that is killed,
+or whose handshake fails, between those two points loses the grant
+for good and the next run gets a dialog. That is how this
+measurement finally ran out of consent: a clipboard run replayed the
+token, failed in `RequestClipboard`, exited without closing the
+session, and left table `remote-desktop` empty.
+
+So **a question that mattered for the measurement also answers
+itself for a backend**: a Wayland backend must close its portal
+session cleanly on every exit path, including a crash, or the user
+is asked again; and token replay is not a recovery mechanism after
+an unclean stop.
+
+### Damage: arrival, coarseness and soundness
+
+| Session source | Record method | Arrival | Coarseness | Soundness | Slots negotiated |
+|---|---|---|---|---|---|
+| Headless virtual monitor, `--source monitor` | `RecordMonitor` | not measured | not measured | not measured | not measured |
+| Headless virtual monitor, `--source virtual` | `RecordVirtual` | not measured | not measured | not measured | not measured |
+
+Both rows are blocked on the same thing: a consent dialog that
+nobody can answer on a headless session. Neither number was
+estimated and no run produced a zero that could be mistaken for one.
+
+**So the prediction above is neither confirmed nor contradicted.**
+The source reading says a monitor stream reports exactly one
+whole-frame rectangle and a virtual stream reports the compositor's
+redraw clip. Nothing in this work tested it.
+
+One thing worth recording for whoever takes the measurement: the
+portal *can* reach the virtual path. `xdg-desktop-portal-gnome`
+offers a "Virtual Monitor" tile in its dialog whenever the client
+asked for `VIRTUAL` (`src/screencastwidget.c:287-300`) and turns a
+selection of it into a `SCREEN_CAST_SOURCE_TYPE_VIRTUAL` stream
+(`:726`), which is what drives `RecordVirtual`. The user has to pick
+that tile; a client asking for both monitor and virtual gets both
+tiles and whichever the user chooses. This is a source reading, not
+something that was exercised.
+
+### The PipeWire stream, which did not deliver a buffer
+
+Before consent ran out, one `capture --source monitor` run reached a
+stream: node 70, 800x600 (the nested session's size), format
+`VideoFormat::BGRx`, max framerate 60/1. It then measured nothing.
+The run reported `0 dequeued, 0 measured`, no stream error, `damage
+slots 32 requested, none seen negotiated`, and the stream left in
+`Paused`.
+
+A format was negotiated, so the client and the compositor were
+linked and had agreed on pixels; a stream that is linked and
+formatted but stays `Paused` has not agreed on *buffers*. The spike
+now reports three things that run did not, so the next attempt says
+where it stopped rather than only that it stopped: every stream
+state it passed through, in order; how many buffers the server
+allocated, counted from `add_buffer`; and an explicit
+`set_active(true)` after `connect`.
+
+The spike can now also be pointed at a node on the user's own
+PipeWire daemon, with no portal session and no consent, which is how
+the plumbing is exercised when the portal will not cooperate.
+Against an audio node -- the only producer this host had -- it
+reported `Connecting -> Paused -> Error("no target node available")
+-> Unconnected` and `0 allocated`, which is the right answer to a
+wrong question and shows the socket, the stream and the new
+reporting work. A video producer was not available: PipeWire's
+`videotestsrc` SPA plugin is installed but no incantation of
+`pw-cli create-node spa-node-factory` would instantiate it, and
+`gst-launch-1.0` is not installed. So the plumbing has **not** been
+shown to deliver a buffer from anything.
+
+One change was made on the strength of Mutter's source rather than a
+measurement, and it is **unverified**. Mutter offers two buffer
+parameters for a screen-cast stream
+(`src/backends/meta-screen-cast-stream-src.c:1591-1619`): the first
+has three blocks and marks `SPA_META_SyncTimeline` mandatory, the
+second is a plain single-block fallback. A client that does not wait
+on timeline file descriptors must not accept the first, because it
+would read pixels before the GPU had finished writing them. The
+spike's buffer parameter now says `SPA_PARAM_BUFFERS_blocks` is 1,
+which is true of what it reads and leaves only the fallback to agree
+on. Whether that is what was wrong is not established: it needs a
+live stream, and a live stream needs consent.
+
+### Input injection, and the lock keys
+
+`wayland-spike input --toggle caps`, replaying the restore token, on
+the headless session. This worked, and went through a compositor
+restart on a replayed token without a dialog.
+
+`ConnectToEIS` returned a socket; `reis` 0.7 completed the handshake
+as a sender context against `mutter default seat`, negotiating
+`ei_device` 2, `ei_keyboard` 1, `ei_pointer` 1,
+`ei_pointer_absolute` 1, `ei_touchscreen` 2 and the rest at 1. Three
+devices arrived and all three resumed: a virtual pointer (pointer,
+button, scroll), a virtual keyboard (keyboard, with a keymap), and a
+shared virtual absolute pointer (pointer_absolute, button, scroll)
+carrying one region, 1920x1080 at the origin. A key press and
+release of evdev 42 and a relative pointer motion were both accepted.
+
+**The lock-key state cannot be read.** There is no getter in the
+protocol: the state arrives, if at all, as an `ei_keyboard.modifiers`
+event carrying XKB masks. Over a run that pressed Caps Lock and
+waited, **no `ei_keyboard.modifiers` event arrived at all** -- the
+locked mask read 0x0 before, during and after. So a backend has
+neither a synchronous read nor, here, an event to latch.
+
+The keymap the server sent is 68402 bytes of XKB text with eight
+`modifier_map` entries, and resolving the lock keysyms through it
+gives:
+
+| Lock key | Modifier | Bit | Through |
+|---|---|---|---|
+| Caps Lock | `Lock` | 1 | `<CAPS>` |
+| Num Lock | `Mod2` | 4 | `<NMLK>` |
+| Scroll Lock | none | -- | not in any `modifier_map` |
+
+Scroll Lock is bound to no real modifier in this keymap, so even a
+modifiers event would carry nothing about it. The keymap binds
+`Caps_Lock` and `Num_Lock` where the stock convention expects them,
+which is worth knowing because the conventional bits are what a
+backend would otherwise guess.
+
+### Clipboard: refused, and not explained
+
+`wayland-spike clipboard` failed at the first call:
+
+```
+Clipboard.RequestClipboard before Start
+  because: org.freedesktop.DBus.Error.Failed: Invalid state
+```
+
+The frontend raises that from `handle_request_clipboard`
+(`src/clipboard.c:92-97`) when
+`remote_desktop_session_can_request_clipboard` says no, which it
+does if the clipboard has already been requested, if the session is
+past `INIT`, or if the backend's `org.freedesktop.impl.portal.
+RemoteDesktop` version is below 2
+(`src/remote-desktop.c:148-166`). None of those should have held: it
+was the session's first such call, only `CreateSession` and
+`SelectDevices` had run and neither leaves `INIT`, and the backend
+reports impl version 2. The leading suspicion is a stale property
+cache on the frontend's proxy for a backend that had been restarted
+under it, which fits the timing -- but it was **not confirmed**,
+because retrying after restarting the frontend needed a session, and
+by then the grant was gone. The UTF-8 round trip in both directions
+is therefore **not answered**.
+
+### Cursor metadata
+
+**Not run.** It needs a screen-cast stream, and so is blocked on the
+same consent.
+
+### Persistence asked for on the wrong call
+
+`wayland-spike persist --wrong-call` puts `persist_mode` on
+`ScreenCast.SelectSources` rather than on
+`RemoteDesktop.SelectDevices`. The portal refused it, as quoted from
+the run:
+
+```
+ScreenCast.SelectSources on the remote-desktop session
+  because: org.freedesktop.portal.Error.InvalidArgument: Remote
+  desktop sessions cannot persist
+```
+
+So the string is now quoted from a live refusal rather than from
+`strings` on the binary. `ashpd` 0.14 offers `set_persist_mode` on
+both interfaces, so asking on the wrong one compiles.
+
+### Gates, and what was not opened
+
+| Gate | Status |
+|---|---|
+| A GNOME Wayland session at `seat0` | Not opened. The physical-monitor case is untested; every number here would have come from a virtual monitor. |
+| `apt install mutter` | Not opened, and now redundant: the installed `gnome-shell` 48.7 offers `--headless --virtual-monitor`, so a headless virtual-monitor session needs no package. |
+| Enable `gnome-remote-desktop-headless.service` | Deliberately skipped. It is a consumer of Mutter's private screen-cast API, not a session source. |
+| Reboot the host | Not taken in this work. |
+| A fresh portal consent for a screen cast | **Needed and not taken.** This is what blocks the damage numbers, the cursor answer and the clipboard round trip. |
+
+### Still unverified
+
+- The three damage numbers, for every session source.
+- Whether step one's prediction from Mutter's source holds.
+- What was wrong with the PipeWire stream, and whether asking for
+  one block fixes it.
+- The clipboard round trip, and the `Invalid state` refusal.
+- Whether a cursor bitmap and hot spot arrive.
+- Whether `gnome-shell --nested --no-x11` survives on this host,
+  which matters only because a nested session is the one place the
+  portal's dialog could be seen and answered.
+- Mutter issue #4380 itself, which was read from search results
+  rather than from `gitlab.gnome.org`; that site answers an
+  automated fetch with HTTP 406.

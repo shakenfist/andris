@@ -63,6 +63,21 @@ enum Command {
         /// How long to wait for the frames before giving up.
         #[arg(long, default_value_t = 30)]
         timeout_seconds: u64,
+        /// Where the restore token is kept. A stored token replays a consent
+        /// the user has already given, so a measurement does not ask for
+        /// another; the default is the path `persist` writes.
+        #[arg(long)]
+        token_path: Option<PathBuf>,
+        /// Replay no token and ask for no persistence, so the portal decides
+        /// about consent from nothing.
+        #[arg(long)]
+        no_token: bool,
+        /// Read this node on the user's own PipeWire daemon instead of
+        /// opening a portal session at all. A self-test of the stream
+        /// plumbing: no portal, no consent and no compositor, so a node that
+        /// is not a screen cast reports no damage.
+        #[arg(long)]
+        pipewire_node: Option<u32>,
         /// Write the JSON report here as well as to stdout.
         #[arg(long)]
         json: Option<PathBuf>,
@@ -92,6 +107,15 @@ enum Command {
         /// How long the whole exchange may take.
         #[arg(long, default_value_t = 30)]
         timeout_seconds: u64,
+        /// Where the restore token is kept. A stored token replays a consent
+        /// the user has already given, so a run does not ask for another; the
+        /// default is the path `persist` writes.
+        #[arg(long)]
+        token_path: Option<PathBuf>,
+        /// Replay no token and ask for no persistence, so the portal decides
+        /// about consent from nothing.
+        #[arg(long)]
+        no_token: bool,
         /// Write the keymap the server sent here, for inspection.
         #[arg(long)]
         keymap_out: Option<PathBuf>,
@@ -115,6 +139,15 @@ enum Command {
         /// have.
         #[arg(long)]
         with_screen_cast: bool,
+        /// Where the restore token is kept. A stored token replays a consent
+        /// the user has already given, so a run does not ask for another; the
+        /// default is the path `persist` writes.
+        #[arg(long)]
+        token_path: Option<PathBuf>,
+        /// Replay no token and ask for no persistence, so the portal decides
+        /// about consent from nothing.
+        #[arg(long)]
+        no_token: bool,
         /// Write the JSON report here as well as to stdout.
         #[arg(long)]
         json: Option<PathBuf>,
@@ -129,6 +162,15 @@ enum Command {
         /// How long to wait before giving up.
         #[arg(long, default_value_t = 30)]
         timeout_seconds: u64,
+        /// Where the restore token is kept. A stored token replays a consent
+        /// the user has already given, so a run does not ask for another; the
+        /// default is the path `persist` writes.
+        #[arg(long)]
+        token_path: Option<PathBuf>,
+        /// Replay no token and ask for no persistence, so the portal decides
+        /// about consent from nothing.
+        #[arg(long)]
+        no_token: bool,
         /// Write the JSON report here as well as to stdout.
         #[arg(long)]
         json: Option<PathBuf>,
@@ -216,11 +258,17 @@ fn run(cli: Cli) -> Result<ExitCode> {
             cursor,
             damage_slots,
             timeout_seconds,
+            token_path,
+            no_token,
+            pipewire_node,
             json,
         } => {
+            let (token_path, replayed) = restore_from(token_path, no_token)?;
             let request = SessionRequest {
                 sources: source.source_type(),
                 cursor_mode: cursor.cursor_mode(),
+                persist_mode: persist_mode_for(&token_path),
+                restore_token: replayed,
                 ..SessionRequest::default()
             };
             run_capture(
@@ -228,6 +276,8 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 frames,
                 damage_slots,
                 Duration::from_secs(timeout_seconds),
+                token_path,
+                pipewire_node,
                 json,
             )
         }
@@ -237,13 +287,18 @@ fn run(cli: Cli) -> Result<ExitCode> {
             dy,
             toggle,
             with_screen_cast,
+            token_path,
+            no_token,
             settle_seconds,
             timeout_seconds,
             keymap_out,
             json,
         } => {
+            let (token_path, replayed) = restore_from(token_path, no_token)?;
             let session = SessionRequest {
                 screen_cast: with_screen_cast,
+                persist_mode: persist_mode_for(&token_path),
+                restore_token: replayed,
                 ..SessionRequest::default()
             };
             let input = InputRequest {
@@ -255,18 +310,23 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 timeout: Duration::from_secs(timeout_seconds),
                 keymap_out,
             };
-            run_input(session, input, json)
+            run_input(session, input, token_path, json)
         }
         Command::Clipboard {
             text,
             transfer_seconds,
             inbound_seconds,
             with_screen_cast,
+            token_path,
+            no_token,
             json,
         } => {
+            let (token_path, replayed) = restore_from(token_path, no_token)?;
             let session = SessionRequest {
                 screen_cast: with_screen_cast,
                 request_clipboard: true,
+                persist_mode: persist_mode_for(&token_path),
+                restore_token: replayed,
                 ..SessionRequest::default()
             };
             let clipboard = ClipboardRequest {
@@ -274,21 +334,32 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 transfer_timeout: Duration::from_secs(transfer_seconds),
                 inbound_timeout: Duration::from_secs(inbound_seconds),
             };
-            run_clipboard(session, clipboard, json)
+            run_clipboard(session, clipboard, token_path, json)
         }
         Command::Cursor {
             frames,
             source,
             timeout_seconds,
+            token_path,
+            no_token,
             json,
         } => {
+            let (token_path, replayed) = restore_from(token_path, no_token)?;
             let request = SessionRequest {
                 sources: source.source_type(),
                 // The one subcommand that asks for the cursor on purpose.
                 cursor_mode: CursorMode::METADATA,
+                persist_mode: persist_mode_for(&token_path),
+                restore_token: replayed,
                 ..SessionRequest::default()
             };
-            run_cursor(request, frames, Duration::from_secs(timeout_seconds), json)
+            run_cursor(
+                request,
+                frames,
+                Duration::from_secs(timeout_seconds),
+                token_path,
+                json,
+            )
         }
         Command::Persist {
             token_path,
@@ -306,6 +377,49 @@ fn run(cli: Cli) -> Result<ExitCode> {
             json,
         ),
     }
+}
+
+/// Ask for persistence exactly when the run has somewhere to keep the token.
+///
+/// `ExplicitlyRevoked` leaves the grant in place until the user takes it away,
+/// which is what a server that reconnects wants; without it the portal hands
+/// back no token and the next run asks for consent again.
+fn persist_mode_for(token_path: &Option<PathBuf>) -> PersistMode {
+    if token_path.is_some() {
+        PersistMode::ExplicitlyRevoked
+    } else {
+        PersistMode::DoNot
+    }
+}
+
+/// Resolve where a restore token lives and load whatever is stored there.
+///
+/// Replaying a token is how a consent the user has already given is reused:
+/// without it every run that opens a session puts another dialog in front of
+/// them. Returns the path to write a token back to -- `None` when the run was
+/// asked not to persist -- and the token to replay.
+fn restore_from(
+    token_path: Option<PathBuf>,
+    no_token: bool,
+) -> Result<(Option<PathBuf>, Option<String>)> {
+    if no_token {
+        return Ok((None, None));
+    }
+    let path = match token_path {
+        Some(path) => path,
+        None => persist::default_token_path()?,
+    };
+    let token = persist::load(&path)?;
+    Ok((Some(path), token))
+}
+
+/// Keep whatever token the portal handed back, so the next run can replay it.
+fn keep_token(session: &portal::OpenSession, token_path: Option<&std::path::Path>) -> Result<()> {
+    if let (Some(path), Some(token)) = (token_path, session.restore_token.as_deref()) {
+        persist::store(path, token)?;
+        eprintln!("wayland-spike: restore token stored at {}", path.display());
+    }
+    Ok(())
 }
 
 /// A runtime for the portal client. Multi-threaded because the D-Bus
@@ -331,11 +445,13 @@ fn emit<T: serde::Serialize>(report: &T, json: Option<PathBuf>) -> Result<()> {
 fn run_input(
     session_request: SessionRequest,
     input_request: InputRequest,
+    token_path: Option<PathBuf>,
     json: Option<PathBuf>,
 ) -> Result<ExitCode> {
     let runtime = runtime()?;
     runtime.block_on(async move {
         let session = portal::open(&session_request).await?;
+        keep_token(&session, token_path.as_deref())?;
         let outcome = input::probe(&session, &input_request).await;
         let _ = session.close().await;
         let report = outcome?;
@@ -353,11 +469,13 @@ fn run_input(
 fn run_clipboard(
     session_request: SessionRequest,
     clipboard_request: ClipboardRequest,
+    token_path: Option<PathBuf>,
     json: Option<PathBuf>,
 ) -> Result<ExitCode> {
     let runtime = runtime()?;
     runtime.block_on(async move {
         let session = portal::open(&session_request).await?;
+        keep_token(&session, token_path.as_deref())?;
         let outcome = clipboard::probe(&session, &clipboard_request).await;
         let _ = session.close().await;
         let report = outcome?;
@@ -375,10 +493,12 @@ fn run_cursor(
     request: SessionRequest,
     frames: usize,
     timeout: Duration,
+    token_path: Option<PathBuf>,
     json: Option<PathBuf>,
 ) -> Result<ExitCode> {
     let runtime = runtime()?;
     let session = runtime.block_on(portal::open(&request))?;
+    keep_token(&session, token_path.as_deref())?;
     let stream = *session
         .streams
         .first()
@@ -506,10 +626,16 @@ fn run_capture(
     frames: usize,
     damage_slots: u32,
     timeout: Duration,
+    token_path: Option<PathBuf>,
+    pipewire_node: Option<u32>,
     json: Option<PathBuf>,
 ) -> Result<ExitCode> {
+    if let Some(node_id) = pipewire_node {
+        return run_capture_self_test(node_id, frames, damage_slots, timeout, json);
+    }
     let runtime = runtime()?;
     let session = runtime.block_on(portal::open(&request))?;
+    keep_token(&session, token_path.as_deref())?;
     let stream = *session
         .streams
         .first()
@@ -543,7 +669,7 @@ fn run_capture(
     };
 
     let report = report::build(
-        &session,
+        Some(&session),
         capture_request,
         format!("{:?}", request.sources),
         format!("{:?}", request.cursor_mode),
@@ -566,4 +692,56 @@ fn run_capture(
         return Ok(ExitCode::from(3));
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// Read a node on the user's own PipeWire daemon, with no portal session.
+///
+/// This is how the stream plumbing is exercised without asking anyone for
+/// consent: a `videotestsrc` node is a producer the measurement can read end
+/// to end, and it answers the one question a portal failure cannot --
+/// whether buffers arrive at all. It is not a measurement of a compositor:
+/// nothing but a screen cast populates `SPA_META_VideoDamage`.
+fn run_capture_self_test(
+    node_id: u32,
+    frames: usize,
+    damage_slots: u32,
+    timeout: Duration,
+    json: Option<PathBuf>,
+) -> Result<ExitCode> {
+    let capture_request = CaptureRequest {
+        node_id,
+        frames,
+        damage_slots,
+        timeout,
+        cursor_meta: false,
+    };
+    let outcome = capture::capture(user_pipewire_socket()?, capture_request)?;
+    let report = report::build(
+        None,
+        capture_request,
+        "none: a self-test against the user's own PipeWire daemon".to_string(),
+        "none".to_string(),
+        &outcome,
+    );
+    emit(&report, json)?;
+    report::summarise(&report, &mut std::io::stderr().lock()).context("writing the summary")?;
+    if let Some(error) = &outcome.stream_error {
+        bail!("the PipeWire stream failed: {error}");
+    }
+    if (outcome.tally.buffers_measured as usize) < frames {
+        return Ok(ExitCode::from(3));
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Connect to the user's own PipeWire daemon the way the portal does: a
+/// connected socket, handed to the stream as a file descriptor.
+fn user_pipewire_socket() -> Result<std::os::fd::OwnedFd> {
+    let directory = std::env::var_os("XDG_RUNTIME_DIR")
+        .context("XDG_RUNTIME_DIR is unset, so the PipeWire socket cannot be found")?;
+    let name = std::env::var("PIPEWIRE_REMOTE").unwrap_or_else(|_| "pipewire-0".to_string());
+    let path = PathBuf::from(directory).join(name);
+    let socket = std::os::unix::net::UnixStream::connect(&path)
+        .with_context(|| format!("connecting to the PipeWire socket at {}", path.display()))?;
+    Ok(socket.into())
 }

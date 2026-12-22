@@ -77,6 +77,11 @@ impl Negotiated {
 /// Everything counted over the whole run.
 #[derive(Clone, Debug, Default)]
 pub struct Tally {
+    /// Buffers the server allocated for this stream, counted from
+    /// `add_buffer`. A stream that negotiated a format but no buffers sits in
+    /// Paused for ever and delivers nothing, so this separates "the
+    /// compositor sent no frames" from "there was nowhere to put one".
+    pub buffers_allocated: u64,
     pub buffers_dequeued: u64,
     pub buffers_measured: u64,
     pub buffers_corrupted: u64,
@@ -156,6 +161,10 @@ pub struct CaptureOutcome {
     /// reads as unconnected, which with no error and a deadline that passed
     /// says the session went away rather than that nothing changed.
     pub final_state: String,
+    /// Every state the stream passed through, in order. A run that never
+    /// reached Streaming stopped in negotiation, and which state it stopped in
+    /// says where.
+    pub state_history: Vec<String>,
 }
 
 /// Mutable state the stream callbacks share.
@@ -169,6 +178,7 @@ struct Measure {
     frames: Vec<FrameRecord>,
     cursors: Vec<CursorRecord>,
     buffer_types: Vec<String>,
+    state_history: Vec<String>,
     failure: Option<anyhow::Error>,
     stream_error: Option<String>,
     timed_out: bool,
@@ -186,6 +196,7 @@ impl Measure {
             frames: Vec::new(),
             cursors: Vec::new(),
             buffer_types: Vec::new(),
+            state_history: Vec::new(),
             failure: None,
             stream_error: None,
             timed_out: false,
@@ -249,14 +260,21 @@ pub fn capture(pipewire_fd: OwnedFd, request: CaptureRequest) -> Result<CaptureO
     let param_measure = measure.clone();
     let quit_on_process = main_loop.clone();
     let process_measure = measure.clone();
+    let buffer_measure = measure.clone();
 
     let _listener = stream
         .add_local_listener::<()>()
         .state_changed(move |_stream, _, _old, new| {
+            let mut state = state_measure.borrow_mut();
+            state.state_history.push(format!("{new:?}"));
             if let StreamState::Error(error) = &new {
-                state_measure.borrow_mut().stream_error = Some(error.clone());
+                state.stream_error = Some(error.clone());
+                drop(state);
                 quit.quit();
             }
+        })
+        .add_buffer(move |_stream, _, _buffer| {
+            buffer_measure.borrow_mut().tally.buffers_allocated += 1;
         })
         .param_changed(move |stream, _, id, param| {
             if let Err(error) = on_param_changed(stream, id, param, &param_measure, request) {
@@ -285,6 +303,13 @@ pub fn capture(pipewire_fd: OwnedFd, request: CaptureRequest) -> Result<CaptureO
             &mut [format],
         )
         .with_context(|| format!("connecting to PipeWire node {}", request.node_id))?;
+
+    // Connecting without StreamFlags::INACTIVE is supposed to leave the stream
+    // active, but saying so costs nothing and a stream that never leaves
+    // Paused delivers no buffers at all.
+    stream
+        .set_active(true)
+        .map_err(|error| anyhow!("activating the stream: {error}"))?;
 
     // One deadline for the whole run: a session that shares a still desktop
     // may legitimately send nothing, and that is a result rather than a hang.
@@ -316,6 +341,7 @@ pub fn capture(pipewire_fd: OwnedFd, request: CaptureRequest) -> Result<CaptureO
         timed_out: state.timed_out,
         buffer_types: std::mem::take(&mut state.buffer_types),
         final_state,
+        state_history: std::mem::take(&mut state.state_history),
     })
 }
 
@@ -478,12 +504,20 @@ fn header_meta_pod() -> Result<Vec<u8>> {
 /// Buffers the CPU can read. A DMA-BUF cannot be read without importing it
 /// into a GL context, so asking for memory-backed buffers turns what would be
 /// an unreadable buffer into a negotiation failure that says so.
+///
+/// One block, said explicitly. Mutter offers two buffer parameters: the first
+/// carries three blocks and demands `SPA_META_SyncTimeline`, which a client
+/// that does not wait on timeline file descriptors must not accept, because
+/// it would read pixels the GPU has not finished writing; the second is the
+/// plain single-block fallback. Naming one block is true of what this reads
+/// and leaves only the fallback to agree on.
 fn buffers_pod() -> Result<Vec<u8>> {
     let memory = (1 << spa_sys::SPA_DATA_MemFd) | (1 << spa_sys::SPA_DATA_MemPtr);
     let object = Object {
         type_: SpaTypes::ObjectParamBuffers.as_raw(),
         id: ParamType::Buffers.as_raw(),
         properties: vec![
+            Property::new(spa_sys::SPA_PARAM_BUFFERS_blocks, Value::Int(1)),
             Property::new(
                 spa_sys::SPA_PARAM_BUFFERS_buffers,
                 Value::Choice(ChoiceValue::Int(Choice(
@@ -834,6 +868,37 @@ fn on_process(stream: &pipewire::stream::Stream, measure: &Rc<RefCell<Measure>>)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_buffers_pod_asks_for_one_memory_backed_block() {
+        let bytes = buffers_pod().expect("a buffers pod");
+        let value = pipewire::spa::pod::deserialize::PodDeserializer::deserialize_any_from(&bytes)
+            .expect("a parsable pod")
+            .1;
+        let Value::Object(object) = value else {
+            panic!("the buffers pod is not an object");
+        };
+        let blocks = object
+            .properties
+            .iter()
+            .find(|property| property.key == spa_sys::SPA_PARAM_BUFFERS_blocks)
+            .expect("a blocks property");
+        assert_eq!(blocks.value, Value::Int(1));
+        let data_type = object
+            .properties
+            .iter()
+            .find(|property| property.key == spa_sys::SPA_PARAM_BUFFERS_dataType)
+            .expect("a dataType property");
+        let Value::Choice(ChoiceValue::Int(Choice(_, ChoiceEnum::Flags { default, .. }))) =
+            &data_type.value
+        else {
+            panic!("dataType is not a flags choice");
+        };
+        assert_eq!(
+            *default,
+            (1 << spa_sys::SPA_DATA_MemFd) | (1 << spa_sys::SPA_DATA_MemPtr)
+        );
+    }
 
     #[test]
     fn every_pod_the_stream_sends_is_well_formed() {

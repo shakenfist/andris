@@ -126,6 +126,9 @@ scripts/wayland-spike/wayland-spike capture --frames 60
 | `--cursor hidden\|embedded\|metadata` | `hidden` | Where the cursor goes. |
 | `--damage-slots N` | 32 | How many damage rectangles to negotiate room for. |
 | `--timeout-seconds N` | 30 | How long to wait for the frames before giving up. |
+| `--token-path PATH` | the path `persist` writes | Replay a stored restore token, so a consent already given is reused rather than asked for again. |
+| `--no-token` | off | Replay no token and ask for no persistence. Every such run needs its own consent. |
+| `--pipewire-node ID` | - | Read this node on the user's own PipeWire daemon and open no portal session at all. |
 | `--json PATH` | - | Write the JSON report here as well as to stdout. |
 
 Leave `--cursor` at `hidden` unless the question is about the cursor. With the
@@ -137,6 +140,22 @@ measurement rather than found by it.
 ```
 scripts/wayland-spike/wayland-spike capture --frames 60 > capture.json
 ```
+
+Every subcommand that opens a session takes `--token-path` and `--no-token`,
+and by default they all replay the same token. That is the difference between
+one consent dialog and one per run, and it matters more than it looks: the
+portal deletes a replayed token's stored grant the moment `SelectDevices`
+consumes it and writes one back only when the session is *closed*, so a run
+that is killed between those two points loses the grant and the next run gets
+a dialog. Let a run finish.
+
+`--pipewire-node` is a self-test rather than a measurement. It connects to the
+user's own PipeWire daemon the way the portal does -- a connected socket,
+handed over as a file descriptor -- and reads the node named, with no portal
+session, no consent and no compositor. Any video producer will do, and nothing
+but a screen cast populates `SPA_META_VideoDamage`, so arrival will be zero and
+coarseness will read as whole-frame. What it answers is whether buffers arrive
+at all, which is the one question a portal failure cannot be asked.
 
 ### `input`: injection, and whether the lock keys can be read back
 

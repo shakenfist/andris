@@ -189,6 +189,9 @@ Specifically:
    explicitly deferred with numbers behind the decision.
 6. The documentation reversal is complete: no page says andris
    serves one client at a time while another says it does not.
+   **Met in phase 5**, which also gave the rules for a shared
+   desktop one home in `docs/several-clients.md` and retired the
+   commitment at `PLAN-x11-desktop.md:122`.
 
 Not covered: multi-monitor, migration, per-client views of
 different regions or sizes, read-only or view-only clients, any
@@ -620,7 +623,15 @@ because the following statements will be true:
   `logging::message_names`, so kerbside will accept it.
 * No code was translated from x11spice or spice-server.
 * No page of documentation says andris serves one client at a time
-  while another says it does not.
+  while another says it does not. **Met.** Phase 5 checked it by
+  grep over `README.md`, `AGENTS.md`, `ARCHITECTURE.md` and
+  `docs/*.md`: no live page says it at all, every page that names
+  the cap's default says three, and each of the nine rules is
+  stated in `docs/several-clients.md` and reached from the others
+  by a link. `docs/plans/` is out of that scope on purpose -- a
+  phase plan records what was true when it ran. The commands and
+  their output are in
+  [PLAN-multi-client-phase-05-docs.md](PLAN-multi-client-phase-05-docs.md).
 
 ### Documentation index maintenance
 

@@ -633,6 +633,63 @@ which no heading in that file provides; both now link
 `AGENTS.md`, `ARCHITECTURE.md` and `docs/*.md` against GitHub-style
 heading slugs found no other dead same-file anchor.
 
+### Step 5d, 2026-12-22 (AEDT)
+
+Kerbside, on branch `one-client-claim-2026-12-22` in the worktree
+`../kerbside-wt-one-client-claim`, cut from `origin/develop` at
+`d9100f5`, committed as `d018172`. **Its pull request is the
+operator's to open, and was not opened here**; the master plan's
+`Merged` cell for this phase cannot record `kerbside <sha> (#pr)`
+until it lands, so it is left for whoever closes phase 5 out.
+
+Four of the seven places were narrowed and three were left:
+`docs/console-sources.md:256` and `:370`,
+`docs/proxy-architecture.md:523` and `docs/use-cases/ovirt.md:124`
+now name the hypervisor's or qemu's SPICE server, and the clauses
+that generalised the limit are gone -- "as it does for any SPICE
+client", "as qemu's SPICE server does for any client" and "This is
+how SPICE behaves, not something kerbside adds", the last replaced
+by "That limit is the hypervisor's, not something kerbside adds",
+which keeps what it was for. `docs/testing.md:1446`,
+`docs/direct-qemu-harness.md:294` and
+`docs/use-cases/proxmox.md:117` already said "qemu's SPICE server"
+and were left untouched, decision 7 having asked for no churn on a
+sentence that is already right.
+
+The management session corrected two things in the step's output: a
+sentence that began lower-case after its bold label in `ovirt.md`,
+and a paragraph in `proxy-architecture.md` left wrapped one word
+wide. Kerbside's `pre-commit run --all-files` passes.
+
+Kerbside pull request #868 touches `docs/testing.md`, one of the
+seven files, and was checked for a collision: its hunks are near
+`:832` and `:1557`, and `testing.md` was not edited here in any
+case.
+
+### Verification, 2026-12-22 (AEDT)
+
+`make lint` passes. `make test` passes, on the second run: the
+first failed one test,
+`a_frame_the_budget_holds_back_is_a_server_drop`
+(`andris/tests/stream.rs:1094`, "a wait was charged to the message
+ceiling"), while a Docker build shared the machine. It passed three
+times out of three alone and the whole suite passed clean once the
+machine was quiet, and this branch changes no code at all, so the
+cause is contention rather than anything here. It is filed as #215
+rather than left in this plan, since it will outlive the phase.
+
+The two comments carrying the stale lock-key claim are filed as
+#214, as the Scope says.
+
+One process note, for the record: two `pre-commit` processes left
+running in kerbside were stopped on the strength of their age and
+of step 5d reporting that it had left some behind, without their
+working directory being checked first. Other sessions were running
+kerbside checks in their own worktrees at the time, so one of the
+two may have belonged to one of them. Nothing is damaged -- the
+hook only reads -- but the check should have been the working
+directory, not the clock.
+
 ## Risks and mitigations
 
 | Risk | Mitigation |

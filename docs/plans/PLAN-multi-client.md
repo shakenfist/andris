@@ -361,8 +361,8 @@ as each phase comes up.
 | 2. Liveness and eviction | PLAN-multi-client-phase-02-liveness.md | Complete | f2b9f34 |
 | 3. Arbitrating the unshareable | PLAN-multi-client-phase-03-arbitration.md | Complete | cd8fb72 |
 | 4. The cost of a second client | PLAN-multi-client-phase-04-cost.md | Complete | ef0dced |
-| 5. The documentation reversal | PLAN-multi-client-phase-05-docs.md | In progress | |
-| 6. Push audit | This file, below | Not started | |
+| 5. The documentation reversal | PLAN-multi-client-phase-05-docs.md | Complete | b8f76fd (#216), kerbside 9ac30ad (#872) |
+| 6. Push audit | PLAN-multi-client-phase-06-push-audit.md | In progress | |
 
 Phases 1, 2 and 3 turn on concurrency and protocol semantics and
 should be planned at high effort. Phase 4 is measurement, and
@@ -564,8 +564,21 @@ did.
 
 ### Phase 6: Push audit
 
+Planned in [PLAN-multi-client-phase-06-push-audit.md](PLAN-multi-client-phase-06-push-audit.md).
+
 Run `PUSH-AUDIT.md` over the merge commits recorded in the `Merged`
-column for every phase above.
+column for every phase above. Those are five merge commits, each read
+against its first parent, together 45 distinct paths and +8,957 /
+-954: `dc460de` (#118), `f2b9f34` (#123), `cd8fb72` (#129), `ef0dced`
+(#165) and `b8f76fd` (#216). Phase 5 also landed in kerbside as
+`9ac30ad` (#872); the `plan-push-audit-phase` block would have that
+audited in its own pull request and cited here, which did not happen,
+so phase 6 reviews it directly and records that the citation route was
+missed.
+
+This phase records no `Merged` cell of its own: it closes itself out
+in its own pull request, and the plan reaches `Complete` only once the
+findings it raises are resolved or declined in writing.
 
 ## Agent guidance
 

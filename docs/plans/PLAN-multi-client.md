@@ -580,6 +580,32 @@ This phase records no `Merged` cell of its own: it closes itself out
 in its own pull request, and the plan reaches `Complete` only once the
 findings it raises are resolved or declined in writing.
 
+The audit ran on 2026-12-22 (AEDT). Its six slices were proved to
+partition the whole range exactly before anything was read:
+
+| Slice | Paths | Added | Removed |
+|---|---|---|---|
+| `andris/src/server` | 9 | 1,630 | 187 |
+| `andris/src` outside server and platform | 2 | 249 | 6 |
+| `andris/tests` | 9 | 1,748 | 304 |
+| `scripts`, `tools`, `Makefile`, `.github`, pre-commit | 7 | 1,189 | 213 |
+| Markdown outside `docs/plans` | 10 | 733 | 150 |
+| `docs/plans` | 8 | 3,408 | 94 |
+| **Whole range** | **45** | **8,957** | **954** |
+
+`andris/src/platform` contributes nothing to the range: five phases of
+this work changed the server, the tests and the harness and never
+reached a platform backend.
+
+One gap in the range is recorded rather than hidden. The cross-client
+clipboard -- `Session::cross`, the per-session mailbox and the
+`last_crossed` comparison -- reached `develop` through #135 and #152,
+which are standalone pull requests rather than phases of this plan, and
+so are outside the `Merged` column and outside this audit. Both carried
+an automated review of their own. `docs/several-clients.md` states the
+crossing rule as a rule of this feature, so a reader could reasonably
+assume the audit covered it; it did not.
+
 ## Agent guidance
 
 ### Execution model

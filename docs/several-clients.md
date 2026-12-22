@@ -125,10 +125,13 @@ anywhere reaches it.
 
 Text that has crossed from one client to the others is also never
 retracted from them: a desktop clipboard clear or another program
-taking the selection does not withdraw it, because andris put that
-text on the desktop itself. See "When an offer is withdrawn" in
-[running.md](running.md#what-a-client-gets). Copy something harmless
-after a password if that matters.
+taking `CLIPBOARD` does not withdraw it, because andris put that text
+on the desktop itself and is not told when it is taken. It stays
+until some other text is offered in its place, which the next copy
+anywhere does. Copy something harmless after a password if that
+matters. ("When an offer is withdrawn" in
+[running.md](running.md#what-a-client-gets) covers the single-client
+case.)
 
 And the comparison that breaks the loop is against the *last* text
 that crossed, one text per client, not against every text that has
@@ -166,9 +169,9 @@ and it decides whether the clients hand the locks over or take them
 from each other. Andris never sends a lock state back to a client,
 and a state that matches the desktop injects nothing, so a client
 that synchronises once and says nothing more keeps the locks until
-another client speaks. Ryll, at the revision andris pins, sends its host
-keyboard's locks when it connects and again whenever its window takes the focus, since the
-host's locks can move while another application has the keyboard. So
+another client speaks. Ryll, at the revision andris pins, sends its
+host keyboard's locks when it connects and again whenever its window
+takes the focus, since the host's locks can move while another application has the keyboard. So
 with two ryll windows on one desktop the locks follow the window
 focused last, and moving between the windows hands them over. That
 is a hand-off the operator causes and not a fight -- nothing repeats

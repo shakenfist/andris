@@ -893,7 +893,7 @@ async fn open_inputs(server: &TestServer, session: u32) -> (TestClient, u16) {
     (inputs, init.keyboard_modifiers)
 }
 
-/// Synchronise `modifiers` as a client does once, on connect.
+/// Send `modifiers` as a client does on connect (and, for ryll, on focus).
 async fn send_modifiers(client: &mut TestClient, modifiers: u16) {
     client
         .send(
@@ -915,11 +915,10 @@ fn locks(server: &TestServer) -> LockState {
 /// locks, so there is nothing else it could mean.
 ///
 /// Neither channel is sent anything afterwards, and the locks stay where
-/// the second client put them: each client synchronises when it connects
-/// and andris never asks again, so there is no exchange for two of them
-/// to fight over. That the clients themselves do not repeat their lock
-/// state is ryll's half of the claim, pinned by ryll's own tests at the
-/// revision andris builds against, and not observable from here.
+/// the second client put them: andris never asks a client for its lock
+/// state, so nothing here makes the two exchange it. Ryll does re-send on
+/// connect and on window focus, neither of which this in-process test
+/// exercises.
 #[tokio::test]
 async fn the_client_that_synchronised_last_sets_the_locks() {
     let server = TestServer::start_with_max_clients(2).await;

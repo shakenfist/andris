@@ -72,10 +72,13 @@ will expect:
   to Future work.
 * **`AGENTS.md`.** No convention changed. The one line it carries
   about client count is already true.
-* **Any change to `andris/src/`.** This phase reads the code in
-  step 5a and changes none of it. A step that finds the code and
-  the documentation disagree stops and says so rather than
-  changing either.
+* **Any change to `andris/src/` beyond two stale comments.** This
+  phase reads the code in step 5a and changes no behaviour. The two
+  comments carrying the false lock-key claim
+  (`andris/src/server/inputs.rs` and `andris/tests/multi_client.rs`)
+  were corrected in review after all; see the Execution notes. A step
+  that finds the code and the documentation disagree stops and says so
+  rather than changing either.
 
 ## What the survey found
 
@@ -610,7 +613,7 @@ carry only a sentence and a link.
 | The quiet deadline | `docs/several-clients.md` | `running.md:70` flag row links |
 | Input interleaving and held keys | `docs/several-clients.md` | `running.md:541` links; `reading-guide.md` describes `HeldInput` in code terms |
 | The fixed desktop size | `docs/several-clients.md` | `running.md` resize section links |
-| The clipboard's four rules and two limits | `docs/several-clients.md` | `running.md:74` and `:75` flag rows describe each flag only |
+| The clipboard's four rules, two limits and the no-retraction rule | `docs/several-clients.md` | `running.md:74` and `:75` flag rows describe each flag only |
 | The lock keys | `docs/several-clients.md` | `xrdp.md:299` and `reading-guide.md:329` describe the RDP clients' and `set_locks()`'s behaviour and link |
 
 The last row needed a correction the step raised and the management
@@ -678,8 +681,10 @@ machine was quiet, and this branch changes no code at all, so the
 cause is contention rather than anything here. It is filed as #215
 rather than left in this plan, since it will outlive the phase.
 
-The two comments carrying the stale lock-key claim are filed as
-#214, as the Scope says.
+The two comments carrying the stale lock-key claim were filed as
+#214 and then corrected in this PR after review, so #214 is closed by
+it. The clipboard-retraction rule is owned by `docs/several-clients.md`
+(`running.md` links to it).
 
 One process note, for the record: two `pre-commit` processes left
 running in kerbside were stopped on the strength of their age and
@@ -750,9 +755,9 @@ directory, not the clock.
       recorded in this plan's master `Merged` cell as `kerbside
       <sha> (#pr)`.
 - [ ] `pre-commit run --all-files` passes in both repositories.
-- [ ] `make lint` and `make test` pass in andris. No file under
-      `andris/src/` changed, which `git diff --stat develop --
-      andris/src/` shows as empty.
+- [ ] `make lint` and `make test` pass in andris. Only the comment in
+      `andris/src/server/inputs.rs` changed under `andris/src/`, which
+      `git diff develop -- andris/src/` shows.
 - [ ] The master plan's success criterion "no page says andris
       serves one client at a time while another says it does not"
       is ticked, naming where it was checked.

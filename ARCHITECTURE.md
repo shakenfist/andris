@@ -205,7 +205,7 @@ built.
   only where they support those encodings.
 - **A bounded number of clients.** At most `--max-clients` hold the
   desktop, three by default; past that, the longest-quiet is evicted
-  for the new one, and a client that stops answering loses its slot on a deadline. What the
-  clients then share, and how, is in
+  for the new one, and a client that stops answering loses its slot
+  on a deadline. What the clients then share, and how, is in
   [`docs/several-clients.md`](docs/several-clients.md).
 - **Linux only.** A single binary crate with a module per backend.

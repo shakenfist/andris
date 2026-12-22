@@ -702,12 +702,8 @@ the text has it. Text that came from *another client* is not withdrawn
 that way: andris put that text on the desktop itself, and is not told
 about text it set, so "the desktop's clipboard is empty" is what taking
 the selection looks like from here rather than news that the text has
-gone. The consequence is worth stating plainly: once a client's text
-has crossed to the others, nothing retracts it from them -- not a
-desktop clipboard clear, not another program taking `CLIPBOARD` --
-until some other text is offered in its place, which the next copy
-anywhere does. Copy something harmless after a password if that
-matters.
+gone. What that means for text that has crossed between clients is
+stated in [several-clients.md](several-clients.md#the-clipboard).
 
 **When andris reads the desktop's clipboard.** Only while a client is
 asking for it. The clipboard is read once a client has presented its

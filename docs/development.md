@@ -737,7 +737,7 @@ hooks are:
 - **shellcheck** over `scripts/` and `tools/`.
 - **gitleaks** for secrets.
 - **skillsaw**, which lints the agent context such as `AGENTS.md`.
-- Whitespace, end-of-file, YAML syntax and merge-conflict checks.
+- Whitespace, end-of-file, YAML and JSON syntax, and merge-conflict checks.
 
 Install pre-commit in a virtualenv, since Debian-based systems
 refuse a system-wide pip install.
@@ -771,15 +771,13 @@ the pull request API for the changed-file list and checks out no tree
 on a `pull_request`. `Can see status` and `Can enqueue` run a shell
 builtin and a `jq` expression over the `needs` context. `gitleaks`
 checks the head out but reads it as data, running a scanner installed
-from the distribution. A clean `gitleaks` result on a fork
-branch is advisory only: a scanned tree may carry its own rules
-(`.gitleaks.toml`), ignore file (`.gitleaksignore`) or inline
-`gitleaks:allow` annotations -- this repository carries none, but a
-fork's branch can -- so no invocation can make it authoritative, and,
-as the paragraph below sets out, the fork supplies its own
-workflow file too. Each of those jobs
-carries an `audit-ok: fork-guards` comment, on its `runs-on:` or, for
-a job with none, beside its `needs:`, holding that argument, so
+from the distribution. A clean `gitleaks` result on a fork branch is
+advisory only: a scanned tree may carry its own rules (`.gitleaks.toml`),
+ignore file (`.gitleaksignore`) or inline `gitleaks:allow` annotations --
+this repository carries none, but a fork's branch can -- so no invocation
+can make it authoritative. Each of those jobs carries an
+`audit-ok: fork-guards` comment on the line above its `runs-on:`, or above
+its `needs:` for a job with no `runs-on:`, repeating the reason, so
 dropping one is a decision rather than an omission.
 `Automated reviewer` is guarded by dependency instead: all four of its
 `needs` jobs skip for a fork, a skipped dependency skips a job that has

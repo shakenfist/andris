@@ -13,7 +13,7 @@
 
 16 16 .github/actions/cargo-cache/action.yml
 135 36 .github/workflows/ci.yml
-38 20 .github/workflows/codeql-analysis.yml
+40 22 .github/workflows/codeql-analysis.yml
 110 54 .github/workflows/pr-re-review.yml
 18 18 .github/workflows/pr-retest.yml
 37 21 .github/workflows/prune-reviews.yml

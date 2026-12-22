@@ -503,7 +503,6 @@ jobs:
 
   automated_reviewer:
     name: "Automated reviewer"
-    # audit-ok: fork-guards -- all four needs: jobs skip for a fork and a skipped dependency skips this job (it has no always()), and the shared workflow restricts forks itself
     # The needs: list is the "review only once CI has passed" gate: a
     # job skipped because a dependency failed never starts the reusable
     # workflow. It lists the smoke tier only -- the merge tier never runs
@@ -516,6 +515,7 @@ jobs:
     # authenticates with github.token under the permissions: block
     # below, so inheriting would only hand every secret this repository
     # holds to a workflow in another repository.
+    # audit-ok: fork-guards -- all four needs: skip for a fork, which skips this job
     needs:
       - lint
       - build-test
@@ -545,7 +545,7 @@ jobs:
 
   can_see_status:
     name: "Can see status"
-    # audit-ok: fork-guards -- runs `true` and nothing else; it checks out no tree and so cannot execute a fork's code
+    # audit-ok: fork-guards -- runs `true` and checks out no tree
     runs-on: [self-hosted, static]
     # Runs "true", so five minutes is generous even on a busy runner.
     timeout-minutes: 5
@@ -564,9 +564,10 @@ jobs:
     if: always() && github.event_name != 'merge_group'
     permissions:
       actions: read
-    # audit-ok: fork-guards -- a jq expression over the needs context; it checks out no tree, and guarding the gate a fork pull request is judged by would wedge the merge rather than protect anything
+    # audit-ok: fork-guards -- a jq expression over needs; checks out no tree
     runs-on: [self-hosted, static]
-    # A jq expression over the needs context.
+    # A jq expression over the needs context. Guarding the gate a fork
+    # pull request is judged by would wedge the merge, not protect it.
     timeout-minutes: 5
     steps:
       - env:

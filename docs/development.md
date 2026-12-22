@@ -752,7 +752,7 @@ queue's candidate commit. The workflow is
 
 ### Fork pull requests
 
-**A pull request from a fork runs no job that executes its code.**
+**A pull request from a fork runs no job that executes its code, as the workflows are written in this repository.**
 Every self-hosted runner in this fleet holds the key that reaches
 every node in the CI mesh, and opening a fork pull request needs no
 permission at all, so each job that would build or test the head
@@ -770,23 +770,34 @@ the pull request API for the changed-file list and checks out no tree
 on a `pull_request`. `Can see status` and `Can enqueue` run a shell
 builtin and a `jq` expression over the `needs` context. `gitleaks`
 checks the head out but reads it as data, running a scanner installed
-from the distribution. Each of those carries an
-`audit-ok: fork-guards` comment on its `runs-on:` holding that
-argument, so dropping one is a decision rather than an omission.
+from the distribution. A clean `gitleaks` result on a fork
+branch is advisory only: with no `--config` it reads `.gitleaks.toml`
+from the scanned tree, so the fork supplies its own rules, and per the
+next section it supplies its own workflow file too. Each of those jobs
+carries an `audit-ok: fork-guards` comment, on its `runs-on:` or, for
+a job with none, beside its `needs:`, holding that argument, so
+dropping one is a decision rather than an omission.
 `Automated reviewer` is guarded by dependency instead: all four of its
 `needs` jobs skip for a fork, a skipped dependency skips a job that has
 no `always()`, and the shared reviewer workflow restricts forks too.
 It carries the same comment.
 
-The guards keep out contributors without write access, not a
-colleague who has it -- they can edit a workflow on their own branch,
-and branch protection rather than CI is what covers that. GitHub's
-contributor-approval prompt is no substitute: on a public repository
-its default covers first-time contributors only, so one merged trivial
-pull request clears the gate for good. This repository therefore rests
-on the guards alone, and
+The job-level guards are defence in depth, not the control that
+holds. For a `pull_request` event GitHub runs the workflow files from
+the pull request's own merge commit, so a fork controls the file the
+guards live in and can delete a guard, or add a step to an exempt job,
+on its own branch; so can a colleague with write access, where branch
+protection rather than CI is the cover. What stops that reaching a
+runner is the repository's Actions setting **Require approval for all
+external contributors** (Settings > Actions > General > Fork pull
+request workflows from outside collaborators), which is set to
+`all_external_contributors` here. GitHub's default covers first-time
+contributors only, so one merged trivial pull request would clear the
+gate for good; do not relax this setting. Approving a fork's workflow
+run is running its code on the fleet, so read the diff, including
+`.github/`, first.
 [`.github/fork-posture.json`](https://github.com/shakenfist/andris/blob/develop/.github/fork-posture.json)
-is the machine-readable form of that choice, read by [the fork-guards
+records the posture (`approval+guards`) for [the fork-guards
 audit](https://github.com/shakenfist/development/blob/main/docs/audits/fork-guards.md).
 
 Whatever is added to a fork-reachable workflow next has to meet this:

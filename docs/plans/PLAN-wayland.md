@@ -479,7 +479,7 @@ and the phase that follows the verdict may renumber them.
 
 | Phase | Plan | Status | Merged |
 |-------|------|--------|--------|
-| 1. Spike: pixels, damage, input, consent | PLAN-wayland-phase-01-spike.md | Not started | |
+| 1. Spike: pixels, damage, input, consent | [PLAN-wayland-phase-01-spike.md](PLAN-wayland-phase-01-spike.md) | In progress | |
 | 2. The session source, and the verdict | PLAN-wayland-phase-02-verdict.md | Not started | |
 | 3. Capture and damage | PLAN-wayland-phase-03-capture.md | Not started | |
 | 4. Input through libei | PLAN-wayland-phase-04-input.md | Not started | |

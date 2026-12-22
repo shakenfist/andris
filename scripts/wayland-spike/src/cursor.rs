@@ -94,7 +94,9 @@ pub struct Usable {
 
 #[derive(Serialize)]
 pub struct CursorUpdateRow {
-    pub buffer_index: u64,
+    /// Counts every dequeued buffer, skipped ones included, unlike
+    /// `FrameRow.index`, which counts only measured buffers.
+    pub dequeued_index: u64,
     pub id: u32,
     pub flags: u32,
     pub position: (i32, i32),
@@ -245,7 +247,7 @@ fn hotspot_inside(hotspot: (i32, i32), bitmap: &CursorBitmap) -> bool {
 
 fn row(update: &CursorRecord) -> CursorUpdateRow {
     CursorUpdateRow {
-        buffer_index: update.buffer_index,
+        dequeued_index: update.dequeued_index,
         id: update.id,
         flags: update.flags,
         position: update.position,
@@ -354,7 +356,7 @@ mod tests {
 
     fn update(hotspot: (i32, i32), bitmap: Option<CursorBitmap>) -> CursorRecord {
         CursorRecord {
-            buffer_index: 0,
+            dequeued_index: 0,
             id: 1,
             flags: 0,
             position: (10, 20),

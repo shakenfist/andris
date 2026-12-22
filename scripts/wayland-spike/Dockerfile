@@ -24,7 +24,7 @@ RUN mkdir -p /build && chmod 777 /build
 ENV CARGO_HOME=/build/.cargo
 ENV RUSTUP_HOME=/build/.rustup
 RUN umask 0000 && curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | \
-    sh -s -- -y --default-toolchain stable --profile minimal \
+    sh -s -- -y --default-toolchain 1.89.0 --profile minimal \
     --component rustfmt --component clippy
 ENV PATH="/build/.cargo/bin:${PATH}"
 

@@ -120,7 +120,7 @@ pub struct FrameRecord {
 /// One `SPA_META_Cursor` update, as it arrived.
 #[derive(Clone, Debug)]
 pub struct CursorRecord {
-    pub buffer_index: u64,
+    pub dequeued_index: u64,
     pub id: u32,
     pub flags: u32,
     pub position: (i32, i32),
@@ -685,7 +685,7 @@ fn read_cursor(cursor: &MetaCursor) -> CursorRecord {
         })
     });
     CursorRecord {
-        buffer_index: 0,
+        dequeued_index: 0,
         id: cursor.id(),
         flags: cursor.flags(),
         position: (cursor.position().x, cursor.position().y),
@@ -765,7 +765,7 @@ fn on_process(stream: &pipewire::stream::Stream, measure: &Rc<RefCell<Measure>>)
     // stale damage array to a frame that changed nothing.
     let cursor_only = chunk_flags.contains(ChunkFlags::CORRUPTED) || chunk_size == 0;
     if let Some(mut update) = cursor_update.take() {
-        update.buffer_index = state.tally.buffers_dequeued.saturating_sub(1);
+        update.dequeued_index = state.tally.buffers_dequeued.saturating_sub(1);
         update.cursor_only_frame = cursor_only;
         if update.id != 0 {
             state.tally.cursor_updates += 1;
@@ -801,6 +801,10 @@ fn on_process(stream: &pipewire::stream::Stream, measure: &Rc<RefCell<Measure>>)
         .saturating_add(row_bytes);
     if (chunk_size as usize) < frame_bytes {
         state.tally.buffers_short += 1;
+        // The skipped chunk carried pixels, so the next measured buffer
+        // must be a baseline: comparing across the gap would pin the
+        // skipped frame's changes on damage that never described them.
+        state.have_previous = false;
         return Ok(());
     }
     let Some(pixels) = data.data() else {

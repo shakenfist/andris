@@ -66,8 +66,7 @@ Not enough buffers (%d) to accommodate damaged regions (%d)
 as a `g_warning` before collapsing the array. That goes to the compositor's
 own log, not to this process, so a reader seeing one whole-frame rectangle has
 to look there to tell slot starvation from a source that never had a redraw
-clip: `journalctl --user -u gnome-remote-desktop-headless.service`,
-`journalctl /usr/bin/gnome-shell`, or the stderr of a compositor started by
+clip: `journalctl /usr/bin/gnome-shell`, or the stderr of a compositor started by
 hand.
 
 ### Corrupted chunks
@@ -341,7 +340,10 @@ dpkg-query -W -f '${Package} ${Version}\n' gnome-remote-desktop libmutter-16-0 \
 
 The `frames` array in the JSON carries a row per measured buffer, with its
 reported rectangles, so a surprising aggregate can be traced to the buffer it
-came from.
+came from. Its `index` counts measured buffers only. A cursor update's
+`dequeued_index` counts every buffer taken off the stream, including the
+cursor-only and short ones the measurement skips, so the two numbers diverge
+once anything is skipped and cannot be matched row for row.
 
 ## What it is made of
 

@@ -395,7 +395,17 @@ between two buffers' histories. A non-zero soundness result must
 therefore first be checked against partial buffer writes before it
 is read as omitted damage. `wayland-spike capture --buffers 1`
 performs that check: it negotiates a single buffer rather than the
-default range of 2 to 16.
+default range of 2 to 16. Both rows below read zero, so the control
+was not needed and was not run.
+
+A second confounder applies to a non-zero result: PipeWire drops
+frames when a client falls behind, and a dropped frame's damage goes
+with it, so its changes are attributed to the next buffer and read as
+omitted damage. The spike negotiates `SPA_META_Header` but does not
+read its sequence number, so it cannot tell a dropped frame from an
+omission. It does skip a short chunk and then restarts the
+comparison from a fresh baseline, so a gap it caused itself never
+reaches the soundness number. Phase 3 inherits both rules.
 
 | Session source | Record method | Arrival | Coarseness | Soundness | Slots negotiated |
 |---|---|---|---|---|---|

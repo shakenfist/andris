@@ -630,41 +630,45 @@ push audit deletes it if the verdict is to decline.
 
 ## Definition of done
 
-- [ ] `docs/wayland.md` exists and is linked from the
+- [x] `docs/wayland.md` exists and is linked from the
       Documentation Index list in `docs/index.md`.
-- [ ] For each of the master plan's open questions 1 to 6, that
+- [x] For each of the master plan's open questions 1 to 6, that
       page contains an answer naming the program that was run,
       the package versions it ran against, and the date -- or
       states the question was not answered and names the gate
       that was not opened.
-- [ ] For every session source that was tried, the page reports
+      Two answers are deliberately outstanding and recorded as
+      such: the reboot half of the token question (gate 4,
+      tracked outside the repository) and the clipboard round
+      trip (blocked by `Invalid state`, see `docs/wayland.md`).
+- [x] For every session source that was tried, the page reports
       all three numbers from decision 3: arrival (buffers with
       metadata, out of N), coarseness (damage area over screen
       area for a single-window change), and soundness (count of
       changed 64x64 tiles outside all reported damage).
-- [ ] For every session source that was **not** tried, the page
+- [x] For every session source that was **not** tried, the page
       has a row naming which gate was not opened and why.
-- [ ] The page states, separately and in a way a reader can
+- [x] The page states, separately and in a way a reader can
       compare, what Mutter's 48.7 source predicts and what the
       spike measured.
-- [ ] Every claim in the page that came from an issue tracker or
+- [x] Every claim in the page that came from an issue tracker or
       a search result is marked as such, including #4380 itself.
-- [ ] `scripts/wayland-spike/` is not a workspace member:
+- [x] `scripts/wayland-spike/` is not a workspace member:
       `grep -c wayland-spike Cargo.toml` prints `0`.
-- [ ] `git diff develop -- Cargo.toml Cargo.lock andris/Cargo.toml`
+- [x] `git diff develop -- Cargo.toml Cargo.lock andris/Cargo.toml`
       is empty.
-- [ ] `git diff develop -- andris/ .devcontainer/` is empty: this
+- [x] `git diff develop -- andris/ .devcontainer/` is empty: this
       phase changes no andris source and no build image used by
       `make`.
-- [ ] `make lint` and `make test` report the same results as they
+- [x] `make lint` and `make test` report the same results as they
       do on `develop`, and the default `make test` reports the
       same test count.
-- [ ] `pre-commit run --all-files` passes.
-- [ ] `README.md` and `docs/reading-guide.md` still say andris
+- [x] `pre-commit run --all-files` passes.
+- [x] `README.md` and `docs/reading-guide.md` still say andris
       does not support Wayland.
-- [ ] The page contains no verdict and no session-source
+- [x] The page contains no verdict and no session-source
       recommendation; both are phase 2's.
-- [ ] `scripts/wayland-spike/README.md` says how to build the
+- [x] `scripts/wayland-spike/README.md` says how to build the
       spike in Docker and how to run each subcommand, and a
       reader following it can reproduce a number in the findings
       page.

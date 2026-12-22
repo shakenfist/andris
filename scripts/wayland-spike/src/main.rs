@@ -709,8 +709,8 @@ fn run_capture(
 /// Read a node on the user's own PipeWire daemon, with no portal session.
 ///
 /// This is how the stream plumbing is exercised without asking anyone for
-/// consent: a `videotestsrc` node is a producer the measurement can read end
-/// to end, and it answers the one question a portal failure cannot --
+/// consent: a node that produces video can be read end to end (the findings
+/// record that this host had only an audio node), and it answers the one question a portal failure cannot --
 /// whether buffers arrive at all. It is not a measurement of a compositor:
 /// nothing but a screen cast populates `SPA_META_VideoDamage`.
 fn run_capture_self_test(

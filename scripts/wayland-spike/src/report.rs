@@ -19,8 +19,7 @@ use crate::portal::OpenSession;
 /// it is not on this process's stderr -- so the reader has to look.
 pub const SLOT_STARVATION_WARNING: &str = "Not enough buffers (%d) to accommodate damaged regions \
      (%d) -- a g_warning from the compositor, so it appears on the journal of whatever serves the \
-     session (`journalctl --user -u gnome-remote-desktop-headless.service`, `journalctl \
-     /usr/bin/gnome-shell`) or on the stderr of a compositor started by hand. One whole-frame \
+     session (`journalctl /usr/bin/gnome-shell`) or on the stderr of a compositor started by hand. One whole-frame \
      rectangle with that warning is slot starvation; one without it is a source that passed no \
      redraw clip.";
 

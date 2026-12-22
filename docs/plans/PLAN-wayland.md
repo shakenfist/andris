@@ -150,8 +150,8 @@ Three things come free, all checked rather than assumed:
 - **Audio.** `platform/pulse/` speaks the PulseAudio protocol
   through `libpulse` loaded at run time, and `pipewire-pulse`
   serves that protocol. On the dogfood host `pipewire`,
-  `pipewire-pulse` 1.4.2 and `wireplumber` 0.5.8 are all running right now, so a Wayland session's sound needs no new
-  code at all.
+  `pipewire-pulse` 1.4.2 and `wireplumber` 0.5.8 are all running
+  right now, so a Wayland session's sound needs no new code at all.
 - **The whole server.** Nothing in `andris/src/server/` changes.
 
 ### The dogfood host, surveyed 2026-12-13, re-read 2026-12-22

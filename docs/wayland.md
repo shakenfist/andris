@@ -391,6 +391,21 @@ from a headless session at all, and is the reboot test carried to
 |---|---|---|---|---|---|
 | Headless virtual monitor, `--source monitor` | `RecordMonitor` | 64/64 | 1.0000, min and max alike | 0 outside, of 3 changed | 32 of 32 |
 | Headless virtual monitor, `--source virtual` | `RecordVirtual` | 18/18 | mean 0.7247, min 0.0011, max 1.0000 | 0 outside, of 1998 changed | 32 of 32 |
+| Headless virtual monitor, `--source window` | `RecordWindow` | not tried | not tried | not tried | not tried |
+| Physical monitor, any source | -- | not tried | not tried | not tried | not tried |
+
+Two rows were not tried, and neither is blocked by a gate in the
+plan's list. `--source window` needs a window chosen from the
+portal's own picker, and each such choice is a separate consent; the
+source reading says it passes `NULL` exactly as the monitor path
+does (`meta-screen-cast-window-stream-src.c`), so it is predicted to
+be whole-frame and measuring it would have spent a consent to
+confirm what the monitor row already shows. The physical-monitor row
+is the one that matters and could not be reached at all: it needs a
+GNOME Wayland login at `seat0`, which is gate 1, and that gate was
+not opened -- see the gates table below. Mutter issue #4380 is
+specifically about physical monitors, so nothing here tests the case
+the issue describes.
 
 **The prediction holds.** A monitor stream reported one whole-frame
 rectangle on every one of 64 frames across two runs: minimum and
@@ -670,6 +685,77 @@ sharing the pointer is confined to the monitor being shared, so a
 window cannot be dragged onto a virtual monitor that the capture
 created -- which is why the virtual measurement needs a session with
 no pre-created monitor instead.
+
+## The master plan's open questions
+
+Every number below was taken on **2026-12-23**, Australian Eastern
+Daylight Time; the spike's own reports stamp them in UTC, where they
+read `2026-12-22T20:02Z` to `2026-12-22T20:50Z`. They ran against
+`gnome-shell` 48.7-0+deb13u2, `libmutter-16-0` 48.7-0+deb13u1,
+`xdg-desktop-portal` 1.20.3+ds-1, `xdg-desktop-portal-gnome` 48.0-2,
+`pipewire` 1.4.2-1, `gnome-remote-desktop` 48.1-4 and `libei1`
+1.3.901-1, with the spike built on `ashpd` 0.14.3, `pipewire` 0.10.1
+and `reis` 0.7.1.
+
+**1. Does Mutter report real damage, and does it differ between a
+physical monitor and a virtual one? Partly answered.** `wayland-spike
+capture --source monitor` and `--source virtual` answer the second
+half with the three numbers in the table above: damage differs
+absolutely between a monitor source and a virtual one, 1.0000 against
+a minimum of 0.0011. But that is virtual *against monitor*, not
+physical against virtual: every run here used a headless virtual
+monitor, because gate 1 was not opened. The comparison #4380
+actually makes is untested.
+
+**2. If damage is whole-screen, is andris still worth running? Not
+answered, and not this phase's to answer.** It needs the per-frame
+cost of a full capture and tile compare against the same figure for
+the X11 backend, and the instrument for that is
+`PLAN-multi-client.md` phase 4's. No program here measured cost. What
+this phase contributes is the input to that sum: for a monitor
+source the answer is whole-screen, every frame, with no spread to
+exploit.
+
+**3. Where does the Wayland session come from? Two of three
+answered.** `gnome-remote-desktop` is withdrawn as a session source
+on the evidence above -- its daemon is a client of Mutter's private
+`org.gnome.Mutter.ScreenCast`, attaching to a compositor as andris
+would. `mutter --headless` needs no package: the installed
+`gnome-shell` 48.7 does it, and `scripts/wayland-spike/session.sh`
+is the invocation every number here was taken against. The console
+`seat0` session was not tried; gate 1 was not opened.
+
+**4. Does a restore token survive a user-unit restart and a reboot?
+Restarts answered, reboot not.** `wayland-spike persist` restored in
+10 ms against the 13978 ms a human consent took, survived a restart
+of the capturing process, and survived a compositor restart. It does
+not rotate: the token returned is the token replayed, where the
+specification calls it nominally single-use. What a restart reveals
+is that the answer depends on the source -- a virtual session's
+stream is stored as a type tag and comes back every time, a monitor
+session's is stored by monitor identity and was watched degrading to
+input-only once the compositor restarted. The reboot half was not
+taken; gate 4 was not opened, and it is carried to 33fl#1591.
+
+**5. Does the Clipboard portal work? Not answered.** `wayland-spike
+clipboard` never reached a round trip: `RequestClipboard` was
+refused with `org.freedesktop.DBus.Error.Failed: Invalid state`, and
+it reproduces against a freshly started frontend and backend. No gate
+blocks it. What blocks it is one consent on a session that is not
+restored, which is the untested hypothesis recorded above.
+
+**6. Does libei inject everything andris needs? Mostly, with one
+real gap.** `wayland-spike input` resumed three libei devices through
+a replayed token and had both a key and a pointer motion accepted.
+The expectation about scancodes holds: `reis` 0.7.1 states the evdev
+contract in so many words at `src/eiproto_ei.rs:2941` ("The key codes
+must match the defines in linux/input-event-codes.h"), so no
+`qnums.rs`-style table is needed. The gap is the lock keys. No
+`ei_keyboard.modifiers` event arrived at all, even after Caps Lock
+was injected, with the mask zero throughout -- which bears directly
+on `InputSink::lock_state`. The keymap itself decodes correctly:
+caps resolves to `Lock` through `<CAPS>` and num to `Mod2` through
+`<NMLK>`, and scroll turns out to be bound to no modifier at all.
 
 ## How andris would depend on PipeWire
 

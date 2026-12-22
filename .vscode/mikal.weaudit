@@ -599,6 +599,110 @@
     {
       "path": ".devcontainer",
       "author": "mikal"
+    },
+    {
+      "path": "README.md",
+      "author": "mikal"
+    },
+    {
+      "path": "ARCHITECTURE.md",
+      "author": "mikal"
+    },
+    {
+      "path": "docs/index.md",
+      "author": "mikal"
+    },
+    {
+      "path": "docs/running.md",
+      "author": "mikal"
+    },
+    {
+      "path": "docs/xrdp.md",
+      "author": "mikal"
+    },
+    {
+      "path": "docs/reading-guide.md",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/src/platform/mod.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/src/platform/synthetic/mod.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/src/platform/synthetic",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/src/platform/x11/input.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/src/platform/x11/mod.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/src/server/inputs.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/src/server",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/tests/inputs.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/tests/multi_client.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/tests/x11.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/tests",
+      "author": "mikal"
+    },
+    {
+      "path": ".pre-commit-config.yaml",
+      "author": "mikal"
+    },
+    {
+      "path": "docs/development.md",
+      "author": "mikal"
+    },
+    {
+      "path": "docs/performance/flow-control-baseline.md",
+      "author": "mikal"
+    },
+    {
+      "path": "docs/performance",
+      "author": "mikal"
+    },
+    {
+      "path": "docs/several-clients.md",
+      "author": "mikal"
+    },
+    {
+      "path": ".github/workflows/ci.yml",
+      "author": "mikal"
+    },
+    {
+      "path": ".github/workflows/codeql-analysis.yml",
+      "author": "mikal"
+    },
+    {
+      "path": ".github/workflows/secret-scan.yml",
+      "author": "mikal"
+    },
+    {
+      "path": ".github/fork-posture.json",
+      "author": "mikal"
     }
   ],
   "partiallyAuditedFiles": [],

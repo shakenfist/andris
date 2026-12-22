@@ -16,6 +16,7 @@
 
 use std::ffi::OsStr;
 use std::io::Write;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -51,7 +52,18 @@ fn token_path_from(state_home: Option<&OsStr>, home: Option<&OsStr>) -> Result<P
 }
 
 /// Read the stored token, if there is one.
+///
+/// A token restores a session that captures the screen and injects input
+/// without a dialog, so a file readable by group or others is refused.
 pub fn load(path: &Path) -> Result<Option<String>> {
+    match std::fs::metadata(path) {
+        Ok(meta) if meta.permissions().mode() & 0o077 != 0 => anyhow::bail!(
+            "the restore token at {} is accessible to other users (mode {:o}): chmod 600 it",
+            path.display(),
+            meta.permissions().mode() & 0o777
+        ),
+        _ => {}
+    }
     match std::fs::read_to_string(path) {
         Ok(token) => {
             let token = token.trim().to_string();
@@ -71,10 +83,23 @@ pub fn load(path: &Path) -> Result<Option<String>> {
 /// restore. So the new one always overwrites.
 pub fn store(path: &Path, token: &str) -> Result<()> {
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(parent)
             .with_context(|| format!("creating {}", parent.display()))?;
     }
-    std::fs::write(path, format!("{token}\n"))
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(path)
+        .with_context(|| format!("opening the restore token at {}", path.display()))?;
+    // An existing file keeps its old mode through `mode()`, so set it explicitly.
+    file.set_permissions(std::fs::Permissions::from_mode(0o600))
+        .with_context(|| format!("restricting {}", path.display()))?;
+    file.write_all(format!("{token}\n").as_bytes())
         .with_context(|| format!("writing the restore token to {}", path.display()))?;
     Ok(())
 }
@@ -300,6 +325,12 @@ mod tests {
             load(&path).expect("reading the replacement").as_deref(),
             Some("another-token")
         );
+
+        let mode = std::fs::metadata(&path).expect("stat").permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).expect("chmod");
+        assert!(load(&path).is_err(), "a world-readable token is refused");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).expect("chmod");
 
         std::fs::write(&path, "   \n").expect("writing whitespace");
         assert!(load(&path).expect("reading whitespace").is_none());

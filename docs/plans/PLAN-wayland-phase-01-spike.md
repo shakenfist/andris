@@ -497,9 +497,10 @@ console session is still tried.** Order:
 enable`), then the console GNOME Wayland session (gate 1), then
 `mutter --headless --virtual-monitor` (gate 3, an `apt install`).
 Two reasons for that order beyond cost. First, the headless unit
-is both the cheapest and the one the master plan's convergence
-expects to be recommended, so it is where the spike should be
-debugged. Second, nothing of the portal path can be exercised
+was the cheapest, and the master plan's convergence expected it
+to be recommended, so it was where the spike was to be debugged.
+(The findings withdrew it: its daemon is a client of Mutter's
+private ScreenCast interface, not a session source.) Second, nothing of the portal path can be exercised
 until *some* session exists, so the cheapest gate is also the one
 that unblocks all five questions.
 

@@ -334,6 +334,11 @@ pub struct FrameDiff {
 
 /// Compare two frames tile by tile and ask, of every tile whose pixels
 /// changed, whether the reported damage accounts for it.
+///
+/// Assumes each buffer holds a complete frame. If the compositor blitted only
+/// the damaged region into a recycled buffer, the diff would compare two
+/// buffers' histories, and a non-zero soundness result must be checked against
+/// partial buffer writes before it is read as omitted damage.
 pub fn compare(
     previous: &[u8],
     current: &[u8],

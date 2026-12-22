@@ -190,14 +190,14 @@ sound.
 
 ## What the spike measured: a headless GNOME Shell session
 
-**This is a measurement, not a source reading, and it is
-incomplete.** The damage numbers the section above predicts were
-**not obtained**: the portal would not start a screen-cast session
-without a fresh consent dialog, and obtaining one was out of this
-work's hands. What follows is what did run, what it found, and
-exactly what stopped the rest. Nothing below is an estimate.
+**This is a measurement, not a source reading.** The damage numbers
+the section above predicts were obtained against a headless virtual
+monitor, once the consent gate that had blocked the portal was
+opened. What was not measured: a *physical* monitor, a window
+source, and the clipboard round trip (see "The master plan's open
+questions"). Nothing below is an estimate.
 
-Run on 2026-12-22 against:
+Run on 2026-12-22 (UTC) against:
 
 | Package | Version |
 |---------|---------|
@@ -382,10 +382,19 @@ compositor. An andris exporting a monitor that already exists gets
 one that lasts only as long as that monitor's identity does, and
 loses it permanently rather than failing loudly. Whether a *physical*
 monitor's match string is stable across a reboot cannot be answered
-from a headless session at all, and is the reboot test carried to
-33fl#1591.
+from a headless session at all, and is the reboot test, which was not taken
+in this work and is tracked outside this repository.
 
 ### Damage: arrival, coarseness and soundness
+
+Soundness diffs each dequeued buffer against the previous one, which
+measures "what changed since the last frame" only if the compositor
+writes every pixel of the frame into every buffer. Were it to blit
+just the damaged region into a recycled buffer, the diff would be
+between two buffers' histories. A non-zero soundness result must
+therefore first be checked against partial buffer writes, for
+instance by capturing with one buffer, before it is read as omitted
+damage.
 
 | Session source | Record method | Arrival | Coarseness | Soundness | Slots negotiated |
 |---|---|---|---|---|---|
@@ -469,8 +478,7 @@ all -- `gnome-shell --wayland --headless --no-x11` without
 `--virtual-monitor`, which starts cleanly and reports no monitor --
 so that the portal's virtual monitor is the only screen there is and
 every window must open on it. That is the configuration the virtual
-row was measured in, and it is close to what a headless andris would
-actually run.
+row was measured in.
 
 ### The PipeWire stream, and the buffer parameter that was wrong
 
@@ -630,7 +638,7 @@ both interfaces, so asking on the wrong one compiles.
 | A GNOME Wayland session at `seat0` | Not opened. The physical-monitor case is untested; every number here would have come from a virtual monitor. |
 | `apt install mutter` | Not opened, and now redundant: the installed `gnome-shell` 48.7 offers `--headless --virtual-monitor`, so a headless virtual-monitor session needs no package. |
 | Enable `gnome-remote-desktop-headless.service` | Deliberately skipped. It is a consumer of Mutter's private screen-cast API, not a session source. |
-| Reboot the host | Not taken in this work; carried to 33fl#1591 to ride along with a kernel security update. |
+| Reboot the host | Not taken in this work; tracked outside this repository, to ride along with a kernel security update. |
 | A fresh portal consent for a screen cast | **Opened.** Michael answered the dialog twice, through an RDP view onto the headless session, which is what unblocked every number above. |
 
 ### Still unverified
@@ -646,7 +654,7 @@ both interfaces, so asking on the wrong one compiles.
   physical ones.
 - Whether a physical monitor's match string survives a reboot, which
   decides whether a restore token is worth anything to a backend
-  exporting a real screen. Carried to 33fl#1591.
+  exporting a real screen. Tracked outside this repository.
 - Soundness at scale. 1998 changed tiles over 17 comparisons found
   no omission; an omission that depends on a race would not
   necessarily appear in a sample that size.
@@ -688,9 +696,9 @@ no pre-created monitor instead.
 
 ## The master plan's open questions
 
-Every number below was taken on **2026-12-23**, Australian Eastern
-Daylight Time; the spike's own reports stamp them in UTC, where they
-read `2026-12-22T20:02Z` to `2026-12-22T20:50Z`. They ran against
+Every number below was taken between `2026-12-22T20:02Z` and
+`2026-12-22T20:50Z` (the morning of 2026-12-23 in Australian Eastern
+Daylight Time). They ran against
 `gnome-shell` 48.7-0+deb13u2, `libmutter-16-0` 48.7-0+deb13u1,
 `xdg-desktop-portal` 1.20.3+ds-1, `xdg-desktop-portal-gnome` 48.0-2,
 `pipewire` 1.4.2-1, `gnome-remote-desktop` 48.1-4 and `libei1`
@@ -710,8 +718,8 @@ actually makes is untested.
 **2. If damage is whole-screen, is andris still worth running? Not
 answered, and not this phase's to answer.** It needs the per-frame
 cost of a full capture and tile compare against the same figure for
-the X11 backend, and the instrument for that is
-`PLAN-multi-client.md` phase 4's. No program here measured cost. What
+the X11 backend, and andris has no instrument for that
+today. No program here measured cost. What
 this phase contributes is the input to that sum: for a monitor
 source the answer is whole-screen, every frame, with no spread to
 exploit.
@@ -735,7 +743,7 @@ is that the answer depends on the source -- a virtual session's
 stream is stored as a type tag and comes back every time, a monitor
 session's is stored by monitor identity and was watched degrading to
 input-only once the compositor restarted. The reboot half was not
-taken; gate 4 was not opened, and it is carried to 33fl#1591.
+taken; gate 4 was not opened, and it is tracked outside this repository.
 
 **5. Does the Clipboard portal work? Not answered.** `wayland-spike
 clipboard` never reached a round trip: `RequestClipboard` was
@@ -820,4 +828,4 @@ and the one thing that had to be got right -- refusing Mutter's
 first buffer parameter -- was a matter of what the client asks for,
 not of how it binds.
 
-This is an assessment, not a decision. Phase 3 takes it.
+This is an assessment, not a decision.

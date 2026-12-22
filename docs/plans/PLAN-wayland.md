@@ -419,7 +419,10 @@ failure.
    plan should use that instrument rather than build a second one.
 3. **Where does the Wayland session come from?** A console GNOME
    session, `gnome-remote-desktop` headless, or
-   `mutter --headless --virtual-monitor`. The survey's
+   `mutter --headless --virtual-monitor`. (Phase 1 withdrew
+   `gnome-remote-desktop` as a candidate: its daemon is a client of
+   Mutter's private `org.gnome.Mutter.ScreenCast`, not a session
+   source. See [`docs/wayland.md`](../wayland.md).) The survey's
    convergence argues for the second, but it is the answer that
    decides whether andris is still "attaching to a desktop that
    exists" or has become responsible for creating one. Phase 1

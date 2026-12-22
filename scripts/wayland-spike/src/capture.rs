@@ -641,8 +641,13 @@ fn read_cursor(cursor: &MetaCursor) -> CursorRecord {
         let data = bitmap.bitmap_data()?;
         let size = bitmap.size();
         let format = bitmap.format();
-        let alpha = alpha_byte(format);
-        let stride = usize::try_from(bitmap.stride()).unwrap_or(0);
+        // A stride that does not convert, or is shorter than a row, means the
+        // alpha cannot be read, which is not the same as fully transparent.
+        let stride = usize::try_from(bitmap.stride())
+            .ok()
+            .filter(|stride| *stride as u64 >= u64::from(size.width) * 4);
+        let alpha = alpha_byte(format).filter(|_| stride.is_some());
+        let stride = stride.unwrap_or(0);
         let mut transparent = 0;
         let mut translucent = 0;
         let mut opaque = 0;

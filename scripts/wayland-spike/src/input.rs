@@ -130,11 +130,12 @@ pub async fn probe(session: &OpenSession, request: &InputRequest) -> Result<Inpu
     // Phase two: inject.
     let started = Instant::now();
     for device in state.resumed.clone() {
-        let serial = connection.serial();
         if device.has_capability(DeviceCapability::Keyboard)
             && let Some(keyboard) = device.interface::<ei::Keyboard>()
         {
-            device.device().start_emulating(serial, state.sequence);
+            device
+                .device()
+                .start_emulating(connection.serial(), state.sequence);
             state.sequence += 1;
             keyboard.key(request.key, ei::keyboard::KeyState::Press);
             device
@@ -151,7 +152,9 @@ pub async fn probe(session: &OpenSession, request: &InputRequest) -> Result<Inpu
         // The motion is sent and then undone, so the pointer ends where it
         // started: this measures whether input arrives, not where it lands.
         if let Some(pointer) = device.interface::<ei::Pointer>() {
-            device.device().start_emulating(serial, state.sequence);
+            device
+                .device()
+                .start_emulating(connection.serial(), state.sequence);
             state.sequence += 1;
             pointer.motion_relative(request.dx, request.dy);
             device

@@ -544,6 +544,95 @@ earlier index, and the live set is in arrival order, so equally
 quiet sessions resolve to the one that began first), and held keys
 being released per client.
 
+### Step 5c, 2026-12-22 (AEDT)
+
+**The commitment retired.** `PLAN-x11-desktop.md:122` keeps its
+sentence and gains "Reversed by PLAN-multi-client.md: andris now
+serves several clients at once", in the shape of the cross-reference
+at `:125`. The Future work entry at `:1019` now says "(shipped: see
+PLAN-multi-client.md)".
+
+**The wording.** The text the plan calls `README.md:34` was at
+`:34`-`:35`: "a few clients at once" wrapped across the line break
+as "a few clients at / once". It now reads "several clients at once"
+and the paragraph is rewrapped so that the third command can see it.
+The first run of that command did not match `README.md` for exactly
+this reason, so the wrap was a real gap in the check, not just in the
+document.
+
+**The sweep**, from the worktree root. The scratch copy is
+`.../scratchpad/step-5c/sweep.txt`.
+
+```
+$ grep 1
+(no output; grep exit status 1)
+$ grep 2
+docs/index.md:29:max-clients` clients
+docs/index.md:38:max-clients`
+ARCHITECTURE.md:24:max-clients`
+ARCHITECTURE.md:206:max-clients` hold the
+docs/performance.md:6:max-clients`
+docs/performance.md:110:max-clients 3` |
+docs/performance.md:511:max-clients 3`, and paints
+docs/performance.md:550:max-clients`
+docs/several-clients.md:3:max-clients` clients at once, three by
+docs/several-clients.md:14:max-clients` clients already hold the desktop, a client that
+docs/running.md:69:max-clients CLIENTS` | `3` | How many clients may hold the desktop at once, 1 or more; at t
+docs/running.md:539:max-clients` clients already hold
+$ grep 3 (re-run after fixing README.md)
+README.md:34:Andris is pre-alpha. It exports an X display to several clients at once,
+AGENTS.md:12:and playback channels to several clients at once; what it does not
+docs/index.md:13:channels to several clients at once, and shares text clipboards
+docs/index.md:28:- [Several clients at once](several-clients.md) - What changes once
+$ grep 4
+docs/running.md:5
+docs/xrdp.md:1
+ARCHITECTURE.md:2
+docs/index.md:1
+```
+
+Verdicts: the first returns nothing. The second shows every default
+as three (`running.md:69`, `performance.md:110` and `:511`, the
+several-clients page) and no other number. The third has all three
+saying "several clients at once". The fourth is non-zero for each of
+the four files (5, 1, 2, 1); `running.md` carries the sentence at
+`:541`, `ARCHITECTURE.md` at `:24` and `:207`.
+
+**Fact ownership.** One file states each rule; the other files named
+carry only a sentence and a link.
+
+| Rule | States it | Elsewhere |
+|---|---|---|
+| The cap and its default | `docs/several-clients.md` | `running.md:69` flag row, `ARCHITECTURE.md:24`, `:207` and `docs/index.md` name the flag and link |
+| Eviction and the tie rule | `docs/several-clients.md` | `running.md:69` and `:541` and `ARCHITECTURE.md` name the rule and link |
+| What "quiet" means | `docs/several-clients.md` | `running.md:70` flag row links |
+| The farewell | `docs/several-clients.md` | `running.md:541` links; `reading-guide.md:290` is a code walkthrough of `farewell()` |
+| The quiet deadline | `docs/several-clients.md` | `running.md:70` flag row links |
+| Input interleaving and held keys | `docs/several-clients.md` | `running.md:541` links; `reading-guide.md` describes `HeldInput` in code terms |
+| The fixed desktop size | `docs/several-clients.md` | `running.md` resize section links |
+| The clipboard's four rules and two limits | `docs/several-clients.md` | `running.md:74` and `:75` flag rows describe each flag only |
+| The lock keys | `docs/several-clients.md` | `xrdp.md:299` and `reading-guide.md:329` describe the RDP clients' and `set_locks()`'s behaviour and link |
+
+The last row needed a correction the step raised and the management
+session made. `xrdp.md:299-308` still spelled the lock rule out in
+RDP terms -- the mechanism, and ryll's cadence -- and so stated
+twice what the page owns, which is the drift this phase exists to
+remove. Its bullet now keeps only what is true of an RDP client
+beside a SPICE one: that the desktop has one set of locks, that
+FreeRDP synchronises on focus, and the consequence of moving the
+focus between the two windows. The mechanism, and ryll's cadence,
+are reached by its link. FreeRDP's cadence is stated only there,
+which is right: the page is about several SPICE clients and has no
+reason to carry it.
+
+**Dead anchors.** `running.md:74` and `:75` linked `#clipboard`,
+which no heading in that file provides; both now link
+`#what-a-client-gets`, and their link text, which still read
+"Clipboard" and so named a heading that does not exist, now reads
+"What a client gets" like the other rows of that table. A scan of every `](#...)` in `README.md`,
+`AGENTS.md`, `ARCHITECTURE.md` and `docs/*.md` against GitHub-style
+heading slugs found no other dead same-file anchor.
+
 ## Risks and mitigations
 
 | Risk | Mitigation |

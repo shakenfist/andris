@@ -56,6 +56,7 @@ jobs:
   # exclusion list below always counts as code.
   check_paths:
     name: "Check paths"
+    # audit-ok: fork-guards -- on pull_request this job reads the changed-file list from the API and checks out no tree, so a fork's content never reaches the runner; see the checkout's own comment below
     runs-on: [self-hosted, static]
     timeout-minutes: 10
     # Job-level permissions replace the top-level block rather than
@@ -550,6 +551,7 @@ jobs:
 
   can_see_status:
     name: "Can see status"
+    # audit-ok: fork-guards -- runs `true` and nothing else; it checks out no tree and so cannot execute a fork's code
     runs-on: [self-hosted, static]
     # Runs "true", so five minutes is generous even on a busy runner.
     timeout-minutes: 5
@@ -568,6 +570,7 @@ jobs:
     if: always() && github.event_name != 'merge_group'
     permissions:
       actions: read
+    # audit-ok: fork-guards -- a jq expression over the needs context; it checks out no tree, and guarding the gate a fork pull request is judged by would wedge the merge rather than protect anything
     runs-on: [self-hosted, static]
     # A jq expression over the needs context.
     timeout-minutes: 5

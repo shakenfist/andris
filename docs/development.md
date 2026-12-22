@@ -750,6 +750,45 @@ would actually land is then rebuilt and retested once, as the merge
 queue's candidate commit. The workflow is
 [`ci.yml`](https://github.com/shakenfist/andris/blob/develop/.github/workflows/ci.yml).
 
+### Fork pull requests
+
+**A pull request from a fork runs no job that executes its code.**
+Every self-hosted runner in this fleet holds the key that reaches
+every node in the CI mesh, and opening a fork pull request needs no
+permission at all, so each job that would build or test the head
+carries a job-level condition that is false when the head repository
+is not this one: `Lint`, `Build and test`, `cargo audit`, `cargo deny`
+and CodeQL's `Analyze`. Those jobs skip, which the gates accept as
+success, so the guard wedges nothing -- but the pull request arrives
+untested. **Push a fork's branch to this repository to test it**, and
+only enqueue a fork pull request after reading its code: the merge
+tier runs on the queue's own commit and cannot be guarded this way.
+
+What does run for a fork is the jobs that execute nothing from the
+head. `Check paths`, in both `ci.yml` and `codeql-analysis.yml`, asks
+the pull request API for the changed-file list and checks out no tree
+on a `pull_request`. `Can see status` and `Can enqueue` run a shell
+builtin and a `jq` expression over the `needs` context. `gitleaks`
+checks the head out but reads it as data, running a scanner installed
+from the distribution. Each of those carries an
+`audit-ok: fork-guards` comment on its `runs-on:` holding that
+argument, so dropping one is a decision rather than an omission.
+
+The guards keep out contributors without write access, not a
+colleague who has it -- they can edit a workflow on their own branch,
+and branch protection rather than CI is what covers that. GitHub's
+contributor-approval prompt is no substitute: on a public repository
+its default covers first-time contributors only, so one merged trivial
+pull request clears the gate for good. This repository therefore rests
+on the guards alone, and
+[`.github/fork-posture.json`](https://github.com/shakenfist/andris/blob/develop/.github/fork-posture.json)
+is the machine-readable form of that choice, read by [the fork-guards
+audit](https://github.com/shakenfist/development/blob/main/docs/audits/fork-guards.md).
+
+Whatever is added to a fork-reachable workflow next has to meet this:
+a guard, or an `audit-ok: fork-guards` comment saying why the job
+cannot reach the head's code.
+
 ### The smoke tier
 
 Runs on `pull_request` and on `workflow_dispatch`, and gates the
@@ -766,12 +805,8 @@ An `Automated reviewer` job runs after these four through the shared
 workflow in shakenfist/actions and posts a review on the pull
 request. It does not gate anything.
 
-None of the four runs for a pull request from a fork, since each
-would execute the fork's code on runners that hold the CI mesh key:
-they are skipped, which `Can enqueue` accepts, so push a fork's
-branch to this repository to test it. The merge tier cannot be
-guarded this way, so only enqueue a fork pull request after
-reviewing its code.
+None of the four runs for a pull request from a fork; see [Fork pull
+requests](#fork-pull-requests) above.
 
 ### The merge tier
 

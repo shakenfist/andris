@@ -46,6 +46,7 @@ jobs:
   # output falls back to code_changed=true, so both always analyze.
   check_paths:
     name: "Check paths"
+    # audit-ok: fork-guards -- paths-filter reads the changed-file list from the pull request API and this job has no checkout step at all, so a fork's content never reaches the runner
     runs-on: [self-hosted, static]
     timeout-minutes: 10
     permissions:

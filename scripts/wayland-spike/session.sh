@@ -19,6 +19,12 @@ set -euo pipefail
 WAYLAND_NAME="${1:-wayland-spike}"
 MONITOR="${2:-1920x1080}"
 
+# The name becomes a path component that the exit trap removes.
+if [[ ! "$WAYLAND_NAME" =~ ^[A-Za-z0-9_-]+$ ]]; then
+    echo "error: session name must match [A-Za-z0-9_-]+, got '$WAYLAND_NAME'" >&2
+    exit 1
+fi
+
 if [[ ! "$MONITOR" =~ ^[0-9]+x[0-9]+$ ]]; then
     echo "error: monitor size must be WIDTHxHEIGHT, got '$MONITOR'" >&2
     exit 1

@@ -405,7 +405,7 @@ omitted damage. The spike negotiates `SPA_META_Header` but does not
 read its sequence number, so it cannot tell a dropped frame from an
 omission. It does skip a short chunk and then restarts the
 comparison from a fresh baseline, so a gap it caused itself never
-reaches the soundness number. Phase 3 inherits both rules.
+reaches the soundness number. Both rules apply to anything that measures this.
 
 | Session source | Record method | Arrival | Coarseness | Soundness | Slots negotiated |
 |---|---|---|---|---|---|
@@ -650,6 +650,7 @@ both interfaces, so asking on the wrong one compiles.
 | `apt install mutter` | Not opened, and now redundant: the installed `gnome-shell` 48.7 offers `--headless --virtual-monitor`, so a headless virtual-monitor session needs no package. |
 | Enable `gnome-remote-desktop-headless.service` | Deliberately skipped. It is a consumer of Mutter's private screen-cast API, not a session source. |
 | Reboot the host | Not taken in this work; tracked outside this repository, to ride along with a kernel security update. |
+| Run `gnome-remote-desktop` as a viewer | **Opened, then undone.** Stored RDP credentials (`grdctl rdp set-credentials`), a self-signed certificate and `/usr/libexec/gnome-remote-desktop-daemon` run by hand in the session, authorised by Michael so that he could answer the consent dialog. See [Answering the dialog on a headless session](#answering-the-dialog-on-a-headless-session) for the exposure and the undo steps. |
 | A fresh portal consent for a screen cast | **Opened.** Michael answered the dialog twice, through an RDP view onto the headless session, which is what unblocked every number above. |
 
 ### Still unverified
@@ -733,11 +734,11 @@ monitor, because gate 1 was not opened. The comparison #4380
 actually makes is untested.
 
 **2. If damage is whole-screen, is andris still worth running? Not
-answered, and not this phase's to answer.** It needs the per-frame
+answered here; [`PLAN-wayland.md`](plans/PLAN-wayland.md) owns it.** It needs the per-frame
 cost of a full capture and tile compare against the same figure for
 the X11 backend, and andris has no instrument for that
 today. No program here measured cost. What
-this phase contributes is the input to that sum: for a monitor
+this page contributes is the input to that sum: for a monitor
 source the answer is whole-screen, every frame, with no spread to
 exploit.
 

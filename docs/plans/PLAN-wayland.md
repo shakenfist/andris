@@ -416,16 +416,16 @@ failure.
    [`PLAN-multi-client.md`](PLAN-multi-client.md) phase 4, which
    found andris cannot currently measure its own CPU at all. This
    plan should use that instrument rather than build a second one.
-3. **Where does the Wayland session come from?** A console GNOME
-   session, `gnome-remote-desktop` headless, or
-   `mutter --headless --virtual-monitor`. (Phase 1 withdrew
-   `gnome-remote-desktop` as a candidate: its daemon is a client of
-   Mutter's private `org.gnome.Mutter.ScreenCast`, not a session
-   source. See [`docs/wayland.md`](../wayland.md).) The survey's
-   convergence argues for the second, but it is the answer that
-   decides whether andris is still "attaching to a desktop that
-   exists" or has become responsible for creating one. Phase 1
-   tries all three; phase 2 is where Mikal decides. One
+3. **Where does the Wayland session come from?** The candidates were
+   a console GNOME session, `gnome-remote-desktop` headless, and
+   `mutter --headless --virtual-monitor`. `gnome-remote-desktop` is
+   out: its daemon is a client of Mutter's private
+   `org.gnome.Mutter.ScreenCast`, not a session source (see
+   [`docs/wayland.md`](../wayland.md)). What was measured is a
+   headless virtual-monitor session, and the console case is
+   untested. The choice decides whether andris is still "attaching
+   to a desktop that exists" or has become responsible for creating
+   one; phase 2 is where Mikal decides. One
    complication found on 2026-12-22: the only `seat0` session is
    the lightdm greeter, and Mikal reaches this host over XRDP and
    Kasm, which serve the xrdp X display rather than the console.

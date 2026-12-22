@@ -759,10 +759,11 @@ fn on_process(stream: &pipewire::stream::Stream, measure: &Rc<RefCell<Measure>>)
     let (chunk_size, chunk_offset, chunk_stride, chunk_flags) =
         (chunk.size(), chunk.offset(), chunk.stride(), chunk.flags());
 
-    // A cursor-only frame carries no pixels: Mutter sets the chunk size to 0
-    // and flags it corrupted, and leaves the damage array holding whatever the
-    // previous frame on this buffer wrote. Measuring it would attribute a
-    // stale damage array to a frame that changed nothing.
+    // A buffer with no usable pixels: Mutter marks a cursor-only frame with
+    // chunk size 0 and the corrupted flag, leaving the damage array holding
+    // whatever the previous frame on this buffer wrote, and PipeWire sets the
+    // same flag on data it truncated or dropped. Either way there is nothing
+    // to measure.
     let cursor_only = chunk_flags.contains(ChunkFlags::CORRUPTED) || chunk_size == 0;
     if let Some(mut update) = cursor_update.take() {
         update.dequeued_index = state.tally.buffers_dequeued.saturating_sub(1);
@@ -777,6 +778,9 @@ fn on_process(stream: &pipewire::stream::Stream, measure: &Rc<RefCell<Measure>>)
     }
     if cursor_only {
         state.tally.buffers_corrupted += 1;
+        // The skipped buffer may have carried pixels, so as for a short
+        // chunk the next measured buffer must be a baseline.
+        state.have_previous = false;
         return Ok(());
     }
     if data_type == DataType::DmaBuf {

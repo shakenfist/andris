@@ -463,10 +463,11 @@ fn run_input(
             input::probe(&session, &input_request).await
         }
         .await;
-        let _ = session.close().await;
+        let closed = session.close().await;
         let report = outcome?;
         emit(&report, json)?;
         input::summarise(&report, &mut std::io::stderr().lock()).context("writing the summary")?;
+        closed.context("closing the portal session")?;
         // The injection going nowhere is the finding, not an error, so the
         // exit code distinguishes it without hiding the report.
         if !report.injection.key_injected && !report.injection.pointer_injected {
@@ -490,11 +491,12 @@ fn run_clipboard(
             clipboard::probe(&session, &clipboard_request).await
         }
         .await;
-        let _ = session.close().await;
+        let closed = session.close().await;
         let report = outcome?;
         emit(&report, json)?;
         clipboard::summarise(&report, &mut std::io::stderr().lock())
             .context("writing the summary")?;
+        closed.context("closing the portal session")?;
         if !report.portal.clipboard_enabled {
             return Ok(ExitCode::from(3));
         }

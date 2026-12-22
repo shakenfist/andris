@@ -35,11 +35,12 @@ cache_ro=(
     -v "$CACHE/git":/build/.cargo/git:ro
 )
 
-# Resolving and downloading is the only stage with the network up, and the
-# only one with a writable checkout, because it is the only one that writes
-# Cargo.lock and the only one that compiles nothing.
+# Downloading is the only stage with the network up, and the only one that
+# compiles nothing. --locked makes a Cargo.lock that has drifted from
+# Cargo.toml an error rather than a silent rewrite; drop it for the one run
+# that intends to update the lock.
 echo '==> fetching crates'
-docker run "${base_args[@]}" "${cache_rw[@]}" -v "$HERE":/work "$IMAGE" cargo fetch
+docker run "${base_args[@]}" "${cache_rw[@]}" -v "$HERE":/work "$IMAGE" cargo fetch --locked
 
 # Everything that compiles runs with no network and a read-only checkout and
 # crate cache: a build script runs arbitrary code at compile time, and

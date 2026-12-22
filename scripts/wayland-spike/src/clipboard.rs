@@ -25,6 +25,9 @@ use serde::Serialize;
 use crate::portal::OpenSession;
 use crate::report::{Environment, timestamp};
 
+/// Ceiling on an inbound selection read; andris carries clipboard text as an `Arc<str>`.
+const INWARD_CAP_BYTES: usize = 4 * 1024 * 1024;
+
 /// The only MIME type andris's clipboard seam can carry.
 pub const TEXT_MIME: &str = "text/plain;charset=utf-8";
 
@@ -203,8 +206,15 @@ where
     match clipboard.selection_read(session.session(), TEXT_MIME).await {
         Ok(fd) => {
             let mut file = std::fs::File::from(std::os::fd::OwnedFd::from(fd));
-            if let Err(error) = file.read_to_end(&mut bytes) {
-                read_error = Some(error.to_string());
+            // One byte past the cap tells a selection of exactly the cap from a
+            // longer one that was cut short.
+            match file.take(INWARD_CAP_BYTES as u64 + 1).read_to_end(&mut bytes) {
+                Err(error) => read_error = Some(error.to_string()),
+                Ok(_) if bytes.len() > INWARD_CAP_BYTES => {
+                    bytes.truncate(INWARD_CAP_BYTES);
+                    read_error = Some(format!("selection truncated at {INWARD_CAP_BYTES} bytes"));
+                }
+                Ok(_) => {}
             }
         }
         Err(error) => read_error = Some(error.to_string()),

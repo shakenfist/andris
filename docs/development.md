@@ -752,7 +752,8 @@ queue's candidate commit. The workflow is
 
 ### Fork pull requests
 
-**A pull request from a fork runs no job that executes its code, as the workflows are written in this repository.**
+**A pull request from a fork runs no job that executes its code,
+as the workflows are written in this repository.**
 Every self-hosted runner in this fleet holds the key that reaches
 every node in the CI mesh, and opening a fork pull request needs no
 permission at all, so each job that would build or test the head
@@ -771,9 +772,11 @@ on a `pull_request`. `Can see status` and `Can enqueue` run a shell
 builtin and a `jq` expression over the `needs` context. `gitleaks`
 checks the head out but reads it as data, running a scanner installed
 from the distribution. A clean `gitleaks` result on a fork
-branch is advisory only: with no `--config` it reads `.gitleaks.toml`
-from the scanned tree, so the fork supplies its own rules, and per the
-next section it supplies its own workflow file too. Each of those jobs
+branch is advisory only: the scanned tree supplies the rules
+(`.gitleaks.toml`), the ignore file (`.gitleaksignore`) and the inline
+`gitleaks:allow` annotations, so no invocation can make it
+authoritative, and per the next section the fork supplies its own
+workflow file too. Each of those jobs
 carries an `audit-ok: fork-guards` comment, on its `runs-on:` or, for
 a job with none, beside its `needs:`, holding that argument, so
 dropping one is a decision rather than an omission.
@@ -800,9 +803,22 @@ run is running its code on the fleet, so read the diff, including
 records the posture (`approval+guards`) for [the fork-guards
 audit](https://github.com/shakenfist/development/blob/main/docs/audits/fork-guards.md).
 
+`pr-retest.yml` and `pr-re-review.yml` are a third lane: they fire on
+`issue_comment`, which anyone can produce on their own pull request.
+They are guarded by `pr-bot-trigger`'s same-repository check, which
+they re-check, not by a head-repository `if:`. They are verbatim copies
+of fleet templates, so they carry no `audit-ok` comment and must not
+grow one. `codeql-analysis.yml` is also a template copy, but its
+`Check paths` job carries the marker, so it is a documented
+per-repository copy until the marker is added to the template
+(shakenfist/development tracks that); a re-sync must keep the line.
+
 Whatever is added to a fork-reachable workflow next has to meet this:
 a guard, or an `audit-ok: fork-guards` comment saying why the job
-cannot reach the head's code.
+cannot reach the head's code. The pre-commit hooks do not check this;
+the fork-guards audit in shakenfist/development does, after the push.
+The `all_external_contributors` setting is verified by eye only, last
+on 2026-12-22.
 
 ### The smoke tier
 

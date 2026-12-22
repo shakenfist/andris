@@ -56,7 +56,7 @@ jobs:
   # exclusion list below always counts as code.
   check_paths:
     name: "Check paths"
-    # audit-ok: fork-guards -- on pull_request this job reads the changed-file list from the API and checks out no tree, so a fork's content never reaches the runner
+    # audit-ok: fork-guards -- reads the changed-file list from the API; no checkout on pull_request
     runs-on: [self-hosted, static]
     timeout-minutes: 10
     # Job-level permissions replace the top-level block rather than
@@ -72,8 +72,7 @@ jobs:
       # checkout there; on pull_request it asks the API and never
       # reads the tree (its README, "Supported workflows"). Skipping
       # the checkout on pull_request keeps a fork's content off the
-      # static runner, so this job needs no fork guard and carries the
-      # audit-ok exemption above instead.
+      # static runner.
       # On merge_group the queue's content is checked out but never
       # executed here, and the token is not left in the shared
       # runner's .git config.

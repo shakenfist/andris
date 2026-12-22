@@ -772,10 +772,11 @@ on a `pull_request`. `Can see status` and `Can enqueue` run a shell
 builtin and a `jq` expression over the `needs` context. `gitleaks`
 checks the head out but reads it as data, running a scanner installed
 from the distribution. A clean `gitleaks` result on a fork
-branch is advisory only: the scanned tree supplies the rules
-(`.gitleaks.toml`), the ignore file (`.gitleaksignore`) and the inline
-`gitleaks:allow` annotations, so no invocation can make it
-authoritative, and per the next section the fork supplies its own
+branch is advisory only: a scanned tree may carry its own rules
+(`.gitleaks.toml`), ignore file (`.gitleaksignore`) or inline
+`gitleaks:allow` annotations -- this repository carries none, but a
+fork's branch can -- so no invocation can make it authoritative, and,
+as the paragraph below sets out, the fork supplies its own
 workflow file too. Each of those jobs
 carries an `audit-ok: fork-guards` comment, on its `runs-on:` or, for
 a job with none, beside its `needs:`, holding that argument, so

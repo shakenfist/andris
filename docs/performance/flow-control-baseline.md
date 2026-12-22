@@ -1041,7 +1041,7 @@ binary, with the helper alone and `--display-byte-budget 0`. That
 reproduces pre-byte-budget display pacing -- an ack window of 20 and a
 ceiling of 41 messages -- while keeping the heat change's counting,
 which has no flag. So it isolates the byte budget, and does not
-recover the state of the tree before this plan began. The argument
+recover the state of the tree before the byte budget and the heat counting landed. The argument
 reached andris on both checks: `host.txt` ends `(andris 0.2.0, commit
 9e09301) args --display-byte-budget 0`, and `budget waits` is 0 with
 `budget_wait_ms` 0 in all sixteen sessions, against 1 to 12 waits a

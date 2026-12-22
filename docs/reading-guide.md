@@ -270,7 +270,8 @@ playback has no `SET_ACK` and so is not an `AckedOpcode`.
 `make_message` and `ReceiveBuffer`, the messages every channel handles
 itself (`PONG`, `ACK_SYNC`, `ACK`, `DISCONNECTING`). The ack window
 lives in `ack.rs`.
-`drive()` races a handler against session cancellation and records which
+`drive()` races a handler against session cancellation, gives a cancelled
+handler `CANCEL_CLOSE_GRACE` to end its own stream, and records which
 channel closed first, and why. Look at the cancel-safety claims, which
 the display loop depends on: `recv()` and `wait_for_room()` keep
 anything they have read, while `send()` is not cancel-safe and must run

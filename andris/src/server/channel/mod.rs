@@ -58,7 +58,10 @@ pub const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
 /// inside both bounds on shutdown: [`GONE_GRACE`][crate::GONE_GRACE]
 /// (one second, the tighter) when the desktop has gone, and
 /// [`STOP_GRACE`][super::STOP_GRACE] for a signal. Channels do this in
-/// parallel, so the bound does not grow with their number.
+/// parallel, so the bound does not grow with their number. The grace is
+/// spent before the stop confirms that released keys reached the
+/// desktop, not alongside it, so a channel that cannot notice
+/// cancellation leaves `GONE_GRACE` about half a second for that.
 pub const CANCEL_CLOSE_GRACE: Duration = Duration::from_millis(500);
 
 /// How long ending andris's side of a cancelled channel's stream may
@@ -172,7 +175,7 @@ impl ChannelContext {
 /// if the client did, since at the default log level that is all that
 /// says why a session went; later closes are logged at debug. A replaced
 /// session's channels are not noted: the replacement is why they close.
-pub async fn drive<O, F, Fut>(ctx: ChannelContext, conn: ChannelConn<O>, handler: F)
+pub async fn drive<O, F, Fut>(ctx: ChannelContext, mut conn: ChannelConn<O>, handler: F)
 where
     O: ServerOpcode,
     F: FnOnce(ChannelContext, ChannelConn<O>) -> Fut,
@@ -190,7 +193,6 @@ where
         );
         // Dropping the socket would truncate the stream just as a late
         // cancellation does.
-        let mut conn = conn;
         conn.send_close_notify().await;
         return;
     }
@@ -883,6 +885,63 @@ mod tests {
             shut_down.load(Ordering::SeqCst),
             "andris ended its side of the stream"
         );
+    }
+
+    /// A stream whose shutdown never completes, as a client's socket that
+    /// will not drain.
+    struct StuckShutdown(DuplexStream);
+
+    impl AsyncRead for StuckShutdown {
+        fn poll_read(
+            mut self: Pin<&mut Self>,
+            cx: &mut TaskContext<'_>,
+            buf: &mut ReadBuf<'_>,
+        ) -> Poll<std::io::Result<()>> {
+            Pin::new(&mut self.0).poll_read(cx, buf)
+        }
+    }
+
+    impl AsyncWrite for StuckShutdown {
+        fn poll_write(
+            mut self: Pin<&mut Self>,
+            cx: &mut TaskContext<'_>,
+            buf: &[u8],
+        ) -> Poll<std::io::Result<usize>> {
+            Pin::new(&mut self.0).poll_write(cx, buf)
+        }
+
+        fn poll_flush(
+            mut self: Pin<&mut Self>,
+            cx: &mut TaskContext<'_>,
+        ) -> Poll<std::io::Result<()>> {
+            Pin::new(&mut self.0).poll_flush(cx)
+        }
+
+        fn poll_shutdown(
+            self: Pin<&mut Self>,
+            _cx: &mut TaskContext<'_>,
+        ) -> Poll<std::io::Result<()>> {
+            Poll::Pending
+        }
+    }
+
+    /// A shutdown that never finishes is abandoned after
+    /// `CLOSE_NOTIFY_TIMEOUT`, and the channel still reports itself
+    /// closed rather than holding the session open.
+    #[tokio::test(start_paused = true)]
+    async fn a_shutdown_that_never_finishes_is_abandoned() {
+        let (server, _client) = tokio::io::duplex(1 << 20);
+        let session = session();
+        let mut conn = ChannelConn::<MainOpcode>::new(StuckShutdown(server), session.clone());
+        session.cancel();
+
+        let started = tokio::time::Instant::now();
+        let message = tokio::time::timeout(CANCEL_CLOSE_GRACE, conn.recv())
+            .await
+            .expect("recv hung on a shutdown that never finishes")
+            .unwrap();
+        assert!(message.is_none(), "the channel reports itself closed");
+        assert!(started.elapsed() >= CLOSE_NOTIFY_TIMEOUT);
     }
 
     /// A `recv` dropped part way through ending the stream, as a

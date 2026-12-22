@@ -91,13 +91,16 @@ key or mouse button the client still held, and waits up to five
 seconds for the desktop to take those releases before it exits with
 status 0, so nothing is left held down on the desktop.
 
-Each channel is given up to half a second (500 ms) to end its own stream before andris
-drops it, so that a client sees an orderly close rather than a stream
-cut off mid-flight. Over TLS that difference is the close-notify, and
-without it a client reports the restart as a fault: ryll says `peer
-closed connection without sending TLS close_notify`. A channel waiting
-on something other than its client cannot take that chance, so a
-restart under load may still truncate one.
+Each channel is given up to half a second to end its own stream
+before andris drops it, so that a client sees an orderly close rather
+than a stream cut off mid-flight. Over TLS that difference is the
+close-notify, and without it a client reports the restart as a fault:
+ryll says `peer closed connection without sending TLS close_notify`.
+This covers shutdown and a session being cancelled. A channel replaced
+by a later link of the same type, and the secondary channels of a
+session that makes way for another client, are still dropped without
+it. A channel waiting on something other than its client cannot take
+the chance either, so a restart under load may still truncate one.
 
 Andris attaches to a desktop; it does not own one. If the X server it
 exports goes away (the session logs out, or the server exits or is

@@ -6,8 +6,9 @@
 //! clients it was built to hold. Once that many are live, the session
 //! whose client has been quiet longest makes way for the new one. Every
 //! channel task of a session races its handler against
-//! [`Session::cancelled`], so cancelling a session drops each of its
-//! channels' sockets without a message. A session that makes way is not
+//! [`Session::cancelled`], so cancelling a session has each channel end
+//! its stream, and drops the socket of one that misses
+//! [`CANCEL_CLOSE_GRACE`][super::channel::CANCEL_CLOSE_GRACE]. A session that makes way is not
 //! cancelled straight away, though: spice-server drops the old client
 //! without a word, and an auto-reconnecting client takes that for a
 //! network fault and takes the session straight back. So such a session

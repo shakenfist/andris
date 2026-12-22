@@ -298,6 +298,14 @@ impl<O: AckedOpcode> ChannelConn<O> {
                 self.pending.push_back(message);
             }
             Event::Common => {}
+            // Cancellation is andris ending the session, not the client
+            // ending the channel. It must still be an error: the callers
+            // loop until an ACK arrives, and a closed channel never
+            // delivers one.
+            Event::Closed if self.session.is_cancelled() => bail!(
+                "the session ended while andris waited for ACKs on the {} channel",
+                O::CHANNEL.name()
+            ),
             Event::Closed => bail!(
                 "the client closed the {} channel while andris waited for ACKs",
                 O::CHANNEL.name()

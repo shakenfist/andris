@@ -53,18 +53,20 @@ pub const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// How long [`drive`] lets a cancelled session's handler return on its
 /// own before dropping its future. Long enough for a handler blocked in
-/// [`ChannelConn::next_event`] to end its stream in an orderly way, and
-/// short enough that several channels doing so in parallel stay well
-/// inside [`STOP_GRACE`][super::STOP_GRACE], which bounds the whole
-/// shutdown.
-const CANCEL_CLOSE_GRACE: Duration = Duration::from_secs(1);
+/// [`ChannelConn::next_event`] to end its stream in an orderly way
+/// ([`CLOSE_NOTIFY_TIMEOUT`] fits inside it), and short enough to stay
+/// inside both bounds on shutdown: [`GONE_GRACE`][crate::GONE_GRACE]
+/// (one second, the tighter) when the desktop has gone, and
+/// [`STOP_GRACE`][super::STOP_GRACE] for a signal. Channels do this in
+/// parallel, so the bound does not grow with their number.
+const CANCEL_CLOSE_GRACE: Duration = Duration::from_millis(500);
 
 /// How long ending andris's side of a cancelled channel's stream may
 /// take. Over TLS this write is the close-notify, so a client that gets
 /// it reports an orderly close rather than a truncated stream; a client
 /// that is gone, or whose socket will not drain, is not worth waiting
-/// for.
-const CLOSE_NOTIFY_TIMEOUT: Duration = Duration::from_millis(500);
+/// for. Within [`CANCEL_CLOSE_GRACE`].
+const CLOSE_NOTIFY_TIMEOUT: Duration = Duration::from_millis(300);
 
 /// The most client messages [`ChannelConn::wait_for_room`] holds for the
 /// handler while it waits for `ACK`s. A client that sends more than this
@@ -160,7 +162,9 @@ impl ChannelContext {
 }
 
 /// Run `handler` on `conn` until it returns or the session is
-/// cancelled, then drop the connection, closing the socket.
+/// cancelled. A cancelled handler is given [`CANCEL_CLOSE_GRACE`] to
+/// return on its own, and is then dropped, closing the socket. A
+/// session already cancelled on entry never polls the handler.
 ///
 /// A handler that returns ends its channel by itself, and the session
 /// notes it (see [`Session::note_closed`]). The first channel of the
@@ -205,9 +209,11 @@ where
     }
     let Some(result) = outcome else {
         match tokio::time::timeout(CANCEL_CLOSE_GRACE, handler).await {
-            Ok(_) => debug!(
+            Ok(result) => debug!(
                 session = session.id(),
-                channel, "session ended; the channel closed itself"
+                channel,
+                error = result.err().map(|e| format!("{e:#}")),
+                "session ended; the channel closed itself"
             ),
             Err(_) => debug!(
                 session = session.id(),
@@ -303,6 +309,11 @@ pub struct ChannelConn<O: ServerOpcode> {
     acks: u64,
     session: Arc<Session>,
     closed: bool,
+    /// Set when the session's cancellation closed the channel, and
+    /// cleared once the stream's shutdown has finished, failed or timed
+    /// out. `next_event` is cancel-safe, so a call dropped inside the
+    /// shutdown leaves it set for the next call to finish.
+    notify_owed: bool,
     ignored: HashSet<u16>,
     _opcode: PhantomData<O>,
 }
@@ -320,6 +331,7 @@ impl<O: ServerOpcode> ChannelConn<O> {
             acks: 0,
             session,
             closed: false,
+            notify_owed: false,
             ignored: HashSet::new(),
             _opcode: PhantomData,
         }
@@ -390,6 +402,20 @@ impl<O: ServerOpcode> ChannelConn<O> {
     /// What the client sends meanwhile is thrown away unparsed, so even a
     /// malformed message cannot make the close an error, and an error
     /// reading means only that the client has gone.
+    pub async fn close(&mut self) -> Result<()> {
+        self.stream
+            .shutdown()
+            .await
+            .with_context(|| format!("closing the {} channel", O::CHANNEL.name()))?;
+        let mut discard = [0u8; 4096];
+        loop {
+            match self.stream.read(&mut discard).await {
+                Ok(0) | Err(_) => return Ok(()),
+                Ok(_) => {}
+            }
+        }
+    }
+
     /// End andris's side of the stream and go, for a channel whose
     /// session has been cancelled. Unlike [`ChannelConn::close`] it does
     /// not wait for the client to close its side: andris is shutting the
@@ -402,7 +428,9 @@ impl<O: ServerOpcode> ChannelConn<O> {
     /// usual reason.
     async fn send_close_notify(&mut self) {
         let channel = O::CHANNEL.name();
-        match tokio::time::timeout(CLOSE_NOTIFY_TIMEOUT, self.stream.shutdown()).await {
+        let outcome = tokio::time::timeout(CLOSE_NOTIFY_TIMEOUT, self.stream.shutdown()).await;
+        self.notify_owed = false;
+        match outcome {
             Ok(Ok(())) => debug!(
                 session = self.session.id(),
                 channel, "the channel's stream was closed in an orderly way"
@@ -419,20 +447,6 @@ impl<O: ServerOpcode> ChannelConn<O> {
                 timeout = ?CLOSE_NOTIFY_TIMEOUT,
                 "closing the channel's stream in an orderly way timed out"
             ),
-        }
-    }
-
-    pub async fn close(&mut self) -> Result<()> {
-        self.stream
-            .shutdown()
-            .await
-            .with_context(|| format!("closing the {} channel", O::CHANNEL.name()))?;
-        let mut discard = [0u8; 4096];
-        loop {
-            match self.stream.read(&mut discard).await {
-                Ok(0) | Err(_) => return Ok(()),
-                Ok(_) => {}
-            }
         }
     }
 
@@ -495,6 +509,12 @@ impl<O: ServerOpcode> ChannelConn<O> {
     /// buffer and returning it.
     async fn next_event(&mut self) -> Result<Event> {
         if self.closed {
+            // A cancel-safe caller may have dropped the previous call
+            // part way through ending the stream; finish it, since the
+            // shutdown resumes where it stopped.
+            if self.notify_owed {
+                self.send_close_notify().await;
+            }
             return Ok(Event::Closed);
         }
         loop {
@@ -536,6 +556,7 @@ impl<O: ServerOpcode> ChannelConn<O> {
             };
             let Some(read) = read else {
                 self.closed = true;
+                self.notify_owed = true;
                 self.send_close_notify().await;
                 return Ok(Event::Closed);
             };
@@ -856,6 +877,30 @@ mod tests {
             shut_down.load(Ordering::SeqCst),
             "andris ended its side of the stream"
         );
+    }
+
+    /// A `recv` dropped part way through ending the stream, as a
+    /// `select!` whose timer arm won would drop it, must not leave the
+    /// stream unended: the next call finishes the shutdown.
+    #[tokio::test]
+    async fn a_dropped_recv_leaves_the_close_notify_to_the_next() {
+        let (mut conn, _client, session, shut_down) = pair_recording::<MainOpcode>();
+        session.cancel();
+        // The first poll of the shutdown is Pending, so one poll of recv
+        // is inside it when the future is dropped.
+        tokio::select! {
+            biased;
+            _ = conn.recv() => panic!("the shutdown finished on its first poll"),
+            () = std::future::ready(()) => {}
+        }
+        assert!(!shut_down.load(Ordering::SeqCst));
+
+        let message = tokio::time::timeout(WAIT, conn.recv())
+            .await
+            .expect("the next recv did not finish")
+            .unwrap();
+        assert!(message.is_none());
+        assert!(shut_down.load(Ordering::SeqCst), "the shutdown finished");
     }
 
     /// `drive` waits for a cancelled session's handler to return, so the

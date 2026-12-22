@@ -69,10 +69,6 @@
       "sha": "4d4131f0a3a4c5e48a346b73603c99c62cb82aed",
       "date": "2026-12-17"
     },
-    "ARCHITECTURE.md": {
-      "sha": "de46382dcb6315b96168a5d5a2711bfbf73e53a7",
-      "date": "2026-12-18"
-    },
     "Cargo.toml": {
       "sha": "79499d9ee2ecc38c1d84303a336b4ed817c7f568",
       "date": "2026-12-22"
@@ -88,10 +84,6 @@
     "PUSH-AUDIT.md": {
       "sha": "e46dcba726b12e6e0e65550e7237f57c64ac5651",
       "date": "2026-12-17"
-    },
-    "README.md": {
-      "sha": "c6617a5fef96c767b60a085856bef92e6ce51bca",
-      "date": "2026-12-22"
     },
     "SECURITY.md": {
       "sha": "a3a7f9487eb15c52a2efa7be175868e6637bdf79",
@@ -249,10 +241,6 @@
       "sha": "3586bfcc446ea02b2151f91bdaccc751d991bee6",
       "date": "2026-12-18"
     },
-    "andris/src/server/inputs.rs": {
-      "sha": "566624b9862bef73a7330dde07ecd25649061fed",
-      "date": "2026-12-15"
-    },
     "andris/src/server/keymap.rs": {
       "sha": "2d20ceb1ff43ca1a5a5d0774429231edc7dde275",
       "date": "2026-12-15"
@@ -373,10 +361,6 @@
       "sha": "0c86a5d384493dabf5d8803ccc934a2806937fac",
       "date": "2026-12-16"
     },
-    "andris/tests/multi_client.rs": {
-      "sha": "4e8a715bf80cecb2f4494015ac2ac7c4347c2d4d",
-      "date": "2026-12-16"
-    },
     "andris/tests/playback.rs": {
       "sha": "2757cc2b6e07a0850218c8a30fc098d8224f897b",
       "date": "2026-12-16"
@@ -417,10 +401,6 @@
       "sha": "f8f0fc471c875cacf99df925e531a600603efc4d",
       "date": "2026-12-18"
     },
-    "docs/index.md": {
-      "sha": "d2f82db04ea4e9c2faf0aa0f0fd552884b4dad50",
-      "date": "2026-12-16"
-    },
     "docs/own-session.md": {
       "sha": "3225d0a7d91cefd4fdf8c00bca6158a5243cae4a",
       "date": "2026-12-16"
@@ -433,20 +413,8 @@
       "sha": "74f7dd7755ed44630412687a76a7f52738681691",
       "date": "2026-12-18"
     },
-    "docs/reading-guide.md": {
-      "sha": "386c639bb8c3f56179515cf37d3da5ffd1d1e1ab",
-      "date": "2026-12-18"
-    },
     "docs/releasing.md": {
       "sha": "1ed356e41ce60869416cc706c620a18816444af9",
-      "date": "2026-12-16"
-    },
-    "docs/running.md": {
-      "sha": "06fc42e7c35451f7a8584a22965091fd519db151",
-      "date": "2026-12-18"
-    },
-    "docs/xrdp.md": {
-      "sha": "80123f50422f5bdd8ea301f2577f0dde1f4b49d6",
       "date": "2026-12-16"
     },
     "packaging/systemd/andris@.service": {

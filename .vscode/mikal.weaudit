@@ -157,10 +157,6 @@
       "author": "mikal"
     },
     {
-      "path": "andris/src/server/inputs.rs",
-      "author": "mikal"
-    },
-    {
       "path": "andris/src/server/keymap.rs",
       "author": "mikal"
     },
@@ -217,10 +213,6 @@
       "author": "mikal"
     },
     {
-      "path": "andris/tests/multi_client.rs",
-      "author": "mikal"
-    },
-    {
       "path": "andris/tests/playback.rs",
       "author": "mikal"
     },
@@ -233,19 +225,11 @@
       "author": "mikal"
     },
     {
-      "path": "docs/index.md",
-      "author": "mikal"
-    },
-    {
       "path": "docs/own-session.md",
       "author": "mikal"
     },
     {
       "path": "docs/releasing.md",
-      "author": "mikal"
-    },
-    {
-      "path": "docs/xrdp.md",
       "author": "mikal"
     },
     {
@@ -581,15 +565,7 @@
       "author": "mikal"
     },
     {
-      "path": "ARCHITECTURE.md",
-      "author": "mikal"
-    },
-    {
       "path": "docs/development.md",
-      "author": "mikal"
-    },
-    {
-      "path": "docs/reading-guide.md",
       "author": "mikal"
     },
     {
@@ -617,10 +593,6 @@
       "author": "mikal"
     },
     {
-      "path": "andris/src/server",
-      "author": "mikal"
-    },
-    {
       "path": "andris/tests/display.rs",
       "author": "mikal"
     },
@@ -637,10 +609,6 @@
       "author": "mikal"
     },
     {
-      "path": "andris/tests",
-      "author": "mikal"
-    },
-    {
       "path": "andris/Cargo.toml",
       "author": "mikal"
     },
@@ -653,10 +621,6 @@
       "author": "mikal"
     },
     {
-      "path": "docs/running.md",
-      "author": "mikal"
-    },
-    {
       "path": "scripts/desktop-cost.sh",
       "author": "mikal"
     },
@@ -666,10 +630,6 @@
     },
     {
       "path": "scripts",
-      "author": "mikal"
-    },
-    {
-      "path": "README.md",
       "author": "mikal"
     },
     {

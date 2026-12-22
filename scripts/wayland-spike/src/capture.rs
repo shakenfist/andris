@@ -1,0 +1,666 @@
+//! The PipeWire side: consume a screen-cast stream, read its damage
+//! metadata, and measure arrival, coarseness and soundness.
+
+use std::cell::RefCell;
+use std::os::fd::OwnedFd;
+use std::rc::Rc;
+use std::time::Duration;
+
+use anyhow::{Context, Result, anyhow, bail, ensure};
+use pipewire::context::ContextRc;
+use pipewire::main_loop::MainLoopRc;
+use pipewire::properties::properties;
+use pipewire::spa::buffer::meta::MetaVideoDamage;
+use pipewire::spa::buffer::{ChunkFlags, DataType};
+use pipewire::spa::param::ParamType;
+use pipewire::spa::param::format::{FormatProperties, MediaSubtype, MediaType};
+use pipewire::spa::param::format_utils::parse_format;
+use pipewire::spa::param::video::{VideoFormat, VideoInfoRaw};
+use pipewire::spa::pod::serialize::PodSerializer;
+use pipewire::spa::pod::{ChoiceValue, Object, Pod, Property, Value, object, property};
+use pipewire::spa::sys as spa_sys;
+use pipewire::spa::utils::{Choice, ChoiceEnum, ChoiceFlags, Direction, Fraction, Id, SpaTypes};
+use pipewire::stream::{StreamFlags, StreamRc, StreamState};
+
+use crate::geometry::{BufferLayout, Damage, Frame, FrameDiff, Rectangle, Size};
+
+/// How many damage rectangles to negotiate room for.
+///
+/// Mutter advertises `SPA_META_VideoDamage` as a choice range from its
+/// `NUM_DAMAGED_RECTS`, 32, down to 1, and collapses the array to a single
+/// whole-frame region when the negotiated slot count cannot hold the
+/// rectangles it has. A client that negotiates one slot therefore sees
+/// whole-frame damage from every source, including the virtual one, which is
+/// indistinguishable from the bug this measures. So ask for all 32, and report
+/// what was actually negotiated.
+pub const DAMAGE_SLOTS: u32 = 32;
+
+/// What to measure.
+#[derive(Clone, Copy, Debug)]
+pub struct CaptureRequest {
+    pub node_id: u32,
+    pub frames: usize,
+    pub damage_slots: u32,
+    pub timeout: Duration,
+}
+
+/// The format the stream settled on.
+#[derive(Clone, Copy, Debug)]
+pub struct Negotiated {
+    pub size: Size,
+    pub format: VideoFormat,
+    pub bytes_per_pixel: u32,
+    pub compared_bytes: u32,
+    pub max_framerate: Fraction,
+}
+
+impl Negotiated {
+    fn frame(&self) -> Frame {
+        Frame {
+            size: self.size,
+            bytes_per_pixel: self.bytes_per_pixel,
+            compared_bytes: self.compared_bytes,
+        }
+    }
+}
+
+/// Everything counted over the whole run.
+#[derive(Clone, Debug, Default)]
+pub struct Tally {
+    pub buffers_dequeued: u64,
+    pub buffers_measured: u64,
+    pub buffers_corrupted: u64,
+    pub buffers_without_data: u64,
+    pub buffers_unmappable: u64,
+    pub buffers_short: u64,
+    pub buffers_with_damage_metadata: u64,
+    pub damage_slots_negotiated: Option<u32>,
+    pub comparisons: u64,
+    pub diff: FrameDiff,
+    pub damage_union_area: u64,
+    pub damage_sum_area: u64,
+}
+
+/// One measured buffer.
+#[derive(Clone, Debug)]
+pub struct FrameRecord {
+    pub index: u64,
+    pub damage_metadata_present: bool,
+    pub reported_rectangles: usize,
+    pub damage_rectangles: usize,
+    pub damage_slots: Option<u32>,
+    pub damage_union_area: u64,
+    pub damage_sum_area: u64,
+    pub coarseness: f64,
+    pub rectangles: Vec<Rectangle>,
+    pub diff: Option<FrameDiff>,
+}
+
+/// What a run came to.
+pub struct CaptureOutcome {
+    pub negotiated: Option<Negotiated>,
+    pub tally: Tally,
+    pub frames: Vec<FrameRecord>,
+    pub stream_error: Option<String>,
+    pub timed_out: bool,
+    pub buffer_types: Vec<String>,
+    /// The state the stream was left in. A stream the compositor tore down
+    /// reads as unconnected, which with no error and a deadline that passed
+    /// says the session went away rather than that nothing changed.
+    pub final_state: String,
+}
+
+/// Mutable state the stream callbacks share.
+struct Measure {
+    request: CaptureRequest,
+    negotiated: Option<Negotiated>,
+    previous: Vec<u8>,
+    current: Vec<u8>,
+    have_previous: bool,
+    tally: Tally,
+    frames: Vec<FrameRecord>,
+    buffer_types: Vec<String>,
+    failure: Option<anyhow::Error>,
+    stream_error: Option<String>,
+    timed_out: bool,
+}
+
+impl Measure {
+    fn new(request: CaptureRequest) -> Self {
+        Self {
+            request,
+            negotiated: None,
+            previous: Vec::new(),
+            current: Vec::new(),
+            have_previous: false,
+            tally: Tally::default(),
+            frames: Vec::new(),
+            buffer_types: Vec::new(),
+            failure: None,
+            stream_error: None,
+            timed_out: false,
+        }
+    }
+
+    fn done(&self) -> bool {
+        self.failure.is_some()
+            || self.stream_error.is_some()
+            || self.tally.buffers_measured as usize >= self.request.frames
+    }
+
+    fn note_buffer_type(&mut self, data_type: DataType) {
+        let name = format!("{data_type:?}");
+        if !self.buffer_types.contains(&name) {
+            self.buffer_types.push(name);
+        }
+    }
+}
+
+/// Read `request.frames` buffers off the node the portal named, over the
+/// PipeWire socket it handed back.
+pub fn capture(pipewire_fd: OwnedFd, request: CaptureRequest) -> Result<CaptureOutcome> {
+    ensure!(
+        request.frames > 0,
+        "there is nothing to measure in 0 frames"
+    );
+    ensure!(
+        request.damage_slots > 0,
+        "a stream with no damage slots can report no damage"
+    );
+
+    pipewire::init();
+
+    let main_loop = MainLoopRc::new(None).context("creating a PipeWire main loop")?;
+    let context = ContextRc::new(&main_loop, None).context("creating a PipeWire context")?;
+    let core = context
+        .connect_fd_rc(pipewire_fd, None)
+        .context("connecting to the PipeWire socket the portal opened")?;
+    let stream = StreamRc::new(
+        core,
+        "wayland-spike",
+        properties! {
+            *pipewire::keys::MEDIA_TYPE => "Video",
+            *pipewire::keys::MEDIA_CATEGORY => "Capture",
+            *pipewire::keys::MEDIA_ROLE => "Screen",
+        },
+    )
+    .context("creating a PipeWire stream")?;
+
+    let measure = Rc::new(RefCell::new(Measure::new(request)));
+
+    let quit = main_loop.clone();
+    let state_measure = measure.clone();
+    let quit_on_param = main_loop.clone();
+    let param_measure = measure.clone();
+    let quit_on_process = main_loop.clone();
+    let process_measure = measure.clone();
+
+    let _listener = stream
+        .add_local_listener::<()>()
+        .state_changed(move |_stream, _, _old, new| {
+            if let StreamState::Error(error) = &new {
+                state_measure.borrow_mut().stream_error = Some(error.clone());
+                quit.quit();
+            }
+        })
+        .param_changed(move |stream, _, id, param| {
+            if let Err(error) = on_param_changed(stream, id, param, &param_measure, request) {
+                param_measure.borrow_mut().failure = Some(error);
+                quit_on_param.quit();
+            }
+        })
+        .process(move |stream, _| {
+            if let Err(error) = on_process(stream, &process_measure) {
+                process_measure.borrow_mut().failure = Some(error);
+            }
+            if process_measure.borrow().done() {
+                quit_on_process.quit();
+            }
+        })
+        .register()
+        .context("registering the PipeWire stream listener")?;
+
+    let format = enum_format_pod()?;
+    let format = Pod::from_bytes(&format).ok_or_else(|| anyhow!("built a malformed format pod"))?;
+    stream
+        .connect(
+            Direction::Input,
+            Some(request.node_id),
+            StreamFlags::AUTOCONNECT | StreamFlags::MAP_BUFFERS,
+            &mut [format],
+        )
+        .with_context(|| format!("connecting to PipeWire node {}", request.node_id))?;
+
+    // One deadline for the whole run: a session that shares a still desktop
+    // may legitimately send nothing, and that is a result rather than a hang.
+    let deadline_measure = measure.clone();
+    let deadline_quit = main_loop.clone();
+    let deadline = main_loop.loop_().add_timer(move |_| {
+        deadline_measure.borrow_mut().timed_out = true;
+        deadline_quit.quit();
+    });
+    deadline
+        .update_timer(Some(request.timeout), None)
+        .into_result()
+        .map_err(|error| anyhow!("arming the capture deadline: {error}"))?;
+
+    main_loop.run();
+    let final_state = format!("{:?}", stream.state());
+    let _ = stream.disconnect();
+
+    let mut state = measure.borrow_mut();
+    if let Some(failure) = state.failure.take() {
+        return Err(failure);
+    }
+    Ok(CaptureOutcome {
+        negotiated: state.negotiated,
+        tally: std::mem::take(&mut state.tally),
+        frames: std::mem::take(&mut state.frames),
+        stream_error: state.stream_error.take(),
+        timed_out: state.timed_out,
+        buffer_types: std::mem::take(&mut state.buffer_types),
+        final_state,
+    })
+}
+
+/// The formats the spike can read. All four are four bytes a pixel; the two
+/// whose fourth byte is padding rather than alpha have it excluded from the
+/// comparison, because a compositor need not define it.
+fn pixel_layout(format: VideoFormat) -> Option<(u32, u32)> {
+    match format {
+        VideoFormat::BGRx | VideoFormat::RGBx => Some((4, 3)),
+        VideoFormat::BGRA | VideoFormat::RGBA => Some((4, 4)),
+        _ => None,
+    }
+}
+
+/// What the stream asks the compositor for.
+fn enum_format_pod() -> Result<Vec<u8>> {
+    let object = object! {
+        SpaTypes::ObjectParamFormat,
+        ParamType::EnumFormat,
+        property!(FormatProperties::MediaType, Id, MediaType::Video),
+        property!(FormatProperties::MediaSubtype, Id, MediaSubtype::Raw),
+        property!(
+            FormatProperties::VideoFormat,
+            Choice,
+            Enum,
+            Id,
+            VideoFormat::BGRx,
+            VideoFormat::BGRx,
+            VideoFormat::RGBx,
+            VideoFormat::BGRA,
+            VideoFormat::RGBA,
+        ),
+        property!(
+            FormatProperties::VideoSize,
+            Choice,
+            Range,
+            Rectangle,
+            pipewire::spa::utils::Rectangle {
+                width: 1920,
+                height: 1080
+            },
+            pipewire::spa::utils::Rectangle {
+                width: 1,
+                height: 1
+            },
+            pipewire::spa::utils::Rectangle {
+                width: 16384,
+                height: 16384
+            }
+        ),
+        property!(
+            FormatProperties::VideoFramerate,
+            Choice,
+            Range,
+            Fraction,
+            Fraction { num: 60, denom: 1 },
+            Fraction { num: 0, denom: 1 },
+            Fraction {
+                num: 1000,
+                denom: 1
+            }
+        ),
+    };
+    serialize(&Value::Object(object))
+}
+
+/// Room for `slots` damage rectangles, asked for as a range so that a
+/// compositor offering fewer narrows the negotiation rather than failing it.
+fn damage_meta_pod(slots: u32) -> Result<Vec<u8>> {
+    let one = i32::try_from(std::mem::size_of::<spa_sys::spa_meta_region>())
+        .context("the size of a spa_meta_region does not fit in an i32")?;
+    let all = one
+        .checked_mul(i32::try_from(slots).context("the damage slot count does not fit in an i32")?)
+        .context("room for that many damage rectangles does not fit in an i32")?;
+    let object = Object {
+        type_: SpaTypes::ObjectParamMeta.as_raw(),
+        id: ParamType::Meta.as_raw(),
+        properties: vec![
+            Property::new(
+                spa_sys::SPA_PARAM_META_type,
+                Value::Id(Id(spa_sys::SPA_META_VideoDamage)),
+            ),
+            Property::new(
+                spa_sys::SPA_PARAM_META_size,
+                Value::Choice(ChoiceValue::Int(Choice(
+                    ChoiceFlags::empty(),
+                    ChoiceEnum::Range {
+                        default: all,
+                        min: one,
+                        max: all,
+                    },
+                ))),
+            ),
+        ],
+    };
+    serialize(&Value::Object(object))
+}
+
+fn header_meta_pod() -> Result<Vec<u8>> {
+    let size = i32::try_from(std::mem::size_of::<spa_sys::spa_meta_header>())
+        .context("the size of a spa_meta_header does not fit in an i32")?;
+    let object = Object {
+        type_: SpaTypes::ObjectParamMeta.as_raw(),
+        id: ParamType::Meta.as_raw(),
+        properties: vec![
+            Property::new(
+                spa_sys::SPA_PARAM_META_type,
+                Value::Id(Id(spa_sys::SPA_META_Header)),
+            ),
+            Property::new(spa_sys::SPA_PARAM_META_size, Value::Int(size)),
+        ],
+    };
+    serialize(&Value::Object(object))
+}
+
+/// Buffers the CPU can read. A DMA-BUF cannot be read without importing it
+/// into a GL context, so asking for memory-backed buffers turns what would be
+/// an unreadable buffer into a negotiation failure that says so.
+fn buffers_pod() -> Result<Vec<u8>> {
+    let memory = (1 << spa_sys::SPA_DATA_MemFd) | (1 << spa_sys::SPA_DATA_MemPtr);
+    let object = Object {
+        type_: SpaTypes::ObjectParamBuffers.as_raw(),
+        id: ParamType::Buffers.as_raw(),
+        properties: vec![
+            Property::new(
+                spa_sys::SPA_PARAM_BUFFERS_buffers,
+                Value::Choice(ChoiceValue::Int(Choice(
+                    ChoiceFlags::empty(),
+                    ChoiceEnum::Range {
+                        default: 4,
+                        min: 2,
+                        max: 16,
+                    },
+                ))),
+            ),
+            Property::new(
+                spa_sys::SPA_PARAM_BUFFERS_dataType,
+                Value::Choice(ChoiceValue::Int(Choice(
+                    ChoiceFlags::empty(),
+                    ChoiceEnum::Flags {
+                        default: memory,
+                        flags: vec![memory],
+                    },
+                ))),
+            ),
+        ],
+    };
+    serialize(&Value::Object(object))
+}
+
+fn serialize(value: &Value) -> Result<Vec<u8>> {
+    let (cursor, _) = PodSerializer::serialize(std::io::Cursor::new(Vec::new()), value)
+        .map_err(|error| anyhow!("serialising a pod: {error}"))?;
+    Ok(cursor.into_inner())
+}
+
+/// Reply to the format the compositor chose with the buffers and metadata the
+/// measurement needs.
+fn on_param_changed(
+    stream: &pipewire::stream::Stream,
+    id: u32,
+    param: Option<&Pod>,
+    measure: &Rc<RefCell<Measure>>,
+    request: CaptureRequest,
+) -> Result<()> {
+    let Some(param) = param else {
+        return Ok(());
+    };
+    if id != ParamType::Format.as_raw() {
+        return Ok(());
+    }
+    let (media_type, media_subtype) = parse_format(param).context("parsing the chosen format")?;
+    if media_type != MediaType::Video || media_subtype != MediaSubtype::Raw {
+        bail!("the compositor chose {media_type:?}/{media_subtype:?}, which is not raw video");
+    }
+
+    let mut info = VideoInfoRaw::new();
+    info.parse(param)
+        .map_err(|error| anyhow!("parsing the chosen raw video format: {error}"))?;
+    let format = info.format();
+    let (bytes_per_pixel, compared_bytes) = pixel_layout(format).ok_or_else(|| {
+        anyhow!("the compositor chose {format:?}, which the spike cannot read pixel by pixel")
+    })?;
+    let size = Size::new(info.size().width, info.size().height);
+    ensure!(
+        size.width > 0 && size.height > 0,
+        "the compositor chose a {}x{} stream",
+        size.width,
+        size.height
+    );
+
+    let negotiated = Negotiated {
+        size,
+        format,
+        bytes_per_pixel,
+        compared_bytes,
+        max_framerate: info.max_framerate(),
+    };
+    {
+        let mut measure = measure.borrow_mut();
+        let bytes = negotiated.frame().byte_len();
+        measure.previous = vec![0; bytes];
+        measure.current = vec![0; bytes];
+        measure.have_previous = false;
+        measure.negotiated = Some(negotiated);
+    }
+
+    let buffers = buffers_pod()?;
+    let header = header_meta_pod()?;
+    let damage = damage_meta_pod(request.damage_slots)?;
+    let mut params = [
+        Pod::from_bytes(&buffers).ok_or_else(|| anyhow!("built a malformed buffers pod"))?,
+        Pod::from_bytes(&header).ok_or_else(|| anyhow!("built a malformed header meta pod"))?,
+        Pod::from_bytes(&damage).ok_or_else(|| anyhow!("built a malformed damage meta pod"))?,
+    ];
+    stream
+        .update_params(&mut params)
+        .context("asking the stream for buffers and damage metadata")?;
+    Ok(())
+}
+
+/// Measure one buffer.
+fn on_process(stream: &pipewire::stream::Stream, measure: &Rc<RefCell<Measure>>) -> Result<()> {
+    let Some(mut buffer) = stream.dequeue_buffer() else {
+        return Ok(());
+    };
+    let mut state = measure.borrow_mut();
+    let state = &mut *state;
+    state.tally.buffers_dequeued += 1;
+    let Some(negotiated) = state.negotiated else {
+        bail!("a buffer arrived before the stream had a format");
+    };
+
+    // The damage array first, while the buffer is only borrowed. The iterator
+    // stops at the first entry with a zero side, which is SPA's end marker;
+    // Mutter writes the rectangles it has and leaves whatever an earlier frame
+    // put in the slots behind them, so this can over-report. That inflates the
+    // coarseness ratio but cannot conceal a changed region.
+    let mut rectangles = Vec::new();
+    let mut slots = None;
+    let damage_present = match buffer.find_meta::<MetaVideoDamage>() {
+        Some(damage) => {
+            let region =
+                u32::try_from(std::mem::size_of::<spa_sys::spa_meta_region>()).unwrap_or(u32::MAX);
+            slots = Some(damage.as_raw().size / region.max(1));
+            for reported in damage.iter() {
+                let position = reported.position();
+                let size = reported.size();
+                rectangles.push(Rectangle::new(
+                    i64::from(position.x),
+                    i64::from(position.y),
+                    i64::from(size.width),
+                    i64::from(size.height),
+                ));
+            }
+            true
+        }
+        None => false,
+    };
+
+    let datas = buffer.datas_mut();
+    let Some(data) = datas.first_mut() else {
+        state.tally.buffers_without_data += 1;
+        return Ok(());
+    };
+    let data_type = data.type_();
+    let chunk = data.chunk();
+    let (chunk_size, chunk_offset, chunk_stride, chunk_flags) =
+        (chunk.size(), chunk.offset(), chunk.stride(), chunk.flags());
+
+    // A cursor-only frame carries no pixels: Mutter sets the chunk size to 0
+    // and flags it corrupted, and leaves the damage array holding whatever the
+    // previous frame on this buffer wrote. Measuring it would attribute a
+    // stale damage array to a frame that changed nothing.
+    if chunk_flags.contains(ChunkFlags::CORRUPTED) || chunk_size == 0 {
+        state.tally.buffers_corrupted += 1;
+        return Ok(());
+    }
+    if data_type == DataType::DmaBuf {
+        state.note_buffer_type(data_type);
+        state.tally.buffers_unmappable += 1;
+        bail!(
+            "the compositor sent a DMA-BUF buffer, which cannot be read without a GL context. \
+             The stream asked for memory-backed buffers, so this should not have been negotiated."
+        );
+    }
+    let stride = usize::try_from(chunk_stride)
+        .map_err(|_| anyhow!("the buffer reports a stride of {chunk_stride} bytes"))?;
+
+    // The chunk says how many bytes of the mapping the producer actually
+    // wrote. A chunk too short for the negotiated frame would leave the tail
+    // of the framebuffer holding whatever was there before, and a difference
+    // in bytes nobody wrote reads as a changed tile -- which is the direction
+    // that invents a soundness failure rather than hiding one.
+    let row_bytes = negotiated.size.width as usize * negotiated.bytes_per_pixel as usize;
+    let frame_bytes = stride
+        .saturating_mul(negotiated.size.height.saturating_sub(1) as usize)
+        .saturating_add(row_bytes);
+    if (chunk_size as usize) < frame_bytes {
+        state.tally.buffers_short += 1;
+        return Ok(());
+    }
+    let Some(pixels) = data.data() else {
+        state.note_buffer_type(data_type);
+        state.tally.buffers_unmappable += 1;
+        bail!("a {data_type:?} buffer arrived with no mapped memory");
+    };
+    let layout = BufferLayout {
+        offset: usize::try_from(chunk_offset).unwrap_or(usize::MAX),
+        stride,
+        size: negotiated.size,
+        bytes_per_pixel: negotiated.bytes_per_pixel,
+    };
+    crate::geometry::copy_rows(pixels, layout, &mut state.current)
+        .context("copying a frame out of its PipeWire buffer")?;
+    state.note_buffer_type(data_type);
+
+    if damage_present {
+        state.tally.buffers_with_damage_metadata += 1;
+    }
+    if slots.is_some() && state.tally.damage_slots_negotiated.is_none() {
+        state.tally.damage_slots_negotiated = slots;
+    }
+
+    // A buffer that carried no damage metadata can only be read as "the
+    // compositor reported nothing, so assume everything changed". Counted in
+    // arrival separately, so the two are never confused.
+    let damage = if damage_present {
+        Damage::reported(negotiated.size, &rectangles)
+    } else {
+        Damage::whole_frame(negotiated.size)
+    };
+    let union_area = damage.union_area();
+    let sum_area = damage.sum_area();
+    let screen_area = negotiated.size.area().max(1);
+
+    let diff = if state.have_previous {
+        Some(
+            crate::geometry::compare(&state.previous, &state.current, negotiated.frame(), &damage)
+                .context("comparing a frame against its predecessor")?,
+        )
+    } else {
+        None
+    };
+
+    let index = state.tally.buffers_measured;
+    state.frames.push(FrameRecord {
+        index,
+        damage_metadata_present: damage_present,
+        reported_rectangles: rectangles.len(),
+        damage_rectangles: damage.rectangles().len(),
+        damage_slots: slots,
+        damage_union_area: union_area,
+        damage_sum_area: sum_area,
+        coarseness: union_area as f64 / screen_area as f64,
+        rectangles: damage.rectangles().to_vec(),
+        diff,
+    });
+    state.tally.buffers_measured += 1;
+    state.tally.damage_union_area += union_area;
+    state.tally.damage_sum_area += sum_area;
+    if let Some(diff) = diff {
+        state.tally.comparisons += 1;
+        state.tally.diff.changed_tiles += diff.changed_tiles;
+        state.tally.diff.changed_tiles_outside_damage += diff.changed_tiles_outside_damage;
+        state.tally.diff.changed_tiles_partly_covered += diff.changed_tiles_partly_covered;
+        state.tally.diff.changed_pixels += diff.changed_pixels;
+        state.tally.diff.changed_pixels_outside_damage += diff.changed_pixels_outside_damage;
+    }
+
+    std::mem::swap(&mut state.previous, &mut state.current);
+    state.have_previous = true;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_pod_the_stream_sends_is_well_formed() {
+        for (what, bytes) in [
+            ("format", enum_format_pod().expect("a format pod")),
+            ("buffers", buffers_pod().expect("a buffers pod")),
+            ("header meta", header_meta_pod().expect("a header meta pod")),
+            (
+                "damage meta",
+                damage_meta_pod(DAMAGE_SLOTS).expect("a damage meta pod"),
+            ),
+        ] {
+            assert!(Pod::from_bytes(&bytes).is_some(), "{what} pod is malformed");
+        }
+    }
+
+    #[test]
+    fn the_formats_the_spike_accepts_are_four_bytes_a_pixel() {
+        assert_eq!(pixel_layout(VideoFormat::BGRx), Some((4, 3)));
+        assert_eq!(pixel_layout(VideoFormat::RGBx), Some((4, 3)));
+        assert_eq!(pixel_layout(VideoFormat::BGRA), Some((4, 4)));
+        assert_eq!(pixel_layout(VideoFormat::RGBA), Some((4, 4)));
+        assert_eq!(pixel_layout(VideoFormat::RGB), None);
+        assert_eq!(pixel_layout(VideoFormat::NV12), None);
+    }
+}

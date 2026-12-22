@@ -5,8 +5,9 @@
 //! - [`DisplayGeometry`] reports the size of the desktop;
 //! - [`ScreenSource`] reports where the desktop changed, as damage, and
 //!   captures parts of it, or all of it, as BGRX;
-//! - [`InputSink`] injects keys, pointer motion and buttons, and reads
-//!   the lock-key state;
+//! - [`InputSink`] injects keys, pointer motion and buttons, reads
+//!   the lock-key state, and reads the input methods the desktop
+//!   advertises;
 //! - [`CursorSource`] yields the cursor shape as it changes;
 //! - [`DisplayControl`] asks the desktop to change its size;
 //! - [`Clipboard`] follows the text on the desktop's clipboard, and puts
@@ -439,6 +440,38 @@ pub struct LockState {
     pub scroll: bool,
 }
 
+/// An input method the desktop advertises, and whether anything still
+/// owns it.
+///
+/// A desktop's applications hand each key to its input method before
+/// acting on it, so one that has died takes every key andris injects
+/// and drops it, while the picture, the pointer and the window manager
+/// all keep working. A desktop advertises its method where it outlives
+/// the process that registered it, so the advertisement alone says
+/// nothing; whether something still owns its selection is how a method
+/// that has died is told from one that is there. A method that is alive
+/// but wedged still owns its selection, and is not detected.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InputMethod {
+    /// What the desktop advertises it as, such as `@server=ibus`.
+    pub name: String,
+    /// Whether anything owns its selection.
+    pub running: bool,
+}
+
+/// The advertised input methods that have died, named for the log.
+///
+/// A desktop that advertises none at all is not a fault: its
+/// applications take keys directly. Only a method that is advertised
+/// and answered by nothing is broken.
+pub fn dead_input_methods(methods: &[InputMethod]) -> Vec<&str> {
+    methods
+        .iter()
+        .filter(|method| !method.running)
+        .map(|method| method.name.as_str())
+        .collect()
+}
+
 /// A cursor image with its hot spot. Each pixel is a 32-bit ARGB word,
 /// alpha in the top byte, rows top to bottom with no padding, as XFixes
 /// reports a cursor.
@@ -637,6 +670,16 @@ pub trait InputSink: Send + Sync {
     /// The desktop's current lock state, read after every event already
     /// queued has been applied. May block.
     fn lock_state(&self) -> Result<LockState>;
+
+    /// The input methods the desktop advertises, with whether each is
+    /// still answering; see [`InputMethod`]. May block.
+    ///
+    /// Empty by default, for a platform that has no such notion: a
+    /// guest andris reaches through qemu runs its own input method, if
+    /// it has one, where andris cannot see it.
+    fn input_methods(&self) -> Result<Vec<InputMethod>> {
+        Ok(Vec::new())
+    }
 
     /// Make the desktop's lock state `wanted`, by pressing and releasing
     /// each lock key whose state differs. May block, because it reads
@@ -881,6 +924,37 @@ pub struct Platform {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The three answers the inputs channel acts on: a desktop with no
+    /// input method at all is healthy, one whose method answers is
+    /// healthy, and only an advertised method nothing answers for is
+    /// named. The X11 reader turns an absent `XIM_SERVERS` into the
+    /// first of these, so "advertises none" is the common case here.
+    #[test]
+    fn only_an_advertised_input_method_nobody_answers_for_is_named() {
+        let method = |name: &str, running| InputMethod {
+            name: name.to_string(),
+            running,
+        };
+        assert!(
+            dead_input_methods(&[]).is_empty(),
+            "a desktop that advertises no input method takes keys directly"
+        );
+        assert!(
+            dead_input_methods(&[method("@server=ibus", true)]).is_empty(),
+            "an input method that answers is not worth a word"
+        );
+        assert_eq!(
+            dead_input_methods(&[method("@server=ibus", false)]),
+            ["@server=ibus"],
+            "an advertised method nobody answers for is named, so the log says which"
+        );
+        assert_eq!(
+            dead_input_methods(&[method("@server=fcitx", false), method("@server=ibus", true)]),
+            ["@server=fcitx"],
+            "the dead ones only, since a desktop may advertise more than one"
+        );
+    }
 
     #[test]
     fn text_hash_follows_one_text_within_a_run() {

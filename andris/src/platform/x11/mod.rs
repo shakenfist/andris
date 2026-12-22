@@ -118,8 +118,8 @@ use x11rb::x11_utils::X11Error;
 use super::{
     Capture, Clipboard, ClipboardReceiver, CursorReceiver, CursorSource, DamageHub,
     DamageSubscription, DisplayControl, DisplayGeometry, Gone, GoneSender, GoneSignal,
-    INPUT_QUEUE_LIMIT, InputEvent, InputSink, LockState, Platform, RELEASE_RESERVE, Rectangle,
-    Resize, ScreenSource, Size,
+    INPUT_QUEUE_LIMIT, InputEvent, InputMethod, InputSink, LockState, Platform, RELEASE_RESERVE,
+    Rectangle, Resize, ScreenSource, Size,
 };
 use capture::{CaptureRequest, Capturer, serve_capture};
 use checks::ServerFacts;
@@ -494,6 +494,15 @@ impl InputSink for X11Platform {
             "input",
             "lock state",
             InputRequest::LockState,
+        )
+    }
+
+    fn input_methods(&self) -> Result<Vec<InputMethod>> {
+        round_trip(
+            &self.input.requests,
+            "input",
+            "input methods",
+            InputRequest::InputMethods,
         )
     }
 }

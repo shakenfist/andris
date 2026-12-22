@@ -14,4 +14,4 @@
 1518 andris/src/platform/x11/clipboard.rs
 2284 andris/src/server/agent.rs
 1681 andris/src/server/updates/stream.rs
-1646 andris/tests/x11.rs
+1771 andris/tests/x11.rs

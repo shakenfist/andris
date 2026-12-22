@@ -72,7 +72,9 @@ use super::channel::{ChannelConn, ChannelContext};
 use super::keymap::{KeyDecoder, KeyStroke};
 use super::opcodes::InputsOpcode;
 use super::session::MouseMode;
-use crate::platform::{self, Button, EvdevCode, InputEvent, InputSink, LockState, Size};
+use crate::platform::{
+    self, Button, EvdevCode, InputEvent, InputSink, LockState, Size, dead_input_methods,
+};
 
 /// How many motion and position messages each `MOUSE_MOTION_ACK`
 /// answers, as spice-server and ryll agree.
@@ -88,6 +90,10 @@ pub async fn run(ctx: ChannelContext, mut conn: ChannelConn<InputsOpcode>) -> Re
         .await
         .context("reading the lock state")?;
     let size = read_size(&ctx).await?;
+    // Before the client is told the channel is ready, so that a client
+    // which types the moment it is told cannot have its first keys
+    // swallowed with nothing in the log to say why.
+    warn_of_dead_input_methods(&sink, ctx.session.id()).await;
     conn.send_msg(
         InputsOpcode::Init,
         &InputsInit {
@@ -129,6 +135,40 @@ pub async fn run(ctx: ChannelContext, mut conn: ChannelConn<InputsOpcode>) -> Re
     drop(inputs);
     while conn.recv().await?.is_some() {}
     Ok(())
+}
+
+/// Warn, once per inputs channel, for each input method the desktop
+/// advertises that nothing owns.
+///
+/// Such a desktop drops every key andris injects, and nothing else on
+/// it says so: the picture, the pointer and the window manager all go
+/// on working, so the session looks healthy from both ends. Andris
+/// cannot fix it, and does not try; it reports it, as it reports an X
+/// server stalled by somebody else's grab. A desktop that fails the
+/// read is left alone rather than refused: nothing here is worth
+/// failing a client's input over.
+async fn warn_of_dead_input_methods(sink: &Arc<dyn InputSink>, session: u32) {
+    let methods = match blocking(sink, |sink| sink.input_methods()).await {
+        Ok(methods) => methods,
+        Err(e) => {
+            debug!(
+                session,
+                error = format!("{e:#}"),
+                "could not read the desktop's input methods"
+            );
+            return;
+        }
+    };
+    for name in dead_input_methods(&methods) {
+        warn!(
+            session,
+            input_method = name,
+            "the desktop advertises an input method that nothing owns, so its \
+             applications hand it every key andris injects and drop them: the desktop takes no \
+             typing, though the picture and the pointer still work. Restart the desktop's input \
+             method (for ibus: `ibus-daemon --replace`)"
+        );
+    }
 }
 
 /// Run `f` with the sink on the blocking pool.

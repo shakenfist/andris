@@ -44,7 +44,7 @@ use andris::platform::x11::{CaptureMethod, X11Options, X11Platform};
 use andris::platform::{
     Button, Capture, Clipboard, ClipboardLease, ClipboardReceiver, CursorSource,
     DamageSubscription, DisplayControl, DisplayGeometry, EvdevCode, Frame, InputEvent, InputSink,
-    LockState, Rectangle, Region, Resize, ScreenSource, Size, TILE, is_gone,
+    LockState, Rectangle, Region, Resize, ScreenSource, Size, TILE, dead_input_methods, is_gone,
 };
 use x11rb::connection::Connection;
 use x11rb::protocol::Event;
@@ -1345,6 +1345,42 @@ fn rig(display: &str) -> (Arc<X11Platform>, RustConnection, Window) {
     (platform, conn, root)
 }
 
+/// Restores the root window's `XIM_SERVERS` and destroys the owner window on drop.
+struct RestoreXimServers<'a> {
+    conn: &'a RustConnection,
+    root: Window,
+    servers: xproto::Atom,
+    before: Vec<u32>,
+    owner: Window,
+}
+
+impl Drop for RestoreXimServers<'_> {
+    fn drop(&mut self) {
+        if self.before.is_empty() {
+            let _ = self.conn.delete_property(self.root, self.servers);
+        } else {
+            let _ = self.conn.change_property32(
+                xproto::PropMode::REPLACE,
+                self.root,
+                self.servers,
+                AtomEnum::ATOM,
+                &self.before,
+            );
+        }
+        let _ = self.conn.destroy_window(self.owner);
+        let _ = self.conn.sync();
+    }
+}
+
+/// The atom named `name`, interned on `conn`.
+fn atom(conn: &RustConnection, name: &str) -> xproto::Atom {
+    conn.intern_atom(false, name.as_bytes())
+        .unwrap()
+        .reply()
+        .unwrap()
+        .atom
+}
+
 /// Releases a key or button the test pressed, however the test ends, so
 /// that a failure does not leave the display holding it down and spoil
 /// every test that runs after.
@@ -1542,6 +1578,95 @@ async fn xkb_reports_the_lock_state_andris_sets() {
         "caps lock to go back",
         || platform.lock_state().unwrap(),
         |now| now.caps == was.caps,
+    );
+}
+
+/// The input-method check against a real X server: andris reads the
+/// root window's `XIM_SERVERS` and calls a method running only while
+/// something owns its selection.
+///
+/// An X input method registers itself exactly this way. The property
+/// outlives whatever registered it, which is the whole trap: this test
+/// drops the ownership while leaving the advertisement standing, the
+/// state a desktop is in when it takes no typing.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_advertised_input_method_is_reported_once_its_owner_goes() {
+    let Some(display) = display() else {
+        return;
+    };
+    let _turn = DISPLAY_TURN.lock().await;
+    let (platform, conn, root) = rig(&display);
+    let servers = atom(&conn, "XIM_SERVERS");
+    let method = atom(&conn, "@server=andris-test");
+
+    // What the display advertised before, to put back at the end.
+    let before: Vec<u32> = conn
+        .get_property(false, root, servers, AtomEnum::ATOM, 0, 32)
+        .unwrap()
+        .reply()
+        .unwrap()
+        .value32()
+        .map(Iterator::collect)
+        .unwrap_or_default();
+
+    // A window to own the selection with, as an input method's own
+    // process owns it.
+    let owner = conn.generate_id().unwrap();
+    // Puts the display back as it was found, however the test ends.
+    let _restore = RestoreXimServers {
+        conn: &conn,
+        root,
+        servers,
+        before,
+        owner,
+    };
+    conn.create_window(
+        x11rb::COPY_DEPTH_FROM_PARENT,
+        owner,
+        root,
+        0,
+        0,
+        1,
+        1,
+        0,
+        WindowClass::INPUT_ONLY,
+        x11rb::COPY_FROM_PARENT,
+        &CreateWindowAux::new(),
+    )
+    .unwrap();
+    conn.set_selection_owner(owner, method, x11rb::CURRENT_TIME)
+        .unwrap();
+    conn.change_property32(
+        xproto::PropMode::REPLACE,
+        root,
+        servers,
+        AtomEnum::ATOM,
+        &[method],
+    )
+    .unwrap();
+    conn.sync().unwrap();
+
+    let advertised = platform.input_methods().unwrap();
+    let found = advertised
+        .iter()
+        .find(|found| found.name == "@server=andris-test")
+        .expect("andris reads the input method the display advertises");
+    assert!(found.running, "its selection has an owner");
+    assert!(
+        dead_input_methods(&advertised).is_empty(),
+        "an input method that answers is not worth a word"
+    );
+
+    // The method's process goes, leaving its advertisement behind.
+    conn.set_selection_owner(x11rb::NONE, method, x11rb::CURRENT_TIME)
+        .unwrap();
+    conn.sync().unwrap();
+
+    let orphaned = platform.input_methods().unwrap();
+    assert_eq!(
+        dead_input_methods(&orphaned),
+        ["@server=andris-test"],
+        "advertised, owned by nobody: the desktop takes no typing and andris says so"
     );
 }
 

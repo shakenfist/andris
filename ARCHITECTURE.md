@@ -142,6 +142,11 @@ XKB `GetNames` at startup), and sends the press or release to the
 server with XTEST. Using names rather than numbers is what makes keys
 land correctly whichever keycode set the server was configured with.
 
+A key that reaches the server can still be dropped by the desktop's
+input method, so as the inputs channel opens it reads the methods the
+desktop advertises and warns about any that nothing owns; see
+[running.md](docs/running.md).
+
 When the platform reports the desktop gone, as the X11 platform does
 when its connection to the X server drops, the process closes its
 clients and exits with a non-zero status, so a supervisor can restart

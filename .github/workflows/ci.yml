@@ -56,6 +56,7 @@ jobs:
   # exclusion list below always counts as code.
   check_paths:
     name: "Check paths"
+    # audit-ok: fork-guards -- reads the changed-file list from the API; no checkout on pull_request
     runs-on: [self-hosted, static]
     timeout-minutes: 10
     # Job-level permissions replace the top-level block rather than
@@ -71,7 +72,7 @@ jobs:
       # checkout there; on pull_request it asks the API and never
       # reads the tree (its README, "Supported workflows"). Skipping
       # the checkout on pull_request keeps a fork's content off the
-      # static runner, which is why this job carries no fork guard.
+      # static runner.
       # On merge_group the queue's content is checked out but never
       # executed here, and the token is not left in the shared
       # runner's .git config.
@@ -117,18 +118,10 @@ jobs:
   # jobs whose `if:` excludes merge_group out of scope for exactly this
   # reason.
   #
-  # None of them runs for a pull request from a fork either. Each checks
-  # out the pull request's own code and executes it -- its build scripts
-  # and tests, and the hooks its .pre-commit-config.yaml names -- on a
-  # self-hosted vm runner holding the key that reaches every node in the
-  # CI mesh, and opening a fork pull request needs no permission at all.
-  # GitHub's approval prompt is no substitute: on a public repository it
-  # covers only first-time contributors. A skipped job satisfies "Can
-  # enqueue", so the guard wedges nothing, but a fork pull request
-  # arrives untested: push its branch to this repository to test it.
-  # The guard keeps out outsiders, not someone with write access, who
-  # can edit it on their own branch; branch protection covers that.
-  # This mirrors shakenfist/actions' docs/ci.md and pr-auto-review.yml.
+  # None of them runs for a pull request from a fork either: each
+  # executes the head's code on a runner holding the CI mesh key, and
+  # a skipped job satisfies "Can enqueue". The reasoning is in
+  # docs/development.md#fork-pull-requests.
 
   # Every pre-commit hook, so CI and a developer's commit run the same
   # checks and cannot drift apart. That includes the rust-check hook,
@@ -521,6 +514,7 @@ jobs:
     # authenticates with github.token under the permissions: block
     # below, so inheriting would only hand every secret this repository
     # holds to a workflow in another repository.
+    # audit-ok: fork-guards -- all four needs: skip for a fork, which skips this job
     needs:
       - lint
       - build-test
@@ -550,6 +544,7 @@ jobs:
 
   can_see_status:
     name: "Can see status"
+    # audit-ok: fork-guards -- runs `true` and checks out no tree
     runs-on: [self-hosted, static]
     # Runs "true", so five minutes is generous even on a busy runner.
     timeout-minutes: 5
@@ -568,8 +563,10 @@ jobs:
     if: always() && github.event_name != 'merge_group'
     permissions:
       actions: read
+    # audit-ok: fork-guards -- a jq expression over needs; checks out no tree
     runs-on: [self-hosted, static]
-    # A jq expression over the needs context.
+    # A jq expression over the needs context. Guarding the gate a fork
+    # pull request is judged by would wedge the merge, not protect it.
     timeout-minutes: 5
     steps:
       - env:

@@ -1,8 +1,10 @@
 # CodeQL analysis.
 #
 # Template source: shakenfist/development/templates/codeql/. Copy this
-# file verbatim; it has no per-repository parameters. It names both
-# main and develop so the same bytes serve either default branch. A
+# file verbatim, except the `audit-ok: fork-guards` comment on
+# `check_paths`, which a re-sync must re-apply (see
+# docs/development.md#fork-pull-requests). It names both main and
+# develop so the same bytes serve either default branch. A
 # repository that pins `languages` (kerbside, where autobuild fails on
 # its C file) or runs a language matrix (actions) keeps a documented
 # per-repository copy instead; see the template's README.
@@ -46,6 +48,7 @@ jobs:
   # output falls back to code_changed=true, so both always analyze.
   check_paths:
     name: "Check paths"
+    # audit-ok: fork-guards -- reads the changed-file list from the API; no checkout
     runs-on: [self-hosted, static]
     timeout-minutes: 10
     permissions:

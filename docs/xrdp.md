@@ -298,10 +298,14 @@ visible to the other. This is what to expect.
   restart for this.
 - **Lock keys follow whoever synchronised last.** Each client sets the
   desktop's Caps Lock, Num Lock and Scroll Lock to match its own when
-  it synchronises. FreeRDP does so whenever its window takes the
-  focus. Ryll does so when it connects, and sends Num Lock on and Caps
-  Lock off. A lock set from one client therefore holds until the other
-  synchronises.
+  it synchronises, and only a lock that differs is toggled. FreeRDP
+  does so whenever its window takes the focus. Ryll does so when it
+  connects and again whenever its window takes the focus, sending its
+  host keyboard's locks as they stand then. A lock set from one client
+  therefore holds until the other synchronises, so moving the focus
+  from one client's window to the other's hands the locks over. The
+  same rule governs two SPICE clients sharing the desktop (see
+  [several-clients.md](several-clients.md#lock-keys)).
 - **A resize reaches SPICE as a new surface.** When the RDP client
   resizes the session, or reconnects with another size, the X server
   changes size and andris tells the SPICE client about a new surface of

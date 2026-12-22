@@ -85,6 +85,7 @@ repos:
         name: check yaml (syntax only, for compose's tags)
         files: ^scripts/kerbside-lane/compose\.override\.yml$
         args: ['--unsafe']
+      - id: check-json
       - id: check-merge-conflict
 
   - repo: https://github.com/shellcheck-py/shellcheck-py

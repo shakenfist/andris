@@ -773,6 +773,10 @@ checks the head out but reads it as data, running a scanner installed
 from the distribution. Each of those carries an
 `audit-ok: fork-guards` comment on its `runs-on:` holding that
 argument, so dropping one is a decision rather than an omission.
+`Automated reviewer` is guarded by dependency instead: all four of its
+`needs` jobs skip for a fork, a skipped dependency skips a job that has
+no `always()`, and the shared reviewer workflow restricts forks too.
+It carries the same comment.
 
 The guards keep out contributors without write access, not a
 colleague who has it -- they can edit a workflow on their own branch,

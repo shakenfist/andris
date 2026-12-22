@@ -969,8 +969,8 @@ cannot.
 ### The spice-server references against October's figures
 
 Neither reference display runs andris, so these fourteen figures are a
-control on the rig and the host rather than a measurement of anything
-this plan changed.
+control on the rig and the host rather than a measurement of the byte
+budget or the heat counting.
 
 | Cell | `off` Oct / now | `all` Oct / now |
 |---|---|---|

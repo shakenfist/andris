@@ -56,7 +56,7 @@ jobs:
   # exclusion list below always counts as code.
   check_paths:
     name: "Check paths"
-    # audit-ok: fork-guards -- on pull_request this job reads the changed-file list from the API and checks out no tree, so a fork's content never reaches the runner; see the checkout's own comment below
+    # audit-ok: fork-guards -- on pull_request this job reads the changed-file list from the API and checks out no tree, so a fork's content never reaches the runner
     runs-on: [self-hosted, static]
     timeout-minutes: 10
     # Job-level permissions replace the top-level block rather than
@@ -72,7 +72,8 @@ jobs:
       # checkout there; on pull_request it asks the API and never
       # reads the tree (its README, "Supported workflows"). Skipping
       # the checkout on pull_request keeps a fork's content off the
-      # static runner, which is why this job carries no fork guard.
+      # static runner, so this job needs no fork guard and carries the
+      # audit-ok exemption above instead.
       # On merge_group the queue's content is checked out but never
       # executed here, and the token is not left in the shared
       # runner's .git config.
@@ -118,18 +119,10 @@ jobs:
   # jobs whose `if:` excludes merge_group out of scope for exactly this
   # reason.
   #
-  # None of them runs for a pull request from a fork either. Each checks
-  # out the pull request's own code and executes it -- its build scripts
-  # and tests, and the hooks its .pre-commit-config.yaml names -- on a
-  # self-hosted vm runner holding the key that reaches every node in the
-  # CI mesh, and opening a fork pull request needs no permission at all.
-  # GitHub's approval prompt is no substitute: on a public repository it
-  # covers only first-time contributors. A skipped job satisfies "Can
-  # enqueue", so the guard wedges nothing, but a fork pull request
-  # arrives untested: push its branch to this repository to test it.
-  # The guard keeps out outsiders, not someone with write access, who
-  # can edit it on their own branch; branch protection covers that.
-  # This mirrors shakenfist/actions' docs/ci.md and pr-auto-review.yml.
+  # None of them runs for a pull request from a fork either: each
+  # executes the head's code on a runner holding the CI mesh key, and
+  # a skipped job satisfies "Can enqueue". The reasoning is in
+  # docs/development.md#fork-pull-requests.
 
   # Every pre-commit hook, so CI and a developer's commit run the same
   # checks and cannot drift apart. That includes the rust-check hook,
@@ -510,6 +503,7 @@ jobs:
 
   automated_reviewer:
     name: "Automated reviewer"
+    # audit-ok: fork-guards -- all four needs: jobs skip for a fork and a skipped dependency skips this job (it has no always()), and the shared workflow restricts forks itself
     # The needs: list is the "review only once CI has passed" gate: a
     # job skipped because a dependency failed never starts the reusable
     # workflow. It lists the smoke tier only -- the merge tier never runs

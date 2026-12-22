@@ -15,8 +15,9 @@
 //! `KEY_MODIFIERS` names the lock keys the client wants on. For each lock
 //! that differs from the desktop's, andris presses and releases that lock
 //! key, as spice-server does. A lock whose key the client is holding is
-//! left alone, also as spice-server does. Ryll sends `KEY_MODIFIERS` as
-//! an idle keepalive, so an unchanged state injects nothing.
+//! left alone, also as spice-server does. A state that matches the
+//! desktop's injects nothing. Ryll sends `KEY_MODIFIERS` when it connects
+//! and again when its window takes the focus.
 //!
 //! # The pointer
 //!

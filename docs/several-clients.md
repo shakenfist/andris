@@ -40,6 +40,10 @@ seconds after the replacement if it does not. A session that ends
 for any other reason, such as andris shutting down, closes without
 either message, so a client still reconnects after a restart.
 
+The log line for a replacement gives both clients' addresses and
+ports, and the old session's `session ends` line says which address
+replaced it.
+
 ## A client that goes quiet
 
 A session that goes quiet gets no farewell either. Andris ends a
@@ -59,10 +63,7 @@ deadline counts messages received, so it does not reclaim a
 connection that keeps answering pings with nobody behind it; ryll
 currently opens two connections per reconnect attempt, and a leaked
 one may answer pings and keep its slot
-([ryll#810](https://github.com/shakenfist/ryll/issues/810)). The log
-line for a replacement gives both clients' addresses and ports, and
-the old session's `session ends` line says which address replaced
-it.
+([ryll#810](https://github.com/shakenfist/ryll/issues/810)).
 
 ## Input
 
@@ -122,6 +123,13 @@ has copied is not offered that text. It is on the desktop's
 clipboard, so pasting on the desktop still works, and the next copy
 anywhere reaches it.
 
+Text that has crossed from one client to the others is also never
+retracted from them: a desktop clipboard clear or another program
+taking the selection does not withdraw it, because andris put that
+text on the desktop itself. See "When an offer is withdrawn" in
+[running.md](running.md#what-a-client-gets). Copy something harmless
+after a password if that matters.
+
 And the comparison that breaks the loop is against the *last* text
 that crossed, one text per client, not against every text that has
 crossed. With three or more clients and copies interleaved with the
@@ -158,8 +166,8 @@ and it decides whether the clients hand the locks over or take them
 from each other. Andris never sends a lock state back to a client,
 and a state that matches the desktop injects nothing, so a client
 that synchronises once and says nothing more keeps the locks until
-another client speaks. Ryll sends its host keyboard's locks when it
-connects and again whenever its window takes the focus, since the
+another client speaks. Ryll, at the revision andris pins, sends its host
+keyboard's locks when it connects and again whenever its window takes the focus, since the
 host's locks can move while another application has the keyboard. So
 with two ryll windows on one desktop the locks follow the window
 focused last, and moving between the windows hands them over. That

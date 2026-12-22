@@ -915,9 +915,9 @@ fn locks(server: &TestServer) -> LockState {
 /// locks, so there is nothing else it could mean.
 ///
 /// Neither channel is sent anything afterwards, and the locks stay where
-/// the second client put them: the clients synchronise once each and
-/// andris never asks again, so there is no exchange for two of them to
-/// fight over. That the clients themselves do not repeat their lock
+/// the second client put them: each client synchronises when it connects
+/// and andris never asks again, so there is no exchange for two of them
+/// to fight over. That the clients themselves do not repeat their lock
 /// state is ryll's half of the claim, pinned by ryll's own tests at the
 /// revision andris builds against, and not observable from here.
 #[tokio::test]

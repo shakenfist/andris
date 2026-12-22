@@ -63,6 +63,7 @@ built, is set out in the
 - [Plans index](https://github.com/shakenfist/andris/blob/develop/docs/plans/index.md) - Every planning document and its status
 - [X11 desktop over SPICE](https://github.com/shakenfist/andris/blob/develop/docs/plans/PLAN-x11-desktop.md) - The master plan: what andris is for and how it will be built
 - [Running andris](https://github.com/shakenfist/andris/blob/develop/docs/running.md) - Options, the ticket file, TLS, connecting with ryll and fronting andris with kerbside
+- [Several clients at once](https://github.com/shakenfist/andris/blob/develop/docs/several-clients.md) - What happens when more than one client holds the desktop
 - [Running andris alongside xrdp](https://github.com/shakenfist/andris/blob/develop/docs/xrdp.md) - The systemd user unit, and how RDP and SPICE share a desktop
 - [Running andris on a desktop of its own](https://github.com/shakenfist/andris/blob/develop/docs/own-session.md) - Starting an X server and a desktop session for andris to export
 - [Development](https://github.com/shakenfist/andris/blob/develop/docs/development.md) - Building, testing and the CI pipeline

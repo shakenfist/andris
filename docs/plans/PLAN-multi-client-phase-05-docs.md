@@ -339,6 +339,211 @@ last so that a reviewer sees the andris change settled first.
 | 5c | medium | sonnet | none | Retire the commitment and sweep. Read decisions 6 and 8. (i) In `docs/plans/PLAN-x11-desktop.md:122`, retire the commitment in place rather than deleting it: keep what it said, and say that `PLAN-multi-client.md` reversed it and when, in the shape the cross-reference three lines below at `:125` already uses. That plan is Complete, so this is an annotation of a record, not a change of intent. At `:1019`, where "several simultaneous viewers" is listed under Future work, say it shipped and name the plan. (ii) `README.md:34` says "a few clients at once"; make it "several clients at once", matching `AGENTS.md:11-12` and `docs/index.md:13-15` (decision 6). (iii) Run the sweep in this plan's Definition of done -- all four commands -- and paste their output into the Execution notes. Every one must come back clean; if one does not, fix the document it names if the fix is a wording change, and if it is anything larger, stop and report. The scope is `README.md`, `AGENTS.md`, `ARCHITECTURE.md` and `docs/*.md`, never `docs/plans/`: five pre-multi-client phase plans legitimately still say one client, and rewriting them is out of scope. Then fill in this plan's own fact-ownership table in the Execution notes, naming for each of the nine rules the one file that now states it. Commit: "Retire the one-client commitment." |
 | 5d | medium | sonnet | none | Narrow kerbside's claims. **This step works in `shakenfist/kerbside`, not andris**, on its own branch and its own pull request; create the branch from an up-to-date `develop` there and do not touch andris in this step. Read decision 7. Seven places state as general to SPICE servers a limit that is true of the hypervisors kerbside reaches but not of SPICE servers as a class, andris being the counter-example: `docs/console-sources.md:256` ("Only one client is served per VM at a time ... the SPICE server drops the first"), `docs/console-sources.md:370` ("as it does for any SPICE client"), `docs/proxy-architecture.md:523` ("a SPICE server serves one client at a time"), `docs/testing.md:1447`, `docs/use-cases/ovirt.md:124` ("SPICE servers serve one client at a time ... This is how SPICE behaves, not something kerbside adds"), `docs/use-cases/proxmox.md:117-118` and `:326`, and `docs/direct-qemu-harness.md:294`. Verify each line before editing it -- kerbside moves, and three of these line numbers already drifted once. Narrow each to name the server it is about: qemu's SPICE server where the context is qemu or Proxmox, the hypervisor's where it is oVirt, and "the hypervisor's SPICE server" where the context is generic. The two clauses that generalise explicitly go with them. **Do not mention andris**: kerbside has no andris console source (`docs/console-sources.md` does not mention andris at all), and a sentence about a backend it cannot be configured with documents something that does not exist. Where a statement is already qemu-specific and accurate, leave it. Run `pre-commit run --all-files` in kerbside before proposing the commit. Commit: "Narrow the one-client claim to the hypervisor." Then record the merge in andris's `docs/plans/PLAN-multi-client.md` Execution table as `kerbside <sha> (#pr)` beside this phase's own merge, as the push-audit shared block provides for. |
 
+## Execution notes
+
+### Back brief, 2026-12-22 (AEDT)
+
+The operator answered the back brief's questions before any step
+ran:
+
+* **Decision 2's boundary stands as planned.** The rules move; a
+  fact true of one client stays in `docs/running.md`. The two
+  alternatives put to him -- leaving `running.md` whole with an
+  index page, and moving only the misfiled cap-and-eviction block
+  -- were both declined.
+* **Step 5d prepares kerbside's branch and commit but does not
+  open its pull request**, which is his. Step 5d's own brief
+  already treats the pull request as a gate.
+* **This session may push the andris branch and open its pull
+  request** once the definition of done passes.
+
+### Step 5a, 2026-12-22 (AEDT)
+
+Read only: no documentation outside this section was edited, and
+nothing under `andris/src/` or `andris/tests/` changed. Line
+numbers are andris at `7b8dce4` plus this branch. Paths are under
+`andris/`.
+
+**Result: the code and `running.md` agree on every rule in the
+table. The one disagreement is about the lock keys, and it is in
+`xrdp.md` and in two comments in the code, not in `running.md`.
+See the lock-key finding below; it needs the management session
+before 5b writes that section.**
+
+#### Fact table
+
+| Rule | Implemented at | Stated today at | Agree? |
+|---|---|---|---|
+| Cap, default three, minimum one | `src/config.rs:79` (`DEFAULT_MAX_CLIENTS`), `:277` and `:421` (`NonZeroUsize`), `:536`; `src/server/session.rs:575` (`live.len() >= max_clients`); tests `config.rs:1322`, `:1329` | `running.md:70`, `:539-541`; `ARCHITECTURE.md:24`, `:206-208` | Yes |
+| Eviction: the longest-quiet session goes; a tie goes to the one that began first | `session.rs:500-512` (`longest_quiet`, `reduce` with `>`), `:583-596` (`begin_with_ids` removes it, `replace(peer)`); `session.rs:299-318` (`heard`, `quiet_for`). Tests `multi_client.rs:211`, `:266` | `running.md:541-546`, `:546-547` (limit of 1 replaces) | Yes. The tie rule is in code and not stated in `running.md`; the page may add it |
+| "Quiet" means since andris last received any message on any channel, a `PONG` included, and linking counts | `session.rs:294-306` (`heard`); `liveness.rs` tests (`:127`, `:174`) | `running.md:543-546` | Yes |
+| Farewell: `NOTIFY` (warn, high, text names the IP only), then `DISCONNECTING` with `SPICE_LINK_ERR_OK` | `src/server/main_channel.rs:348-363` (`farewell`), `:368-378` (`replaced_notify`: `NotifySeverity::Warn`, `SpiceVisibility::High`, text "another client (IP) took over this session"); test `multi_client.rs:52` (`expect_farewell`) | `running.md:546-555` | Yes |
+| After eviction the old client's input stops at once; other channels close after the two messages; main closes when the client does, or after 2 s | `src/server/inputs.rs:51-57`, `:93-110` (`session.replaced()`, `is_replaced()`); `main_channel.rs:362` (`close_secondary_channels`); `src/server/mod.rs:820-826` (`overdue`), `main_channel.rs:70` (`FAREWELL_TIMEOUT` = 2 s) | `running.md:555-562` | Yes |
+| No farewell for any other end (shutdown, timeout) | `mod.rs:831-843`: the deadline arm drops the socket and calls `session.time_out` with no message; test `liveness.rs:153` | `running.md:562-563`, `:571-575` | Yes |
+| Quiet deadline: default 90 s, `0` disables, 1 to 59 refused | `config.rs:92` (`3 * PING_INTERVAL`), `:106` (`MIN_CLIENT_TIMEOUT_SECS` = 60), `:497-501`; `main_channel.rs:66` (`PING_INTERVAL` 30 s); `mod.rs:782` (`past_client_deadline`) | `running.md:563-581`, flag row `:70` | Yes |
+| Slot is free as soon as the session ends; `session ends` line says how long it was quiet | `mod.rs:831-843`; `main_channel.rs:158-170` (`reported_quiet_for`) | `running.md:573-574` | Yes |
+| Input interleaves in arrival order | No arbitration code: each inputs channel injects straight into the platform's one `InputSink` (`inputs.rs:84-86`, `:455-479`); the `HeldInput` guard is per channel (`inputs.rs:51-57`) | `running.md:584-586`; `xrdp.md` (shift-key paragraph above `:299`) | Yes. The code has no arbitration at all; interleaving is the absence of one. Held keys are released per client when its channel ends or it is evicted (`inputs.rs:51-57`), which no document says |
+| One channel per type | `session.rs:244` (`claim_channel`) | `running.md:588-589` | Yes. Stays in `running.md` (decision 2) |
+| Clipboard rule 1: desktop text offered to every client | `agent.rs:666-` (`desktop_clipboard`), `:1415-1432`; test `multi_client.rs:557` | `running.md:730-732` | Yes |
+| Rule 2: a client's text goes to the desktop; last to set wins | `agent.rs:1300-1360`, `clipboard.set` after the loop at `:1364`; test `:659` | `running.md:732-733` | Yes |
+| Rule 3: a client's text is offered to every other client, andris handing it over itself | `agent.rs:1349-1363` (the comment on why andris does it; the hand-over is the `for other in self.registry.sessions()` loop at `:1364`, which calls `Session::cross`, `session.rs:228`); receiving side `agent.rs:688` (`crossed_clipboard`), `:645-665`. Tests `:682`, `:735` | `running.md:733-737` | Yes. The plan's `:510` and `:1353` are `Agent::new`'s doc at `:513-516` and the comment starting at `:1349`; the two points are right, the numbers drifted |
+| Rule 4: text does not return to its sender; text identical to the last that crossed is not sent again | `agent.rs:1327` (client side), `:1426` (desktop side), `last_crossed` at `:463`; tests `:806`, `:849` | `running.md:737-739` | Yes |
+| Limit 1: a client that connects after a copy is not offered it | `session.rs:221-223` (`crossings` marks earlier text seen); `agent.rs:645-653`; test `multi_client.rs:769` | `running.md:740-743` | Yes |
+| Limit 2: the loop is broken by one remembered text per client, so a slow echo can come round once more with three or more clients | `agent.rs:463` (`last_crossed: Option<Arc<str>>`, one per session) | `running.md:745-753` | Yes (no test; follows from the type) |
+| The clipboard fetch gives up after 10 s | `src/platform/x11/clipboard.rs:93`, `:97` (`CONVERSION_TIMEOUT`, `TRANSFER_TIMEOUT`) | `running.md:726-727` | Yes. True of one client; stays in `running.md` |
+| Size is fixed while more than one client holds the desktop; a request for the current size is not refused; refusal is notified once per spell and only to the asker; an applied resize ends the spell; a refused resize is charged to the allowance | `agent.rs:1030-1056` (`others_hold_the_size`, `registry.len() <= 1`, `current != size`), `:1064-1090` (`refuse_shared_resize`, `sharing_notified`), `:1129` (an applied resize clears it), `:921-946` (`ask_for_size`: the allowance is taken first, and is not refunded when shared refuses, `:944` refunds only `Unchanged`); tests `multi_client.rs:333`, `:373`, `:398`, `:421`, `:462` | `running.md:856-871` | Yes |
+| After the other client leaves the size stays until the remaining client asks again | `agent.rs:1030`: nothing re-applies; test `multi_client.rs:421` | `running.md:863-866` | Yes |
+| The other cause of a refused resize: the X server will not resize | `xrdp.md:312-322` (xorgxrdp) and `running.md:853-854` (no RandR); `src/platform/x11` | `xrdp.md:312-322`, `running.md:853-854` | Yes |
+| Lock keys | `inputs.rs:455-479` (`set_locks`), reached from `inputs.rs:327-331`; `src/platform/mod.rs:644-662` (`InputSink::set_lock_state`); read at `src/platform/x11/input.rs:285` | `xrdp.md:299-304` only | **Partly. See the next section** |
+| Per-session metrics | `src/server/stats.rs`; `andris_sessions_live` | `running.md:1270-1273` | Yes. Stays in `running.md` |
+
+#### The lock-key question
+
+**The function that decides it is `Inputs::set_locks` in
+`src/server/inputs.rs:455-479`, reached from the `KEY_MODIFIERS`
+arm at `:327-331`, which calls `InputSink::set_lock_state`
+(`src/platform/mod.rs:644`).**
+
+What it does, for two SPICE clients A and B on one desktop:
+
+* There is **no per-session lock state anywhere**. A session
+  remembers nothing about locks: `Inputs` has no lock field, and
+  the only per-session thing `set_locks` consults is `HeldInput`,
+  the keys *that client* is currently holding down.
+* Every `KEY_MODIFIERS` reads the desktop's live lock state
+  (`sink.lock_state()`, an XKB indicator read on X11), builds the
+  state the client wants, and presses and releases each lock key
+  whose state differs. Whoever sent it last therefore wins, and a
+  client's state replaces the other's rather than merging with
+  it: B asking for Caps Lock alone turns off the Num Lock A had
+  set. `multi_client.rs:924` asserts exactly this.
+* A lock whose own key the sending client is holding at that
+  instant is left alone (`held.caps` and so on), which is
+  spice-server's behaviour and per client.
+* `INPUTS_INIT` (`inputs.rs:86-92`) reports the desktop's lock
+  state as it is when that client's inputs channel opens, so a
+  client that connects second is told the first one's locks.
+  Nothing tells a client afterwards that another client changed
+  them (`multi_client.rs:942-949`: neither channel is sent
+  anything).
+* So the two do not fight *in andris*: nothing sends a lock state
+  back, and an unchanged state injects nothing. Whether they
+  fight in practice depends on how often each client re-sends
+  `KEY_MODIFIERS`, which is the client's choice, and that is where
+  the disagreement is.
+
+**Disagreement (code against a document, and a comment against
+the client): do not write 5b's lock-key section from `xrdp.md`'s
+or the test's wording.**
+
+* `multi_client.rs:911-921` says the clients "synchronise once
+  each and andris never asks again", and that "that the clients
+  themselves do not repeat their lock state is ryll's half of the
+  claim, pinned by ryll's own tests". `xrdp.md:299-304` says ryll
+  "does so when it connects".
+* Ryll at the revision andris builds against (`01016f0f`, and
+  `98741d3b` on `develop`) **also re-sends `KEY_MODIFIERS`
+  whenever its window takes focus**: `ryll/src/app/mod.rs:982-991`
+  calls `send_host_lock_keys` on the transition to focused, and
+  `ryll/src/app/ui/keys.rs:196-210` sends the host keyboard's real
+  lock state "at connect ... and again whenever the window takes
+  focus". The comment at `mod.rs:984-989` says spice-gtk does the
+  same (#523).
+* `inputs.rs:15-19` and `reading-guide.md:335` call
+  `KEY_MODIFIERS` ryll's "idle keepalive". That is not what ryll's
+  code says it is: it is a resend on focus, not on a timer.
+  (`inputs.rs` is under `andris/src/`, which this step does not
+  touch, and `reading-guide.md` is another document; I have
+  changed neither.)
+
+Consequence for the page: with two ryll clients the desktop's
+locks follow the last client to *connect or take window focus*,
+not the last to connect. Moving between two windows hands the
+locks to the one just focused, to that window's host keyboard
+state. That is a deterministic hand-off a user causes, not a
+fight: nothing repeats on its own. A client that re-sent on a
+timer would fight, and ryll does not. `xrdp.md:299-304` is
+incomplete for ryll for the same reason (it names focus only for
+FreeRDP). I recommend 5b states the rule as "the last client to
+send `KEY_MODIFIERS` wins, and whether a client sends it only at
+connect or also on focus is the client's choice; ryll sends it at
+connect and whenever its window takes focus", and the management
+session decides whether the test comment, `inputs.rs:15-19`,
+`reading-guide.md:335` and `xrdp.md:299-304` are corrected in 5b
+or in a separate change. I stopped here as instructed.
+
+**The management session verified this and the operator decided
+it.** Ryll's focus resend is confirmed at the pinned revision:
+`send_host_lock_keys` is defined at
+`ryll/src/app/ui/keys.rs:204`, documented there as sent "at
+connect ... and again whenever the window takes focus", and its
+only other call site is the focus transition at
+`ryll/src/app/mod.rs:989`. So the comment's claim that the clients
+"synchronise once each" is wrong, and so is the "idle keepalive"
+wording, which describes neither a timer nor what ryll does.
+
+Step 5b therefore states the rule from the code and corrects the
+two places that are documentation, `docs/xrdp.md:299-304` and
+`docs/reading-guide.md:335`: both are inside the sweep's scope
+(decision 8), and a sweep that knowingly passed over a false
+claim would not be worth running. The two comments --
+`andris/src/server/inputs.rs:18-19` and
+`andris/tests/multi_client.rs:911-921` -- are code, which this
+phase's Scope excludes, and are filed as an issue instead. The
+behaviour itself is not a bug: each client is telling the truth
+about its own host keyboard, and the hand-off is deterministic
+and caused by the user. Correcting it would be a change of
+behaviour, and nothing here asks for one.
+
+#### Other findings
+
+* `running.md` agrees with the code on every rule above. No
+  document states a different cap, default, minimum, deadline or
+  eviction order.
+* Two things the code does that no document says, for the page to
+  decide on: the tie rule in eviction (equally quiet sessions
+  resolve to the one that began first, so the newest arrival is
+  never the one evicted, `session.rs:491-499`), and that a
+  refused-for-sharing resize still costs one unit of the resize
+  allowance (`agent.rs:934-941`; `running.md:869-871` does say a
+  refused resize counts, so this one *is* stated).
+* The plan's `agent.rs:510` and `:1353` references are slightly
+  off, as noted in the table.
+
+#### Proposed outline of `docs/several-clients.md`
+
+Decision 2's boundary: the page carries what exists only because
+more than one client holds the desktop. A rule that is true of one
+client stays in `running.md`.
+
+| # | Heading | Rule it carries | Moves from |
+|---|---|---|---|
+| 1 | Several clients at once (title and a short opening paragraph naming the cap and linking `running.md` for the flag) | The default three and the minimum one | `running.md:539-541` |
+| 2 | How many clients, and who makes way | The cap; eviction of the longest-quiet; what "quiet" means; the tie rule; a limit of 1 replaces | `running.md:539-548`, `:541-546` |
+| 3 | What the evicted client is told | The farewell: `NOTIFY` then `DISCONNECTING`, why it means "do not reconnect", input stops at once, other channels close first, 2 s for main | `running.md:546-562` |
+| 4 | A client that goes quiet | The deadline, `--client-timeout`, why a timed-out session gets no farewell, the ryll leak caveat, the log lines | `running.md:562-581` |
+| 5 | Input | Input interleaves; held keys are released per client | `running.md:584-586` (the one-channel-per-type rule at `:588-589` stays) |
+| 6 | The desktop's size is fixed | The fixed size, same-size requests allowed, notified once per spell, only the asker is told, the size after the other client leaves, charged to the allowance; and the two causes of a refused resize with a link to `xrdp.md#resizing` and to `running.md`'s resize section (decision 5) | `running.md:855-870` (the rate limit at `:872-890` stays) |
+| 7 | The clipboard | The four rules, and the two limits | `running.md:730-753` ("More than one client" and the two paragraphs after it; "What the clipboard shares" and the single-client text stay) |
+| 8 | Lock keys | Per the finding above: one set of locks, last `KEY_MODIFIERS` wins, `INPUTS_INIT` tells a late client the current state, and the client decides how often it re-sends | `xrdp.md:299-304`, rewritten from the code, not moved |
+| 9 | Watching it | One sentence pointing at `andris_sessions_live` and the per-session summary, linking `running.md` (the metrics prose stays) | Pointer only; nothing moves |
+
+The page is a synthesis in its last two sections and a move in the
+others, as finding 3 said.
+
+**Approved by the management session with one change: heading 9 is
+dropped.** Decision 3's pointers run from the old site to the new
+page, not back again, and a page that ends by pointing at prose it
+did not move adds a line for every reader to follow and tells them
+nothing. The metrics stay in `running.md` and are reached from its
+own table of contents. Headings 1 to 8 are approved as written,
+including the two facts the code states and no document does: the
+eviction tie rule, which the management session confirmed at
+`andris/src/server/session.rs:491-512` (the `reduce` keeps the
+earlier index, and the live set is in arrival order, so equally
+quiet sessions resolve to the one that began first), and held keys
+being released per client.
+
 ## Risks and mitigations
 
 | Risk | Mitigation |

@@ -221,9 +221,41 @@ What was used instead needed no package installed and no unit
 enabled:
 
 ```
-gnome-shell --wayland --headless --no-x11 \
+scripts/wayland-spike/session.sh
+```
+
+which runs
+
+```
+env -u DISPLAY -u XAUTHORITY \
+    gnome-shell --wayland --headless --no-x11 \
     --virtual-monitor 1920x1080 --wayland-display wayland-spike
 ```
+
+**Start it through the script, not by hand.** Cleared `DISPLAY` and
+`XAUTHORITY` are not tidiness: GNOME Shell starts an `ibus-daemon` of
+its own, and ibus keys its published bus address file on the display
+name. A compositor started from an ordinary shell inherits `DISPLAY`,
+so that daemon rewrites the address file belonging to the inherited X
+display -- a real desktop, if one is being exported -- and then dies
+with the spike. The desktop's own ibus keeps running but is no longer
+the published one, so every GTK application there hands each
+keystroke to an input method nobody is answering for. The desktop
+silently stops taking typing while its picture, its pointer and its
+window manager go on working. That happened twice on 2026-12-22, to
+the xfce desktop andris was exporting on `:20`, and took two
+debugging sessions to attribute. `--no-x11` is not a substitute: it
+stops Xwayland being started, not `DISPLAY` being inherited.
+
+The state it leaves behind is what andris now warns about as an
+inputs channel opens (andris#217): `XIM_SERVERS` still advertising
+`@server=ibus` on the root window, with nothing owning that
+selection. To repair a desktop it has already caught, start a
+replacement with `ibus-daemon --xim --replace --daemonize` in the
+desktop's own environment, confirm `ibus address` resolves and the
+selection has an owner, and only then kill the orphaned daemon --
+whose exit would otherwise unlink the address file the replacement
+just published.
 
 That logs `Added virtual monitor Meta-0` and claims
 `org.gnome.Shell`, `org.gnome.Mutter.ScreenCast` and

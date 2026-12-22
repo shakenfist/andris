@@ -106,6 +106,11 @@ so the diagnostic differs: `input` names RemoteDesktop alone, `clipboard` names
 RemoteDesktop and Clipboard, and the three that want pixels also name
 ScreenCast.
 
+`session.sh` beside this README starts a headless session to measure against,
+with the host's own X desktop walled off from the compositor. Start one by
+hand instead and an X desktop exported from the same host silently stops
+taking keyboard input; the script's header and `docs/wayland.md` say why.
+
 The JSON report goes to stdout and a human summary to stderr, so the two can
 be separated. Exit codes are the same across subcommands: 0 when the question
 was answered, 1 when something failed, 2 for a usage error, and 3 when it ran

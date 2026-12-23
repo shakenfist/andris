@@ -50,8 +50,9 @@ A session that goes quiet gets no farewell either. Andris ends a
 session it has heard nothing from for `--client-timeout` seconds,
 measured as above so that a `PONG` counts: 90 seconds by default,
 which is three ping intervals, and `0` disables the deadline. With
-no deadline nothing else reclaims the slot of a connection whose
-client has gone, so it is held until andris restarts.
+no deadline only the connection itself can free the slot: a client
+that goes without closing it, on a host that still acknowledges
+andris's pings, holds its slot until andris restarts.
 Nothing shorter than two ping intervals is accepted, because a
 client is only asked anything once an interval: at one, the deadline
 would fall as the next `PING` was written and no answer to it could

@@ -279,9 +279,10 @@ pub struct Args {
     /// The longest, in seconds, that a client may go without andris
     /// receiving any message from it on any of its channels, a reply to
     /// a ping included. A client quiet for longer is dropped and its
-    /// place freed. 0 disables the deadline, and nothing else frees a
-    /// slot held by a dead connection, so 0 holds it until andris
-    /// restarts. Otherwise it must be at least two of the intervals
+    /// place freed. 0 disables the deadline, and then only the
+    /// connection itself can free the slot: a client that goes without
+    /// closing it, on a host that still acknowledges andris's pings,
+    /// holds its slot until andris restarts. Otherwise it must be at least two of the intervals
     /// between the server's pings, so that a client answering every ping
     /// it is sent is never dropped for the silence between two of them.
     #[arg(

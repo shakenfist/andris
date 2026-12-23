@@ -269,7 +269,7 @@ playback has no `SET_ACK` and so is not an `AckedOpcode`.
 `ChannelConn<O>` owns a channel's socket: framing with ryll's
 `make_message` and `ReceiveBuffer`, the messages every channel handles
 itself (`PONG`, `ACK_SYNC`, `ACK`, `DISCONNECTING`). The ack window
-lives in `ack.rs`.
+lives in `ack.rs`, and `ChannelConn`'s tests in `tests.rs`.
 `drive()` races a handler against session cancellation, gives a cancelled
 handler `CANCEL_CLOSE_GRACE` to end its own stream, and records which
 channel closed first, and why. Look at the cancel-safety claims, which

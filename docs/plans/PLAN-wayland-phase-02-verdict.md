@@ -176,21 +176,17 @@ corrections rather than rediscover the faults.
    (`~/.local/share/gnome-remote-desktop/credentials.ini`) is not
    recreated.
 
-3. **The reboot (gate 4) is combined with gate 1, not deferred
-   again.** Phase 1 recorded the reboot half as "tracked outside
-   this repository", which is how a question stops being answered.
-   The verdict turns on it: open question 4 is what separates a
-   dogfood path from a demo, because a consent dialog that must be
-   answered after every reboot is not something a remote desktop
-   can be built on. Mikal is at the machine anyway.
-
-   **Corrected during execution.** This said "one trip to the
-   machine, not two", which is true of Mikal's presence and false of
-   the work. Andris is developed on the host that gate 4 reboots, so
-   the session driving the measurement does not survive it: the
-   sequence is store a token, reboot, then log in again and replay.
-   It remains one trip and two sessions, and `console.sh replay`
-   exists so the second needs no preparation of its own.
+3. **The reboot (gate 4) is taken on the same trip as gate 1, not
+   deferred again.** Phase 1 recorded the reboot half as "tracked
+   outside this repository", which is how a question stops being
+   answered. The verdict turns on it: open question 4 is what
+   separates a dogfood path from a demo, because a consent dialog
+   that must be answered after every reboot is not something a
+   remote desktop can be built on. Mikal is at the machine anyway.
+   It is one trip and two sessions: andris is developed on the host
+   that gate 4 reboots, so the session that stores the token does
+   not survive to replay it, and `console.sh replay` is the second
+   session's entry point.
 
 4. **The clipboard and cursor gaps become named limitations, not
    phase 2 work.** Neither changes the session-source
@@ -229,7 +225,7 @@ corrections rather than rediscover the faults.
 |------|--------|-------|-----------|---------------------|
 | 2a | medium | sonnet | none | Make the spike runnable in a Wayland session it did not create, and write the console runbook. `scripts/wayland-spike/session.sh` only ever *starts* a headless `gnome-shell`; a console session already exists, so what is needed is a documented way to run the existing binary inside one. Establish by reading `scripts/wayland-spike/src/portal.rs` and `main.rs` which environment the spike actually needs -- the portal is reached over the session bus, so the likely answer is `DBUS_SESSION_BUS_ADDRESS` and `XDG_RUNTIME_DIR`, and possibly nothing else; `WAYLAND_DISPLAY` may be irrelevant. Do **not** add a new session mode if the binary already works unmodified. Deliver: a `scripts/wayland-spike/console.sh` that runs the damage, persist, clipboard and cursor measurements in sequence against the session it is launched from and writes one report, plus a README section saying exactly what Mikal types at the seat. It must be startable and then left alone, per decision 2, and it must refuse to run if it detects it is in an X11 session rather than Wayland, since that is the mistake that wastes a trip to the machine. Build it with `scripts/wayland-spike/build.sh` and stage the binary where the console session can reach it. Do not run the measurement. |
 | 2b | — | — | — | **Gated on Mikal (gate 1).** He logs into `gnome-wayland` at `seat0`, runs what 2a staged, answers the portal consent dialog, and leaves it to finish. Not a sub-agent step: no agent can log in at a seat. |
-| 2c | — | — | — | **Gated on Mikal (gate 4).** The host reboots, then the persist measurement replays its stored token and reports whether a dialog appeared. Combined with 2b per decision 3, so this is one trip to the machine, not two. |
+| 2c | — | — | — | **Gated on Mikal (gate 4).** The host reboots, then the persist measurement replays its stored token and reports whether a dialog appeared. Same trip as 2b per decision 3, in a second session: `console.sh replay` after the reboot. |
 | 2d | medium | sonnet | none | Record what 2b and 2c produced in `docs/wayland.md`, in the form phase 1 established: the three damage numbers per source (arrival, coarseness, soundness) in the existing table at `:416-421`, the restore-token answer at `:844`, and each run stamped with package versions and a date as at `:802-809`. Fill the rows phase 1 left as "not tried" rather than adding a parallel table. Update the "Still unverified" list at `:740-770` to remove what is now verified. State plainly which of the five phase 1 questions remain unanswered. Do not draw a conclusion or write a recommendation; that is 2f. |
 | 2e | high | opus | none | **Conditional: run only if 2b shows the physical monitor's damage is whole-screen or unsound.** Answer the master plan's open question 2 for the chosen source -- the per-frame cost of a full-desktop capture plus tile compare at 3440x1440, against the same figure for the X11 backend. Use `scripts/desktop-cost.sh`, the instrument multi-client phase 4 landed; do not build a second one, and read `docs/performance.md` for how that plan states a measured figure and what it considers a valid run. The number decides whether a whole-screen-damage backend is worth shipping, so a figure the machine was not quiet through is worse than no figure: refuse any run you cannot validate, which is the rule multi-client phase 4 and x11-desktop phase 13 both adopted after discarding contended series. |
 | 2f | high | opus | none | **The verdict.** Needs Mikal: gate 5 reserves it, including the product question. Produce, appended to `docs/wayland.md`: the session-source recommendation with the product consequence stated plainly (shares the operator's desktop, or serves a parallel headless one); the verdict of ship, decline, or ship with a named limitation; and, if declining, the refusal with its reversal condition. The named limitations must include whatever of phase 1's four gaps remain: the clipboard `Invalid state`, the cursor shape, `InputSink::lock_state` having no answer on libei, and anything 2b and 2c leave open. Do not soften a limitation into a caveat. If gate 1 was not opened, say so in the verdict and record the physical-monitor row as unmeasured rather than disproved, per decision 7. |

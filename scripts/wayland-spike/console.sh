@@ -169,6 +169,9 @@ measure() {
     set -e
     if ((rc == 124)); then
         echo "    $name hit the ${RUN_CEILING}s ceiling and was killed" >&2
+        echo "    The stored grant is probably gone: the kill can land after the portal consumed it and" >&2
+        echo "    before the session closed to write it back. Re-run persist, and answer its dialog," >&2
+        echo "    before rebooting for the replay half." >&2
     fi
     echo "    $name exited $rc" >&2
     STEPS+=("$name")
@@ -239,7 +242,7 @@ if [[ "$MODE" == replay ]]; then
     echo >&2
     echo "    A portal dialog appearing now means the stored token was NOT honoured." >&2
     echo "    Note whether one did: nothing in the protocol says." >&2
-    measure persist "$SPIKE" persist
+    measure persist "$SPIKE" persist --json "$OUT_DIR/persist-$STAMP.json"
 else
     echo >&2
     echo "    Expect a portal consent dialog on this screen within seconds, from the" >&2
@@ -263,9 +266,11 @@ else
         echo "         in a terminal of this session now." >&2
     fi
 
-    measure persist "$SPIKE" persist
-    measure capture "$SPIKE" capture --source monitor --frames 60 --timeout-seconds 120
-    measure clipboard "$SPIKE" clipboard --inbound-seconds "$CLIPBOARD_INBOUND_SECONDS"
+    # A fresh consent, not a replay: the token on disk may be an earlier phase's, with no
+    # screen-cast streams in it, and replaying that fails every step after it.
+    measure persist "$SPIKE" persist --no-replay --json "$OUT_DIR/persist-$STAMP.json"
+    measure capture "$SPIKE" capture --source monitor --frames 60 --timeout-seconds 120 \
+        --json "$OUT_DIR/capture-$STAMP.json"
 
     if [[ -n "$STIMULUS_PID" ]]; then
         kill "$STIMULUS_PID" 2>/dev/null || true
@@ -275,7 +280,11 @@ else
     echo "    Next, for $CURSOR_TIMEOUT_SECONDS seconds: move the pointer across windows and the" >&2
     echo "    desktop so the cursor shape changes (over a terminal's text, over a link)." >&2
     sleep 5
-    measure cursor "$SPIKE" cursor --frames 3 --timeout-seconds "$CURSOR_TIMEOUT_SECONDS"
+    measure cursor "$SPIKE" cursor --frames 3 --timeout-seconds "$CURSOR_TIMEOUT_SECONDS" \
+        --json "$OUT_DIR/cursor-$STAMP.json"
+    # Last, and off the stored grant: it is expected to fail after the portal has consumed the token.
+    measure clipboard "$SPIKE" clipboard --no-token --inbound-seconds "$CLIPBOARD_INBOUND_SECONDS" \
+        --json "$OUT_DIR/clipboard-$STAMP.json"
 fi
 
 # --- After ------------------------------------------------------------------
@@ -285,7 +294,12 @@ token_state >>"$REPORT"
 section "compositor warnings during the run"
 # Slot starvation is logged by the compositor, not reported to the spike, and
 # is what tells it apart from a source that never had a redraw clip.
-journalctl --user --since "$START_TS" --no-pager -g 'Not enough buffers' >>"$REPORT" 2>&1 || echo "none found" >>"$REPORT"
+# Two queries, both recorded, so an empty result can be told from an unasked question.
+for query in "--user" "_EXE=/usr/bin/gnome-shell"; do
+    echo "query: journalctl $query --since $START_TS -g 'Not enough buffers'" >>"$REPORT"
+    # shellcheck disable=SC2086
+    journalctl $query --since "$START_TS" --no-pager -g 'Not enough buffers' >>"$REPORT" 2>&1 || echo "none found" >>"$REPORT"
+done
 
 echo >&2
 echo "==> done" >&2

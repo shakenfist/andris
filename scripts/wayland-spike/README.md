@@ -178,11 +178,24 @@ Three things the script checks or works around, because each wastes a trip:
   `gnome-terminal`; an Xwayland window is a different client of the same
   compositor, so say so beside the numbers.
 
-The clipboard's inward half needs somebody to copy text while it waits, so it
-is skipped; `CLIPBOARD_INBOUND_SECONDS=20 ./scripts/wayland-spike/console.sh`
-runs it. `RUN_CEILING` (default 1800 seconds) bounds a hang and is not a pace:
-a run killed mid-way loses the stored grant, as the token paragraphs below
-explain.
+Environment variables:
+
+- `CLIPBOARD_INBOUND_SECONDS` (default 0): the clipboard's inward half needs
+  somebody to copy text while it waits, so it is skipped;
+  `CLIPBOARD_INBOUND_SECONDS=20 ./scripts/wayland-spike/console.sh` runs it.
+- `CURSOR_TIMEOUT_SECONDS` (default 90): how long the cursor step waits for a
+  cursor image, which arrives only when the pointer changes shape.
+- `RUN_CEILING` (default 1800 seconds): bounds a hang and is not a pace. A step
+  killed at the ceiling has probably lost the stored grant, so re-run `persist`
+  and answer its dialog before rebooting for the replay half; the token
+  paragraphs below explain why.
+- `CONSOLE_SKIP_SEAT_CHECK=1`: drops only the seat0/Remote assertion. The
+  Wayland and compositor checks still apply, and a run with it set is not the
+  physical-monitor measurement.
+
+`all` mode starts with `persist --no-replay`, so it always asks for a fresh
+consent rather than replaying a token an earlier run left behind. Each step's
+JSON report is also kept beside the text report as `<step>-<stamp>.json`.
 
 ### `capture`: the three damage numbers
 

@@ -73,10 +73,6 @@
       "sha": "4d4131f0a3a4c5e48a346b73603c99c62cb82aed",
       "date": "2026-12-17"
     },
-    "ARCHITECTURE.md": {
-      "sha": "ae6678f7391c760e71c46df41a25bbd2d137450f",
-      "date": "2026-12-23"
-    },
     "Cargo.toml": {
       "sha": "79499d9ee2ecc38c1d84303a336b4ed817c7f568",
       "date": "2026-12-22"
@@ -241,17 +237,9 @@
       "sha": "b0dda685f23109985e133c0229d887642b077343",
       "date": "2026-12-15"
     },
-    "andris/src/server/channel.rs": {
-      "sha": "813a875e701d8d035d9ecb3ba123efb839883450",
-      "date": "2026-12-18"
-    },
     "andris/src/server/cursor.rs": {
       "sha": "efb653b9fde0450c32e0028a5ac512a8be298f9a",
       "date": "2026-12-15"
-    },
-    "andris/src/server/display.rs": {
-      "sha": "3586bfcc446ea02b2151f91bdaccc751d991bee6",
-      "date": "2026-12-18"
     },
     "andris/src/server/inputs.rs": {
       "sha": "fa0ab952660769a8bd625c4c948d61ca993b50f4",
@@ -288,10 +276,6 @@
     "andris/src/server/process.rs": {
       "sha": "0331586731e034cf32d53e6b92433512fd69bb06",
       "date": "2026-12-15"
-    },
-    "andris/src/server/session.rs": {
-      "sha": "6bdc8a3fd144897912feda286fc6b85ec9a254d3",
-      "date": "2026-12-17"
     },
     "andris/src/server/stats.rs": {
       "sha": "f5dcfc49326e2594226996a38423e53e7aa16feb",
@@ -433,17 +417,9 @@
       "sha": "96684a06765e433f421144bc6c31edc16141ddd1",
       "date": "2026-12-23"
     },
-    "docs/reading-guide.md": {
-      "sha": "e6b36cc021a00cde6dbfb7ea7f92e502699359eb",
-      "date": "2026-12-23"
-    },
     "docs/releasing.md": {
       "sha": "1ed356e41ce60869416cc706c620a18816444af9",
       "date": "2026-12-16"
-    },
-    "docs/running.md": {
-      "sha": "f980c899df6ba1aa6008e8c8659862eb3fbbeedf",
-      "date": "2026-12-23"
     },
     "docs/several-clients.md": {
       "sha": "f35db5edd44cbc06f04e6ffcd8531c5ce4cb6c89",

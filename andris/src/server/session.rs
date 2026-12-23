@@ -497,8 +497,8 @@ impl RegistryState {
     /// every channel of every session stamps its own measure, so reading
     /// one twice could give two answers and make the comparison no
     /// comparison at all. Equally quiet sessions resolve to the one that
-    /// began first, which keeps the newest client from being turned away
-    /// the moment it arrives, before it has had a chance to say anything.
+    /// began first: of two sessions heard from equally recently, the newer
+    /// keeps its slot.
     fn longest_quiet(&self) -> Option<(usize, Duration)> {
         self.live
             .iter()

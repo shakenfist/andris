@@ -723,7 +723,7 @@ desktop's clipboard owner does not answer a request for its text within
 nothing.
 
 **More than one client.** With more than one client connected the
-clipboard follows four further rules, and has two limits worth
+clipboard follows four further rules, and has three limits worth
 knowing; they are in
 [several-clients.md](several-clients.md#the-clipboard).
 

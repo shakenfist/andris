@@ -16,10 +16,10 @@ authenticates evicts the one that has been quiet longest, meaning
 longest since andris last received any message on any of its
 channels, a `PONG` included. Linking a channel counts as well, so a
 client still opening its channels is never the quiet one. Two
-sessions quiet equally long resolve to the one that began first, so
-a client is never evicted the moment it arrives, before it has had a
-chance to say anything. With a limit of 1 each new client replaces
-the one before it.
+sessions quiet equally long resolve to the one that began first: of
+two clients andris has heard from equally recently, the newer keeps
+its slot. With a limit of 1 each new client replaces the one before
+it.
 
 ## What the evicted client is told
 
@@ -80,23 +80,26 @@ key the new client has since pressed.
 
 ## The desktop's size is fixed
 
-While more than one client holds the desktop its size is fixed, so
-that two windows of different sizes do not fight over it. A client
-that asks for a different size is refused with the error reply any
-refused resize gets, and is told why on its main channel with a
-notification. Only that client is told, not the other one, and it is
-told once per spell of being refused rather than once per request:
-the next resize that is applied ends the spell, so a refusal after
-that is notified again. A client that asks for the size the desktop
-already has is not refused, however many clients are connected,
-which is what a client re-sending its configuration on a window
-event is doing. When the other client leaves, the desktop keeps the
-size it had until the remaining client asks again, which it does on
-its next window event or when it reconnects. A refused resize counts
-against the resize allowance (see
-[running.md](running.md#what-a-client-gets)), so a client that keeps
-asking runs into the same limit as one whose resizes are being
-applied.
+While more than one client holds the desktop its size is fixed (with
+one exception, below), so that two windows of different sizes do not
+fight over it. A client that asks for a different size is refused
+with the error reply any refused resize gets, and is told why on its
+main channel with a notification. Only that client is told, not the
+other one, and it is told once per spell of being refused rather than
+once per request: the next resize that is applied ends the spell, so
+a refusal after that is notified again. A client that asks for the
+size the desktop already has is not refused, however many clients are
+connected, which is what a client re-sending its configuration on a
+window event is doing. Nor is one refused when andris cannot read the
+desktop's current size, as can happen while the desktop is itself
+being resized: it cannot tell whether the size would change, so the
+resize goes through, and the log says so at debug level. When the
+other client leaves, the desktop keeps the size it had until the
+remaining client asks again, which it does on its next window event
+or when it reconnects. A refused resize counts against the resize
+allowance (see [running.md](running.md#what-a-client-gets)), so a
+client that keeps asking runs into the same limit as one whose
+resizes are being applied.
 
 A resize is refused for a second reason as well, and the two are
 easy to confuse: an X server that will not let a client change the
@@ -118,7 +121,7 @@ the client that sent it. Text identical to what last crossed is not
 sent again, in any of those directions, which is what breaks the loop
 a shared clipboard would otherwise make.
 
-Two limits are worth knowing. A client that connects after another
+Three limits are worth knowing. A client that connects after another
 has copied is not offered that text. It is on the desktop's
 clipboard, so pasting on the desktop still works, and the next copy
 anywhere reaches it.

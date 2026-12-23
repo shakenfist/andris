@@ -189,8 +189,6 @@ async fn close_waits_for_the_client_to_close() {
 async fn a_cancelled_session_closes_its_stream_in_an_orderly_way() {
     let (mut conn, _client, session, shut_down) = pair_recording::<MainOpcode>();
     let waiting = tokio::spawn(async move { conn.recv().await });
-    // Let the channel reach the read it is cancelled out of.
-    tokio::time::sleep(Duration::from_millis(50)).await;
     assert!(
         !shut_down.load(Ordering::SeqCst),
         "closed before cancelling"
@@ -293,16 +291,20 @@ async fn drive_lets_a_cancelled_channel_close_itself() {
     let (conn, _client, session, shut_down) = pair_recording::<MainOpcode>();
     let returned = Arc::new(AtomicBool::new(false));
     let handler_returned = returned.clone();
+    // `drive` does not start a handler for a session already cancelled, so
+    // the test waits until the handler is running before cancelling.
+    let (started_tx, started) = tokio::sync::oneshot::channel();
     let driving = tokio::spawn(drive(
         context(session.clone()),
         conn,
         |_ctx, mut conn| async move {
+            started_tx.send(()).unwrap();
             while conn.recv().await?.is_some() {}
             handler_returned.store(true, Ordering::SeqCst);
             Ok(())
         },
     ));
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    started.await.unwrap();
 
     session.cancel();
     tokio::time::timeout(WAIT, driving).await.unwrap().unwrap();

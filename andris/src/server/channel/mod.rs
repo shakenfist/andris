@@ -443,10 +443,11 @@ impl<O: ServerOpcode> ChannelConn<O> {
 
     /// End andris's side of the stream and go, for a channel whose
     /// session has been cancelled. Unlike [`ChannelConn::close`] it does
-    /// not wait for the client to close its side: andris is shutting the
-    /// session down, so there is nothing further to read and nothing
-    /// left to lose to a reset, and a departing client must not be able
-    /// to hold the shutdown open.
+    /// not wait for the client to close its side, so a departing client
+    /// cannot hold the shutdown open. That makes it best-effort: the
+    /// socket is dropped next, and one dropped with unread data resets
+    /// the connection (see [`ChannelConn::close`]), which can discard the
+    /// close-notify before a slow client has read it.
     ///
     /// Failing to end the stream is logged and not returned. The session
     /// is over either way, and a client that has already gone is the
@@ -561,6 +562,8 @@ impl<O: ServerOpcode> ChannelConn<O> {
                     Common::Handled => Event::Common,
                     Common::Close => {
                         self.closed = true;
+                        self.notify_owed = true;
+                        self.send_close_notify().await;
                         Event::Closed
                     }
                     Common::Channel => Event::Channel(message),

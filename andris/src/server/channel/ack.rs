@@ -23,7 +23,7 @@ use crate::server::opcodes::AckedOpcode;
 
 /// The ack window the cursor channel asks for, as spice-server does. The
 /// display channel asks for a smaller one
-/// ([`DISPLAY_ACK_WINDOW`][super::display::DISPLAY_ACK_WINDOW]), because
+/// ([`DISPLAY_ACK_WINDOW`][crate::server::display::DISPLAY_ACK_WINDOW]), because
 /// its byte budget needs frequent reports.
 pub const ACK_WINDOW: u32 = 20;
 

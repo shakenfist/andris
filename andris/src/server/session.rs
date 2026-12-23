@@ -10,13 +10,13 @@
 //! its stream, and drops the socket of one that misses
 //! [`CANCEL_CLOSE_GRACE`][super::channel::CANCEL_CLOSE_GRACE].
 //! A session that makes way is not cancelled straight away, though:
-//! spice-server drops the old client
-//! without a word, and an auto-reconnecting client takes that for a
-//! network fault and takes the session straight back. So such a session
-//! is only marked replaced, its main channel tells the client why (see
-//! [`Session::replaced`]), and the session ends when that channel does.
-//! Its other channels close as soon as the goodbye is written, and its
-//! inputs reach the desktop no more from the moment it is replaced.
+//! spice-server drops the old client without a word, and an
+//! auto-reconnecting client takes that for a network fault and takes the
+//! session straight back. So such a session is only marked replaced, its
+//! main channel tells the client why (see [`Session::replaced`]), and the
+//! session ends when that channel does. Its other channels close as soon
+//! as the goodbye is written, and its inputs reach the desktop no more
+//! from the moment it is replaced.
 //!
 //! A session holds at most one channel of each type. A new link of a
 //! type the session already has replaces the old channel: claiming the

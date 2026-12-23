@@ -18,13 +18,16 @@ mod support;
 use std::net::IpAddr;
 use std::time::Duration;
 
-use andris::platform::{DisplayGeometry, Frame, LockState, Size};
+use andris::config::DEFAULT_MAX_CLIENTS;
+use andris::platform::{Button, DisplayGeometry, Frame, LockState, Size};
 use shakenfist_spice_protocol::constants::vd_agent::{
     VD_AGENT_ANNOUNCE_CAPABILITIES, VD_AGENT_CLIPBOARD, VD_AGENT_CLIPBOARD_GRAB,
     VD_AGENT_CLIPBOARD_REQUEST, VD_AGENT_CLIPBOARD_SELECTION_CLIPBOARD,
     VD_AGENT_CLIPBOARD_UTF8_TEXT,
 };
-use shakenfist_spice_protocol::constants::{image_compression, keyboard_modifiers};
+use shakenfist_spice_protocol::constants::{
+    image_compression, keyboard_modifiers, mouse_button_id,
+};
 use shakenfist_spice_protocol::messages::vd_agent::{
     Clipboard, ClipboardGrab, ClipboardRequest, ClipboardWireType,
 };
@@ -38,6 +41,7 @@ use shakenfist_spice_protocol::{
 
 use support::agent::{AgentClient, ryll_caps};
 use support::display::{Screen, body, expect_frame, rgba, start};
+use support::input::{button, key, send_button, send_key, wait_for_events};
 use support::{TestClient, TestServer, WAIT, loopback, opening_ping, pong, wait_until};
 
 /// How long to wait before concluding a client is being sent nothing.
@@ -255,6 +259,122 @@ async fn at_capacity_the_quietest_client_is_evicted() {
         chatty_main.recv_within(QUIET).await.is_none(),
         "the client that kept its slot was told something"
     );
+}
+
+/// A key and a mouse button held on one desktop are one client's, and
+/// the desktop must not keep them down once that client is evicted --
+/// while the other client, which is still on it, goes on typing. The
+/// one-slot test in `inputs.rs` shows the release when the new client
+/// replaces the only one; here the evicted client is one of two, the
+/// survivor's own input is the proof that the right session was taken,
+/// and the survivor is made the busier so that it is not the one chosen.
+#[tokio::test]
+async fn evicting_a_client_releases_what_it_holds_and_leaves_the_other_typing() {
+    let server = TestServer::start_with_max_clients(2).await;
+    let (_quiet_main, quiet) = server.open_new_main().await;
+    let (_busy_main, busy) = server.open_new_main().await;
+    let quiet_session = server.live_session(quiet);
+    let busy_session = server.live_session(busy);
+    let (mut quiet_inputs, _) = open_inputs(&server, quiet).await;
+    let (mut busy_inputs, _) = open_inputs(&server, busy).await;
+
+    send_key(&mut quiet_inputs, inputs_client::KEY_DOWN, 0x4BE0).await;
+    send_button(
+        &mut quiet_inputs,
+        inputs_client::MOUSE_PRESS,
+        mouse_button_id::RIGHT,
+    )
+    .await;
+    let held = wait_for_events(&server, |events| events.len() >= 2).await;
+    assert_eq!(held, vec![key(105, true), button(Button::Right, true)]);
+
+    // Sent after the quiet client's, so that the busy session is the one
+    // heard from more recently.
+    send_key(&mut busy_inputs, inputs_client::KEY_DOWN, 0x1E).await;
+    send_key(&mut busy_inputs, inputs_client::KEY_UP, 0x1E | 0x80).await;
+    let typed = wait_for_events(&server, |events| events.len() >= 2).await;
+    assert_eq!(typed, vec![key(30, true), key(30, false)]);
+    assert!(quiet_session.quiet_for() > busy_session.quiet_for());
+
+    let (_newest_main, newest) = server.open_new_main_from(loopback(9)).await;
+
+    let released = wait_for_events(&server, |events| events.len() >= 2).await;
+    assert_eq!(
+        released,
+        vec![key(105, false), button(Button::Right, false)],
+        "the evicted client's key and button were not released"
+    );
+    quiet_inputs.expect_closed().await;
+    assert_eq!(server.live_ids(), vec![busy, newest]);
+    assert!(!busy_session.is_replaced());
+
+    send_key(&mut busy_inputs, inputs_client::KEY_DOWN, 0x1E).await;
+    send_key(&mut busy_inputs, inputs_client::KEY_UP, 0x1E | 0x80).await;
+    let typed = wait_for_events(&server, |events| events.len() >= 2).await;
+    assert_eq!(
+        typed,
+        vec![key(30, true), key(30, false)],
+        "the client that kept its slot could no longer type"
+    );
+}
+
+/// The shipped default is three clients, so three live clients and a
+/// fourth arriving is what an operator who changed nothing gets. The cap
+/// is [`DEFAULT_MAX_CLIENTS`] rather than a number written here, so that
+/// moving the default is felt by this test: a lower one would evict
+/// while the third client was still arriving, and a higher one would
+/// evict nobody for the fourth.
+///
+/// The quiet client is the second to connect, as in the two-slot test,
+/// so that neither the oldest nor the newest is the right answer.
+#[tokio::test]
+async fn at_the_default_cap_a_fourth_client_evicts_the_quietest_of_three() {
+    assert_eq!(
+        DEFAULT_MAX_CLIENTS, 3,
+        "the test below is written for three"
+    );
+    let server = TestServer::start_with_max_clients(DEFAULT_MAX_CLIENTS).await;
+    let (mut first_main, first) = server.open_new_main().await;
+    let (mut quiet_main, quiet) = server.open_new_main().await;
+    let (mut third_main, third) = server.open_new_main().await;
+    assert_eq!(
+        server.live_ids(),
+        vec![first, quiet, third],
+        "a third client at the default cap cost one of the three its slot"
+    );
+    let quiet_session = server.live_session(quiet);
+    let heard = [server.live_session(first), server.live_session(third)];
+
+    let first_ping = opening_ping(&mut first_main).await;
+    opening_ping(&mut quiet_main).await;
+    let third_ping = opening_ping(&mut third_main).await;
+    pong(&mut first_main, &first_ping).await;
+    pong(&mut third_main, &third_ping).await;
+    wait_until(
+        "both other clients have been heard since the quiet one",
+        || {
+            heard
+                .iter()
+                .all(|session| session.quiet_for() < quiet_session.quiet_for())
+        },
+    )
+    .await;
+
+    let fourth_peer = loopback(9);
+    let (mut fourth_main, fourth) = server.open_new_main_from(fourth_peer).await;
+
+    expect_farewell(&mut quiet_main, fourth_peer).await;
+    assert_eq!(
+        server.live_ids(),
+        vec![first, third, fourth],
+        "the fourth client did not take the quietest client's slot"
+    );
+    assert!(quiet_session.is_replaced());
+    assert!(
+        heard.iter().all(|session| !session.is_replaced()),
+        "a client that was heard from lost its slot"
+    );
+    opening_ping(&mut fourth_main).await;
 }
 
 /// With one slot, a second client still takes the desktop from the

@@ -124,6 +124,81 @@ but the answer was incomplete -- fewer frames than asked for, no input
 injected, no cursor image, no restore token -- in which case the report is
 still on stdout and says what it did see.
 
+### At the console, in a session nobody here created
+
+`session.sh` measures a compositor the spike started. The question a product
+turns on is the opposite one: a session a person logged into at the machine's
+own screen, on a physical monitor. `console.sh` runs the measurements against
+whatever session it is launched from, and needs nothing but that session and
+the binary from `build.sh`.
+
+At the machine, with no second person or machine:
+
+1. Log in at the physical monitor's login screen choosing **GNOME** (the
+   Wayland one; not "GNOME on Xorg", not Xfce). Remote desktop and SSH logins
+   are not this session and are refused.
+2. Open a terminal in it, `cd` to this checkout, and type
+
+   ```
+   ./scripts/wayland-spike/console.sh
+   ```
+
+   A login starts in the home directory, so the path has to be the
+   checkout's; the script finds the binary beside itself.
+
+3. Answer the consent dialog that appears on that screen within a few
+   seconds: share the screen, allow remote control. The cursor step says so on screen:
+   move the pointer over windows with different cursors for a minute and a
+   half. The clipboard step comes last and asks for a second consent
+   dialog, because it runs without the stored token so as not to spend it;
+   answer it too. Every other step runs unattended.
+
+It prints the path of its report, which is under the state directory, not the
+checkout. A step that fails does not stop the next: the clipboard is expected
+to answer `Invalid state`, and that must not cost the damage numbers.
+
+After a reboot, log in the same way and run `./scripts/wayland-spike/console.sh
+replay` from the checkout. It reports whether the stored restore token survived before it
+reports whether the portal honoured it, because a missing file and a refused
+token are different answers. A dialog appearing means it was not honoured;
+nothing in the protocol says so, so note it.
+
+Three things the script checks or works around, because each wastes a trip:
+
+- **It refuses anything but a seat0, Wayland session**, and says what it found
+  instead. An X11 or RDP shell fails in seconds.
+- **`systemd --user` is per user, not per session.** The console login and an
+  RDP desktop of the same user share one session bus and one
+  `xdg-desktop-portal`, so the spike needs no environment of its own. That
+  portal was started before the console login, though, and exports
+  ScreenCast and RemoteDesktop only if it found a backend then. The script
+  checks for both and, if they are missing, says to run `systemctl --user
+  restart xdg-desktop-portal` rather than failing later in every subcommand.
+- **The stimulus is `xterm`, not `gnome-terminal`.** `gnome-terminal` hands
+  its window to the terminal server already on the user's bus, which belongs to
+  the other desktop. The headless runs recorded in `docs/wayland.md` used
+  `gnome-terminal`; an Xwayland window is a different client of the same
+  compositor, so say so beside the numbers.
+
+Environment variables:
+
+- `CLIPBOARD_INBOUND_SECONDS` (default 0): the clipboard's inward half needs
+  somebody to copy text while it waits, so it is skipped;
+  `CLIPBOARD_INBOUND_SECONDS=20 ./scripts/wayland-spike/console.sh` runs it.
+- `CURSOR_TIMEOUT_SECONDS` (default 90): how long the cursor step waits for a
+  cursor image, which arrives only when the pointer changes shape.
+- `RUN_CEILING` (default 1800 seconds): bounds a hang and is not a pace. A step
+  killed at the ceiling has probably lost the stored grant, so re-run `persist`
+  and answer its dialog before rebooting for the replay half; the token
+  paragraphs below explain why.
+- `CONSOLE_SKIP_SEAT_CHECK=1`: drops the whole logind-side block (seat0,
+  Remote and Type=wayland). The environment-side Wayland and compositor checks still apply, and a run with it set is not the
+  physical-monitor measurement.
+
+`all` mode starts with `persist --no-replay`, so it always asks for a fresh
+consent rather than replaying a token an earlier run left behind. Each step's
+JSON report is also kept beside the text report as `<step>-<stamp>.json`.
+
 ### `capture`: the three damage numbers
 
 ```

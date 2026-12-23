@@ -18,14 +18,12 @@ use std::time::{Duration, Instant};
 
 use andris::platform::{Button, InputEvent};
 use shakenfist_spice_protocol::constants::mouse_button_id;
-use shakenfist_spice_protocol::messages::{
-    InputsInit, MouseButton, MousePosition, ReceiveBuffer, WireType,
-};
+use shakenfist_spice_protocol::messages::{InputsInit, MousePosition, ReceiveBuffer, WireType};
 use shakenfist_spice_protocol::{ChannelType, inputs_client, inputs_server, main_server};
 use tokio::io::AsyncReadExt;
 
 use support::display::body;
-use support::input::{key, send_key, wait_for_events};
+use support::input::{key, send_button, send_key, wait_for_events};
 use support::{Captured, TestClient, TestServer, WAIT, opening_ping, pong, wait_until};
 
 /// The deadline these tests give a session: an order of magnitude above
@@ -366,13 +364,12 @@ async fn a_timed_out_clients_held_keys_and_buttons_are_released() {
     let mut inputs = open_inputs(&server, id).await;
 
     send_key(&mut inputs, inputs_client::KEY_DOWN, 0x4BE0).await;
-    let mut press = Vec::new();
-    MouseButton {
-        button: mouse_button_id::RIGHT,
-        buttons_state: 0,
-    }
-    .write(&mut press);
-    inputs.send(inputs_client::MOUSE_PRESS, &press).await;
+    send_button(
+        &mut inputs,
+        inputs_client::MOUSE_PRESS,
+        mouse_button_id::RIGHT,
+    )
+    .await;
     let held = wait_for_events(&server, |events| events.len() >= 2).await;
     assert_eq!(
         held,

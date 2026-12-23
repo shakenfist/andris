@@ -277,8 +277,8 @@ pub struct Args {
     pub max_clients: u16,
 
     /// The longest, in seconds, a client may go without andris receiving
-    /// any message from it on any channel, a ping reply included. One quiet
-    /// for longer is dropped and its place freed. 0 disables the deadline,
+    /// any message from it on any channel, a ping reply included. A client
+    /// quiet for longer is dropped and its place freed. 0 disables the deadline,
     /// and nothing else frees a slot held by a dead connection, so 0 holds
     /// that slot until andris restarts. Otherwise it must be at least two
     /// of the server's ping intervals, so a client answering every ping is

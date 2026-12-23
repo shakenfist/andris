@@ -100,7 +100,9 @@ pub fn offered_channels(audio: bool) -> impl Iterator<Item = ChannelType> {
 // Both constants are 1 and 2, so the sum fits a u16.
 const SUPPORTED_MOUSE_MODES: u16 = (MOUSE_MODE_SERVER | MOUSE_MODE_CLIENT) as u16;
 
-/// Serve a main channel until the client closes it.
+/// Serve a main channel until the client closes it. Main alone is handed
+/// the registry itself, because its agent reaches the other sessions'
+/// clipboards; every other handler is given a `ClientCount`.
 pub async fn run(
     ctx: ChannelContext,
     conn: ChannelConn<MainOpcode>,

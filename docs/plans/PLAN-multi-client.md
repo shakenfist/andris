@@ -850,7 +850,7 @@ state instead of the absence of a log line. The rig gained
 `start_with_max_clients_and_timeout`, there being no constructor that
 set both, and the three test binaries that press keys now share
 `support/input.rs` rather than carrying three copies of `key` and
-`send_key`. 812 tests pass, up from 795.
+`send_key`. 813 tests pass; 795 passed before the #223 split and these four cases.
 
 These are guard tests, and no mutation run has confirmed that each
 fails when the rule beneath it breaks: the breaking change for each was

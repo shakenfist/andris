@@ -827,6 +827,20 @@ mod tests {
         assert!(session.quiet_for() > other.quiet_for());
     }
 
+    /// A `ClientCount` taken before sessions begin still sees them begin
+    /// and end.
+    #[test]
+    fn client_count_follows_the_registry() {
+        let registry = Arc::new(registry_holding(2));
+        let count = registry.client_count();
+        assert!(count.is_empty());
+        let session = registry.begin(peer(1)).unwrap();
+        assert_eq!(count.len(), 1);
+        assert!(!count.is_empty());
+        registry.end(&session);
+        assert!(count.is_empty());
+    }
+
     /// One client's channels closing ends that session alone.
     #[test]
     fn ending_one_session_leaves_the_other() {

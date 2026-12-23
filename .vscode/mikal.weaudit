@@ -145,10 +145,6 @@
       "author": "mikal"
     },
     {
-      "path": "andris/src/server/main_channel.rs",
-      "author": "mikal"
-    },
-    {
       "path": "andris/src/server/opcodes.rs",
       "author": "mikal"
     },
@@ -178,10 +174,6 @@
     },
     {
       "path": "andris/tests/lifetime.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "andris/tests/liveness.rs",
       "author": "mikal"
     },
     {
@@ -377,10 +369,6 @@
       "author": "mikal"
     },
     {
-      "path": "andris/src/config.rs",
-      "author": "mikal"
-    },
-    {
       "path": "andris/src/lib.rs",
       "author": "mikal"
     },
@@ -401,10 +389,6 @@
       "author": "mikal"
     },
     {
-      "path": "andris/src/server/mod.rs",
-      "author": "mikal"
-    },
-    {
       "path": "andris/tests/cli.rs",
       "author": "mikal"
     },
@@ -414,10 +398,6 @@
     },
     {
       "path": "andris/tests/link.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "andris/tests/support/mod.rs",
       "author": "mikal"
     },
     {
@@ -489,10 +469,6 @@
       "author": "mikal"
     },
     {
-      "path": "docs/performance.md",
-      "author": "mikal"
-    },
-    {
       "path": ".github/actions/cargo-cache/action.yml",
       "author": "mikal"
     },
@@ -525,10 +501,6 @@
       "author": "mikal"
     },
     {
-      "path": "andris/src/server/stats.rs",
-      "author": "mikal"
-    },
-    {
       "path": "andris/src/server/updates/heat.rs",
       "author": "mikal"
     },
@@ -546,10 +518,6 @@
     },
     {
       "path": "andris/tests/support/display.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "andris/tests/support",
       "author": "mikal"
     },
     {
@@ -613,23 +581,7 @@
       "author": "mikal"
     },
     {
-      "path": "andris/src/server/inputs.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "andris/tests/inputs.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "andris/tests/multi_client.rs",
-      "author": "mikal"
-    },
-    {
       "path": "andris/tests/x11.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "andris/tests",
       "author": "mikal"
     },
     {
@@ -642,10 +594,6 @@
     },
     {
       "path": "docs/performance",
-      "author": "mikal"
-    },
-    {
-      "path": "docs/several-clients.md",
       "author": "mikal"
     },
     {

@@ -6,7 +6,7 @@
 #
 # Run it from a terminal inside a GNOME Wayland session logged in at seat0, not
 # over RDP or SSH. With no argument it runs persist, capture (--source monitor),
-# clipboard and cursor. 'replay' runs persist alone, after saying whether the
+# cursor and clipboard, in that order. 'replay' runs persist alone, after saying whether the
 # stored restore token survived: a missing file and a refused token differ.
 #
 # The report goes under $XDG_STATE_HOME/wayland-spike/console/ (or the same
@@ -282,7 +282,8 @@ else
     sleep 5
     measure cursor "$SPIKE" cursor --frames 3 --timeout-seconds "$CURSOR_TIMEOUT_SECONDS" \
         --json "$OUT_DIR/cursor-$STAMP.json"
-    # Last, and off the stored grant: it is expected to fail after the portal has consumed the token.
+    # Last, and with --no-token so it neither spends nor rotates the stored grant the post-reboot replay needs.
+    # That makes the portal show a second consent dialog, which the operator must answer.
     measure clipboard "$SPIKE" clipboard --no-token --inbound-seconds "$CLIPBOARD_INBOUND_SECONDS" \
         --json "$OUT_DIR/clipboard-$STAMP.json"
 fi

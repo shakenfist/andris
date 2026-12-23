@@ -147,9 +147,11 @@ At the machine, with no second person or machine:
    checkout's; the script finds the binary beside itself.
 
 3. Answer the consent dialog that appears on that screen within a few
-   seconds: share the screen, allow remote control. Then leave it alone. For
-   the cursor step, which says so on screen, move the pointer over windows with
-   different cursors for a minute and a half; every other step runs unattended.
+   seconds: share the screen, allow remote control. The cursor step says so on screen:
+   move the pointer over windows with different cursors for a minute and a
+   half. The clipboard step comes last and asks for a second consent
+   dialog, because it runs without the stored token so as not to spend it;
+   answer it too. Every other step runs unattended.
 
 It prints the path of its report, which is under the state directory, not the
 checkout. A step that fails does not stop the next: the clipboard is expected
@@ -189,8 +191,8 @@ Environment variables:
   killed at the ceiling has probably lost the stored grant, so re-run `persist`
   and answer its dialog before rebooting for the replay half; the token
   paragraphs below explain why.
-- `CONSOLE_SKIP_SEAT_CHECK=1`: drops only the seat0/Remote assertion. The
-  Wayland and compositor checks still apply, and a run with it set is not the
+- `CONSOLE_SKIP_SEAT_CHECK=1`: drops the whole logind-side block (seat0,
+  Remote and Type=wayland). The environment-side Wayland and compositor checks still apply, and a run with it set is not the
   physical-monitor measurement.
 
 `all` mode starts with `persist --no-replay`, so it always asks for a fresh

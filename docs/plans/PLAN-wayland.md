@@ -1206,7 +1206,7 @@ deliverable.
 
 ### Bugs fixed during this work
 
-None yet. The open issue list was scanned for this plan on
+No pre-existing issue was adopted by this plan. The open issue list was scanned for this plan on
 2026-12-23, over 100 open issues: none concerns Wayland, the
 portals, PipeWire, libei or the cursor, and the only clipboard
 hits were #15 and three closed issues, none of them raised by

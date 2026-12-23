@@ -312,6 +312,17 @@ impl Frame {
     pub const fn byte_len(&self) -> usize {
         self.row_bytes() * self.size.height as usize
     }
+
+    /// How many bytes of a PipeWire chunk a whole frame at this stride
+    /// occupies: every row but the last at full stride, then the last row's
+    /// pixels. The padding after the final row is not part of the picture and
+    /// a producer need not write it, so counting it would read a complete
+    /// frame as a short one.
+    pub const fn strided_byte_len(&self, stride: usize) -> usize {
+        stride
+            .saturating_mul(self.size.height.saturating_sub(1) as usize)
+            .saturating_add(self.row_bytes())
+    }
 }
 
 /// How a frame's changed pixels and its reported damage line up.

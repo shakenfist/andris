@@ -131,9 +131,12 @@ pub struct Arrival {
 #[derive(Serialize)]
 pub struct Coarseness {
     pub screen_area_pixels: u64,
-    pub mean_damage_area_ratio: f64,
-    pub min_damage_area_ratio: f64,
-    pub max_damage_area_ratio: f64,
+    /// Null on a run that measured no frames. All three are an `Option` so
+    /// that such a run cannot be quoted as having measured a coarseness of
+    /// zero, which is the tightest damage a compositor could report.
+    pub mean_damage_area_ratio: Option<f64>,
+    pub min_damage_area_ratio: Option<f64>,
+    pub max_damage_area_ratio: Option<f64>,
     pub frames_reporting_the_whole_frame: u64,
     pub reported_area_union_pixels: u64,
     pub reported_area_sum_pixels: u64,
@@ -374,15 +377,15 @@ fn ratio(part: u64, whole: u64) -> f64 {
     part as f64 / whole as f64
 }
 
-fn mean(values: &[f64]) -> f64 {
+fn mean(values: &[f64]) -> Option<f64> {
     if values.is_empty() {
-        return 0.0;
+        return None;
     }
-    values.iter().sum::<f64>() / values.len() as f64
+    Some(values.iter().sum::<f64>() / values.len() as f64)
 }
 
-fn extreme(values: &[f64], pick: fn(f64, f64) -> f64) -> f64 {
-    values.iter().copied().fold(f64::NAN, pick)
+fn extreme(values: &[f64], pick: fn(f64, f64) -> f64) -> Option<f64> {
+    values.iter().copied().reduce(pick)
 }
 
 /// Write the human summary. Terse, and loud where the answer is a bug.
@@ -438,14 +441,23 @@ pub fn summarise(report: &Report, out: &mut impl Write) -> Result<()> {
         "  arrival       {}/{} measured buffers carried damage metadata",
         report.arrival.buffers_with_damage_metadata, report.arrival.buffers_measured
     )?;
-    writeln!(
-        out,
-        "  coarseness    mean {:.4} of the screen (min {:.4}, max {:.4}); {} frame(s) reported the whole frame",
+    match (
         report.coarseness.mean_damage_area_ratio,
         report.coarseness.min_damage_area_ratio,
         report.coarseness.max_damage_area_ratio,
-        report.coarseness.frames_reporting_the_whole_frame
-    )?;
+    ) {
+        (Some(mean), Some(min), Some(max)) => writeln!(
+            out,
+            "  coarseness    mean {mean:.4} of the screen (min {min:.4}, max {max:.4}); {} frame(s) reported the whole frame",
+            report.coarseness.frames_reporting_the_whole_frame
+        )?,
+        // No frame was measured. Printing a mean of zero here would say the
+        // compositor reported the tightest damage there is.
+        _ => writeln!(
+            out,
+            "  coarseness    not measured: no buffer carried a frame"
+        )?,
+    }
     writeln!(
         out,
         "  soundness     {} changed {}x{} tile(s) outside all reported damage, of {} changed, over {} comparison(s)",
@@ -552,13 +564,23 @@ mod tests {
     #[test]
     fn a_ratio_of_nothing_is_zero_rather_than_a_division_by_zero() {
         assert_eq!(ratio(0, 0), 0.0);
-        assert_eq!(mean(&[]), 0.0);
-        assert!(extreme(&[], f64::min).is_nan());
+        assert_eq!(mean(&[]), None);
+        assert_eq!(extreme(&[], f64::min), None);
+        assert_eq!(extreme(&[], f64::max), None);
     }
 
     #[test]
-    fn extremes_ignore_the_seed() {
-        assert_eq!(extreme(&[0.5, 1.0, 0.25], f64::min), 0.25);
-        assert_eq!(extreme(&[0.5, 1.0, 0.25], f64::max), 1.0);
+    fn a_run_that_measured_nothing_reports_no_coarseness_rather_than_zero() {
+        // A mean of 0.0 beside a null minimum and maximum would read as
+        // damage tighter than any compositor can report, rather than as
+        // nothing having been measured at all.
+        assert_eq!(mean(&[]), None);
+        assert_eq!(mean(&[0.5, 0.25]), Some(0.375));
+    }
+
+    #[test]
+    fn extremes_are_the_values_measured_and_not_a_seed() {
+        assert_eq!(extreme(&[0.5, 1.0, 0.25], f64::min), Some(0.25));
+        assert_eq!(extreme(&[0.5, 1.0, 0.25], f64::max), Some(1.0));
     }
 }

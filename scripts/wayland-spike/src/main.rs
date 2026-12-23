@@ -18,7 +18,9 @@ mod persist;
 mod portal;
 mod report;
 
+use std::fs::Permissions;
 use std::io::Write;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
@@ -144,6 +146,11 @@ enum Command {
         /// have.
         #[arg(long)]
         with_screen_cast: bool,
+        /// Put the inbound selection itself in the report. Off by default,
+        /// because the inward half reads what the operator copied in another
+        /// application and the report is printed and written to a file.
+        #[arg(long)]
+        echo_text: bool,
         /// Where the restore token is kept. A stored token replays a consent
         /// the user has already given, so a run does not ask for another; the
         /// default is the path `persist` writes.
@@ -324,6 +331,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             transfer_seconds,
             inbound_seconds,
             with_screen_cast,
+            echo_text,
             token_path,
             no_token,
             json,
@@ -340,6 +348,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 text,
                 transfer_timeout: Duration::from_secs(transfer_seconds),
                 inbound_timeout: Duration::from_secs(inbound_seconds),
+                echo_text,
             };
             run_clipboard(session, clipboard, token_path, json)
         }
@@ -439,11 +448,26 @@ fn runtime() -> Result<tokio::runtime::Runtime> {
 }
 
 /// Write the report to stdout, and to `json` if one was named.
+///
+/// The file is created 0600, as `persist::store` creates the restore token: a
+/// report carries what the session saw, which for the clipboard subcommand is
+/// the desktop's own selection.
 fn emit<T: serde::Serialize>(report: &T, json: Option<PathBuf>) -> Result<()> {
     let encoded = serde_json::to_string_pretty(report).context("encoding the report as JSON")?;
     println!("{encoded}");
     if let Some(path) = json {
-        std::fs::write(&path, format!("{encoded}\n"))
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&path)
+            .with_context(|| format!("opening the report at {}", path.display()))?;
+        // An existing file keeps its old mode through `mode()`, so set it
+        // explicitly, as persist::store does.
+        file.set_permissions(Permissions::from_mode(0o600))
+            .with_context(|| format!("restricting {}", path.display()))?;
+        file.write_all(format!("{encoded}\n").as_bytes())
             .with_context(|| format!("writing the report to {}", path.display()))?;
     }
     Ok(())

@@ -492,23 +492,21 @@ something #4380 does not: a statement about the version actually
 installed.
 
 **5. Session sources are tried cheapest-gate-first, and the
-console session is still tried.** Order:
+console session is still tried.** The first source this plan named,
 `gnome-remote-desktop-headless` (gate 2, one `systemctl --user
-enable`), then the console GNOME Wayland session (gate 1), then
-`mutter --headless --virtual-monitor` (gate 3, an `apt install`).
-Two reasons for that order beyond cost. First, the headless unit
-was the cheapest, and the master plan's convergence expected it
-to be recommended, so it was where the spike was to be debugged.
-Second, nothing of the portal path can be exercised until *some*
-session exists, so the cheapest gate is also the one that unblocks
-all five questions.
+enable`), is not a session source at all: it is a client of Mutter's
+private ScreenCast interface, which is what the findings establish.
+What everything was measured against instead is a headless
+`gnome-shell --virtual-monitor` session, with `gnome-remote-desktop`
+run as a *viewer* so that the operator could answer the consent
+dialog. The remaining order is the console GNOME Wayland session
+(gate 1), then `mutter --headless --virtual-monitor` (gate 3, an
+`apt install`).
 
-The findings withdrew the first source: `gnome-remote-desktop-headless`
-is a client of Mutter's private ScreenCast interface, not a session
-source. The ordering that was followed runs everything against a
-headless `gnome-shell --virtual-monitor` session, with
-`gnome-remote-desktop` as a viewer so that the operator can answer
-the consent dialog.
+Cost is not the only reason for that order. Nothing of the portal
+path can be exercised until *some* session exists, so the cheapest
+gate to open is also the one that unblocks all five questions, and
+is therefore where the spike itself gets debugged.
 
 The console session is not skipped if headless works, because it
 is the only candidate that answers the product question -- it is
@@ -636,11 +634,10 @@ push audit deletes it if the verdict is to decline.
       page contains an answer naming the program that was run,
       the package versions it ran against, and the date -- or
       states the question was not answered and names the gate
-      that was not opened.
-      Two answers are deliberately outstanding and recorded as
-      such: the reboot half of the token question (gate 4,
-      tracked outside the repository) and the clipboard round
-      trip (blocked by `Invalid state`, see `docs/wayland.md`).
+      that was not opened. Two are of the second kind: the reboot
+      half of the token question (gate 4, tracked outside the
+      repository) and the clipboard round trip (blocked by
+      `Invalid state`).
 - [x] For every session source that was tried, the page reports
       all three numbers from decision 3: arrival (buffers with
       metadata, out of N), coarseness (damage area over screen
@@ -660,6 +657,13 @@ push audit deletes it if the verdict is to decline.
 - [x] `git diff develop -- andris/ .devcontainer/` is empty: this
       phase changes no andris source and no build image used by
       `make`.
+- [x] The one gating file outside those paths that this phase does
+      change is `.pre-commit-config.yaml`, where `rust-check` gains
+      `exclude: ^scripts/wayland-spike/`. The hook runs `make lint`
+      over the workspace, which this crate is not in, so without the
+      exclude every commit touching a `.rs` file here would fail.
+      `scripts/wayland-spike/build.sh` is what checks the crate, and
+      `scripts/wayland-spike/README.md` says so.
 - [x] `make lint` and `make test` report the same results as they
       do on `develop`, and the default `make test` reports the
       same test count.

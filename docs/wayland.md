@@ -170,7 +170,9 @@ this frame, which biases the soundness number toward zero. The spike
 records, per frame, how many reported rectangles equal the same slot of
 the previous frame on that buffer
 (`rectangles_repeated_from_buffer`), so a reader can see how much of
-the coverage may be stale.
+the coverage may be stale. That field was added after the two rows
+below were measured, so neither of them reports it; the measurement
+section says what follows from that.
 
 ### Unverified
 
@@ -427,8 +429,19 @@ session and the source:
 | `--source monitor` | `session.sh wayland-spike 1920x1080` | `wayland-spike capture --source monitor` |
 | `--source virtual` | `session.sh wayland-spike none` | `wayland-spike capture --source virtual` |
 
-The `--frames` value each run used was not recorded; the README's
-`capture` section lists the flags.
+Those subcommands are what was run, `--frames` aside: that flag was not
+noted at the time, and the figures below are the only evidence of what
+it was. The default is 60, and both rows are consistent with the
+default having been left alone -- the monitor row's 64 frames are one
+run that measured its 60 and a second that stopped after 4, and the
+virtual row's 18 is a run that ran out of deadline rather than out of
+frames, the window having finished painting. **Both are inferred, not
+recorded**, and the split of the monitor row's 64 into its two runs
+cannot be recovered. The spike does record the figure, as
+`buffers.frames_requested` in its JSON report; what was not kept is the
+reports themselves, only the numbers transcribed into the tables here.
+Anyone re-running these rows should keep the report, which is what
+`--json PATH` is for.
 
 Two rows were not tried, and neither is blocked by a gate in the
 plan's list. `--source window` needs a window chosen from the
@@ -464,6 +477,17 @@ reported region contains every pixel on the screen, so no change can
 fall outside it and soundness cannot fail by construction. A larger
 sample would not make that row say more.
 
+Three changed tiles over at most 62 comparisons -- two of the 64 frames
+were a run's first and so had nothing to be compared against -- is not
+a broken measurement, and what it means is worth stating. The stimulus repaints
+a clock that only ever shows whole seconds, so almost every frame the
+monitor source delivered was pixel-identical to the one before it --
+and reported whole-frame damage anyway. A monitor stream therefore
+sends frames at its own rate rather than at the rate the screen
+changes, and its damage metadata distinguishes neither. The wall-clock
+span of the run was not recorded, so how many frames a second that was
+cannot be stated; the ratio of frames to changes can.
+
 So the number that was worth taking is virtual's: **1998 changed
 64x64 tiles over 17 comparisons, and not one of them outside the
 reported damage**, with zero changed pixels outside it. That is the
@@ -473,6 +497,16 @@ client holding stale pixels. It did not happen here. Seventeen
 comparisons is a small sample and an omission that depends on a race
 would not necessarily show in it, so this is evidence that the
 virtual path is sound rather than proof.
+
+The stale array tail described above is the other reason it is
+evidence rather than proof, and for these two rows it is unquantified:
+`rectangles_repeated_from_buffer` was added to the spike after both
+were measured. The exposure is bounded on one side -- a stale slot can
+only widen the region a frame is credited with, so it can hide an
+omission and cannot invent one -- which means these rows' zeros are
+the weaker direction of the claim, and a non-zero result would have
+been trustworthy on its own. Quantifying it needs a re-run, and
+whoever re-runs should read that field before quoting a zero.
 
 Two details of the virtual row are worth keeping. Thirteen of its 18
 frames did report the whole frame, which is not a contradiction: the
@@ -686,15 +720,17 @@ both interfaces, so asking on the wrong one compiles.
 - Soundness at scale. 1998 changed tiles over 17 comparisons found
   no omission; an omission that depends on a race would not
   necessarily appear in a sample that size.
+- How much of the reported coverage was a stale array tail.
+  `rectangles_repeated_from_buffer` postdates both measured rows, so
+  the figure exists only for a future run.
 - Mutter issue #4380 itself, which was read from search results
   rather than from `gitlab.gnome.org`; that site answers an
   automated fetch with HTTP 406.
 
-Two earlier entries have been struck rather than answered.
-`gnome-shell --nested` is no longer worth testing: it dumped core on
-this host inside three minutes, and reaching the dialog through an
-RDP view onto the headless session worked instead. And the question
-of how a headless consent could be answered at all is settled -- see
+Two things this list does not ask for. `gnome-shell --nested` is not
+worth testing on this host: it dumped core inside three minutes, and
+an RDP view onto the headless session reached the dialog instead. How
+a headless consent can be answered at all is therefore settled -- see
 the note on `gnome-remote-desktop` as a viewer below.
 
 ### Answering the dialog on a headless session

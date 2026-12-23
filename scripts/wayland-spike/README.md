@@ -94,6 +94,13 @@ It needs nothing on the host but Docker, and writes only
 git-ignored. The binary it produces links `libpipewire-0.3.so.0` and runs on
 the host.
 
+This is the only thing that checks the crate. The repository's `rust-check`
+pre-commit hook excludes `scripts/wayland-spike/` -- `scripts/check-rust.sh`
+runs `cargo fmt` and clippy over the workspace in the andris-dev image, and
+this crate is in neither -- and no CI job builds the spike, so `cargo fmt
+--check`, clippy with `-D warnings` and the tests run here or nowhere. Run it
+before committing a change to the crate.
+
 ## Running it
 
 The binary runs on the host, in the session being measured, because the host
@@ -235,6 +242,13 @@ from inside itself: **copy text in another application while it waits.** It
 waits for a `SelectionOwnerChanged` naming another owner, then reads with
 `SelectionRead`.
 
+What arrives is the desktop's real clipboard, so on a working desktop it may be
+a password, a token or a private message. The report says how many bytes came
+and whether they are valid UTF-8, which is all the round trip has to prove, and
+not the text itself; `--echo-text` puts the text in the report for a run where
+the operator knows what they copied. A `--json` file is created 0600 either
+way, as the restore token is.
+
 Only `text/plain;charset=utf-8` is offered and asked for, because andris's
 clipboard seam carries an `Arc<str>` and nothing else. Whatever else the other
 side advertises is recorded in `mime_types_advertised` without being fetched.
@@ -245,6 +259,7 @@ side advertises is recorded in `mime_types_advertised` without being fetched.
 | `--transfer-seconds N` | 10 | How long to wait for the portal to ask for the text. |
 | `--inbound-seconds N` | 20 | How long to wait for another owner. Zero skips the inward half. |
 | `--with-screen-cast` | off | Put a ScreenCast half on the session too. |
+| `--echo-text` | off | Put the inbound selection itself in the report, rather than only its length and UTF-8 validity. |
 | `--token-path PATH` | the path `persist` writes | Replay a stored restore token, so a consent already given is reused rather than asked for again. |
 | `--no-token` | off | Replay no token and ask for no persistence. Every such run needs its own consent. |
 
@@ -359,6 +374,12 @@ once anything is skipped and cannot be matched row for row.
 | `src/cursor.rs` | What a cursor update has to carry to become an andris `CursorShape`, and whether it did. |
 | `src/persist.rs` | The restore token: where it is kept, and what a replay reported. |
 
+`Coverage` rasterises the reported damage into a bitset of one bit a pixel and
+walks a changed tile pixel by pixel. That is sized for being obviously right
+over tens of frames, not for throughput: a backend doing this per frame at 30 Hz
+would allocate and clear 260 KB of bitset in the capture path. Phase 3 should
+inherit the containment reasoning rather than the allocation.
+
 The arithmetic in `src/geometry.rs` is the part worth reviewing: a bug there
 reports zero changed tiles outside the reported damage, which reads as
 "damage is sound" and is indistinguishable from the hoped-for result. Its
@@ -366,3 +387,13 @@ tests cover a tile exactly on a rectangle boundary, a tile straddling two
 adjacent rectangles that together cover it, an empty damage list, a rectangle
 running past the framebuffer edge, a negative origin, a zero-sided rectangle,
 overlapping rectangles, and a padded stride.
+
+The other decision the soundness number rests on is which buffers reach the
+comparison at all, which `usable()` in `src/capture.rs` answers and its tests
+cover at the boundaries: a chunk exactly a frame, one byte short, one that
+stops at the last pixel rather than at the end of the padded last row, a
+corrupted chunk that is otherwise full, and a chunk of zero bytes. Every verdict
+but `Yes` goes through `Measure::skip`, which is the only thing that clears the
+comparison baseline, so a skip cannot forget to -- a baseline wrongly kept
+across a skipped frame invents a soundness failure, and one wrongly cleared
+drops comparisons without saying so.

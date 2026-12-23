@@ -181,8 +181,13 @@ struct Measure {
     previous: Vec<u8>,
     current: Vec<u8>,
     have_previous: bool,
-    /// What each buffer's damage array held the last time it was measured, keyed by file descriptor and map offset.
-    damage_by_buffer: HashMap<(i32, u32), Vec<Rectangle>>,
+    /// What each buffer's damage array held the last time it was measured,
+    /// keyed by the address its data block is mapped at. That is the only
+    /// identity a buffer has under both negotiated data types: a `MemPtr`
+    /// buffer carries no file descriptor of its own, so a key built from one
+    /// would put every buffer in the pool under a single entry and compare
+    /// each frame against a different buffer's rectangles.
+    damage_by_buffer: HashMap<usize, Vec<Rectangle>>,
     tally: Tally,
     frames: Vec<FrameRecord>,
     cursors: Vec<CursorRecord>,
@@ -222,6 +227,21 @@ impl Measure {
             // cursor images rather than on measured frames.
             || (self.request.cursor_meta
                 && self.tally.cursor_bitmaps as usize >= self.request.frames)
+    }
+
+    /// Count a buffer that carried nothing to measure, and clear the
+    /// baseline. A skipped buffer may still have changed the screen, so
+    /// comparing the next frame against the one before it would pin the
+    /// skipped frame's changes on damage that never described them. This is
+    /// the only place the baseline is cleared once a format is negotiated, so
+    /// no skip can forget to.
+    fn skip(&mut self, reason: Skipped) {
+        match reason {
+            Skipped::WithoutData => self.tally.buffers_without_data += 1,
+            Skipped::CursorOnly => self.tally.buffers_corrupted += 1,
+            Skipped::Short => self.tally.buffers_short += 1,
+        }
+        self.have_previous = false;
     }
 
     fn note_buffer_type(&mut self, data_type: DataType) {
@@ -708,6 +728,74 @@ fn read_cursor(cursor: &MetaCursor) -> CursorRecord {
     }
 }
 
+/// Why a dequeued buffer carried nothing to measure. Each variant names both
+/// a tally and the fact that the baseline has to be cleared; `Measure::skip`
+/// is what joins the two.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Skipped {
+    /// No data block at all.
+    WithoutData,
+    /// A chunk with no pixels of its own: Mutter's cursor-only frame.
+    CursorOnly,
+    /// Fewer bytes written than the negotiated frame needs.
+    Short,
+}
+
+/// Whether a dequeued buffer can be measured, and why not when it cannot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Usable {
+    /// The chunk holds a whole frame, written at this stride.
+    Yes {
+        stride: usize,
+    },
+    No(Skipped),
+    /// The chunk reports a stride that is not a byte count, so no frame size
+    /// can be derived from it. A broken producer rather than a frame to skip,
+    /// so the run fails on it.
+    UnreadableStride,
+}
+
+/// The facts about a buffer's data block that decide whether it can be
+/// measured, lifted out of PipeWire's types so the decision can be tested.
+#[derive(Clone, Copy, Debug)]
+struct ChunkFacts {
+    /// Bytes of the mapping the producer says it wrote.
+    size: u64,
+    /// Bytes from the start of one row to the start of the next.
+    stride: i32,
+    corrupted: bool,
+}
+
+/// Decide whether a buffer carries a frame to measure.
+///
+/// Pure, because this is the decision the soundness number rests on and the
+/// one a live stream cannot be made to rehearse: a baseline wrongly kept
+/// across a skipped frame invents a soundness failure, and one wrongly
+/// cleared drops comparisons silently.
+fn usable(chunk: Option<ChunkFacts>, frame: Frame) -> Usable {
+    let Some(chunk) = chunk else {
+        return Usable::No(Skipped::WithoutData);
+    };
+    // Mutter marks a cursor-only frame with chunk size 0 and the corrupted
+    // flag, leaving the damage array holding whatever the previous frame on
+    // this buffer wrote, and PipeWire sets the same flag on data it truncated
+    // or dropped. Asked before the stride, which such a chunk need not carry.
+    if chunk.corrupted || chunk.size == 0 {
+        return Usable::No(Skipped::CursorOnly);
+    }
+    let Ok(stride) = usize::try_from(chunk.stride) else {
+        return Usable::UnreadableStride;
+    };
+    // A chunk too short for the negotiated frame would leave the tail of the
+    // framebuffer holding whatever was there before, and a difference in
+    // bytes nobody wrote reads as a changed tile -- the direction that
+    // invents a soundness failure rather than hiding one.
+    if chunk.size < u64::try_from(frame.strided_byte_len(stride)).unwrap_or(u64::MAX) {
+        return Usable::No(Skipped::Short);
+    }
+    Usable::Yes { stride }
+}
+
 /// Measure one buffer.
 fn on_process(stream: &pipewire::stream::Stream, measure: &Rc<RefCell<Measure>>) -> Result<()> {
     let Some(mut buffer) = stream.dequeue_buffer() else {
@@ -765,41 +853,10 @@ fn on_process(stream: &pipewire::stream::Stream, measure: &Rc<RefCell<Measure>>)
 
     let datas = buffer.datas_mut();
     let Some(data) = datas.first_mut() else {
-        state.tally.buffers_without_data += 1;
-        // As for any skipped buffer, the next measured buffer is a baseline.
-        state.have_previous = false;
+        state.skip(Skipped::WithoutData);
         return Ok(());
     };
     let data_type = data.type_();
-    let buffer_key = (data.fd(), data.as_raw().mapoffset);
-    let chunk = data.chunk();
-    let (chunk_size, chunk_offset, chunk_stride, chunk_flags) =
-        (chunk.size(), chunk.offset(), chunk.stride(), chunk.flags());
-
-    // A buffer with no usable pixels: Mutter marks a cursor-only frame with
-    // chunk size 0 and the corrupted flag, leaving the damage array holding
-    // whatever the previous frame on this buffer wrote, and PipeWire sets the
-    // same flag on data it truncated or dropped. Either way there is nothing
-    // to measure.
-    let cursor_only = chunk_flags.contains(ChunkFlags::CORRUPTED) || chunk_size == 0;
-    if let Some(mut update) = cursor_update.take() {
-        update.dequeued_index = state.tally.buffers_dequeued.saturating_sub(1);
-        update.cursor_only_frame = cursor_only;
-        if update.id != 0 {
-            state.tally.cursor_updates += 1;
-        }
-        if update.bitmap.is_some() {
-            state.tally.cursor_bitmaps += 1;
-        }
-        state.cursors.push(update);
-    }
-    if cursor_only {
-        state.tally.buffers_corrupted += 1;
-        // The skipped buffer may have carried pixels, so as for a short
-        // chunk the next measured buffer must be a baseline.
-        state.have_previous = false;
-        return Ok(());
-    }
     if data_type == DataType::DmaBuf {
         state.note_buffer_type(data_type);
         state.tally.buffers_unmappable += 1;
@@ -808,26 +865,45 @@ fn on_process(stream: &pipewire::stream::Stream, measure: &Rc<RefCell<Measure>>)
              The stream asked for memory-backed buffers, so this should not have been negotiated."
         );
     }
-    let stride = usize::try_from(chunk_stride)
-        .map_err(|_| anyhow!("the buffer reports a stride of {chunk_stride} bytes"))?;
+    // The address the block is mapped at, which is what identifies this buffer
+    // among the pool for the stale-tail comparison below. A null pointer is no
+    // identity, and such a buffer reports no comparison rather than a wrong one.
+    let buffer_key =
+        std::ptr::NonNull::new(data.as_raw().data).map(|block| block.as_ptr() as usize);
+    let chunk = data.chunk();
+    let chunk_offset = chunk.offset();
+    let facts = ChunkFacts {
+        size: u64::from(chunk.size()),
+        stride: chunk.stride(),
+        corrupted: chunk.flags().contains(ChunkFlags::CORRUPTED),
+    };
+    let verdict = usable(Some(facts), negotiated.frame());
 
-    // The chunk says how many bytes of the mapping the producer actually
-    // wrote. A chunk too short for the negotiated frame would leave the tail
-    // of the framebuffer holding whatever was there before, and a difference
-    // in bytes nobody wrote reads as a changed tile -- which is the direction
-    // that invents a soundness failure rather than hiding one.
-    let row_bytes = negotiated.size.width as usize * negotiated.bytes_per_pixel as usize;
-    let frame_bytes = stride
-        .saturating_mul(negotiated.size.height.saturating_sub(1) as usize)
-        .saturating_add(row_bytes);
-    if (chunk_size as usize) < frame_bytes {
-        state.tally.buffers_short += 1;
-        // The skipped chunk carried pixels, so the next measured buffer
-        // must be a baseline: comparing across the gap would pin the
-        // skipped frame's changes on damage that never described them.
-        state.have_previous = false;
-        return Ok(());
+    // A cursor update rides on a buffer with no pixels of its own, so the
+    // record is completed here and pushed before any early return.
+    if let Some(mut update) = cursor_update.take() {
+        update.dequeued_index = state.tally.buffers_dequeued.saturating_sub(1);
+        update.cursor_only_frame = verdict == Usable::No(Skipped::CursorOnly);
+        if update.id != 0 {
+            state.tally.cursor_updates += 1;
+        }
+        if update.bitmap.is_some() {
+            state.tally.cursor_bitmaps += 1;
+        }
+        state.cursors.push(update);
     }
+
+    let stride = match verdict {
+        Usable::No(reason) => {
+            state.skip(reason);
+            return Ok(());
+        }
+        Usable::UnreadableStride => {
+            let reported = facts.stride;
+            return Err(anyhow!("the buffer reports a stride of {reported} bytes"));
+        }
+        Usable::Yes { stride } => stride,
+    };
     let Some(pixels) = data.data() else {
         state.note_buffer_type(data_type);
         state.tally.buffers_unmappable += 1;
@@ -871,16 +947,18 @@ fn on_process(stream: &pipewire::stream::Stream, measure: &Rc<RefCell<Measure>>)
         None
     };
 
-    let repeated = state.damage_by_buffer.get(&buffer_key).map(|earlier| {
-        rectangles
-            .iter()
-            .zip(earlier)
-            .filter(|(now, before)| now == before)
-            .count()
+    let repeated = buffer_key.and_then(|key| {
+        state.damage_by_buffer.get(&key).map(|earlier| {
+            rectangles
+                .iter()
+                .zip(earlier)
+                .filter(|(now, before)| now == before)
+                .count()
+        })
     });
-    state
-        .damage_by_buffer
-        .insert(buffer_key, rectangles.clone());
+    if let Some(key) = buffer_key {
+        state.damage_by_buffer.insert(key, rectangles.clone());
+    }
 
     let index = state.tally.buffers_measured;
     state.frames.push(FrameRecord {
@@ -916,6 +994,112 @@ fn on_process(stream: &pipewire::stream::Stream, measure: &Rc<RefCell<Measure>>)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 4 bytes a pixel, 10 rows of 8 pixels, padded to 40 bytes a row: a
+    /// stride wider than the picture, which is what makes the last row's
+    /// padding a question.
+    fn frame() -> Frame {
+        Frame {
+            size: Size::new(8, 10),
+            bytes_per_pixel: 4,
+            compared_bytes: 3,
+        }
+    }
+
+    fn chunk(size: u64, stride: i32, corrupted: bool) -> Option<ChunkFacts> {
+        Some(ChunkFacts {
+            size,
+            stride,
+            corrupted,
+        })
+    }
+
+    #[test]
+    fn a_whole_frame_is_measured_and_a_byte_short_is_not() {
+        let whole = frame().strided_byte_len(40) as u64;
+        assert_eq!(whole, 9 * 40 + 32);
+        assert_eq!(
+            usable(chunk(whole, 40, false), frame()),
+            Usable::Yes { stride: 40 }
+        );
+        assert_eq!(
+            usable(chunk(whole - 1, 40, false), frame()),
+            Usable::No(Skipped::Short)
+        );
+        // The padding after the final row is not the picture, so a chunk that
+        // stops at the last pixel is whole and one that stops a row early is
+        // not: the boundary sits between those two.
+        assert_eq!(
+            usable(chunk(10 * 40, 40, false), frame()),
+            Usable::Yes { stride: 40 }
+        );
+        assert_eq!(
+            usable(chunk(9 * 40, 40, false), frame()),
+            Usable::No(Skipped::Short)
+        );
+    }
+
+    #[test]
+    fn a_corrupted_or_empty_chunk_is_cursor_only_however_big_it_is() {
+        let whole = frame().strided_byte_len(40) as u64;
+        assert_eq!(
+            usable(chunk(whole, 40, true), frame()),
+            Usable::No(Skipped::CursorOnly)
+        );
+        assert_eq!(
+            usable(chunk(0, 40, false), frame()),
+            Usable::No(Skipped::CursorOnly)
+        );
+        // A cursor-only chunk need not carry a usable stride, so the flag is
+        // read before the stride and not after it.
+        assert_eq!(
+            usable(chunk(0, -1, false), frame()),
+            Usable::No(Skipped::CursorOnly)
+        );
+    }
+
+    #[test]
+    fn a_buffer_with_no_data_block_is_skipped() {
+        assert_eq!(usable(None, frame()), Usable::No(Skipped::WithoutData));
+    }
+
+    #[test]
+    fn a_stride_that_is_not_a_byte_count_fails_the_run() {
+        assert_eq!(
+            usable(chunk(4096, -40, false), frame()),
+            Usable::UnreadableStride
+        );
+    }
+
+    #[test]
+    fn every_skip_counts_its_buffer_and_clears_the_baseline() {
+        for reason in [Skipped::WithoutData, Skipped::CursorOnly, Skipped::Short] {
+            let mut state = Measure::new(CaptureRequest {
+                node_id: 0,
+                frames: 1,
+                damage_slots: 1,
+                buffers: None,
+                timeout: Duration::from_secs(1),
+                cursor_meta: false,
+            });
+            state.have_previous = true;
+            state.skip(reason);
+            assert!(!state.have_previous, "{reason:?} kept the baseline");
+            let tally = &state.tally;
+            let counted = match reason {
+                Skipped::WithoutData => tally.buffers_without_data,
+                Skipped::CursorOnly => tally.buffers_corrupted,
+                Skipped::Short => tally.buffers_short,
+            };
+            assert_eq!(counted, 1, "{reason:?} was not counted");
+            assert_eq!(
+                tally.buffers_without_data + tally.buffers_corrupted + tally.buffers_short,
+                1,
+                "{reason:?} counted a buffer that was not skipped for that reason"
+            );
+            assert_eq!(tally.buffers_measured, 0, "{reason:?} measured a buffer");
+        }
+    }
 
     #[test]
     fn the_buffers_pod_asks_for_one_memory_backed_block() {

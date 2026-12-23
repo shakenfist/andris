@@ -40,6 +40,11 @@ pub struct ClipboardRequest {
     /// How long to wait for something else on the desktop to take the
     /// clipboard, for the inward half. Zero skips it.
     pub inbound_timeout: Duration,
+    /// Put the inbound selection itself in the report. Off by default: the
+    /// inward half reads whatever the operator copied in another application,
+    /// which on a working desktop may be a password or a private message, and
+    /// the report goes to stdout and to `--json`.
+    pub echo_text: bool,
 }
 
 /// Run the round trip against an already-started session.
@@ -193,6 +198,7 @@ where
             mime_types_advertised: Vec::new(),
             text_mime_advertised: false,
             bytes_read: 0,
+            text_is_utf8: false,
             text: None,
             read_error: None,
             waited_ms: u64::try_from(waiting.elapsed().as_millis()).unwrap_or(u64::MAX),
@@ -223,16 +229,31 @@ where
         Err(error) => read_error = Some(error.to_string()),
     }
 
+    let bytes_read = bytes.len();
+    let (text_is_utf8, text) = read_back(bytes, request.echo_text);
     Ok(Inward {
         owner_changes: seen,
         owner_changed: true,
         mime_types_advertised: advertised,
         text_mime_advertised: text_offered,
-        bytes_read: bytes.len(),
-        text: String::from_utf8(bytes).ok(),
+        bytes_read,
+        text_is_utf8,
+        text,
         read_error,
         waited_ms: u64::try_from(waiting.elapsed().as_millis()).unwrap_or(u64::MAX),
     })
+}
+
+/// What the report says about the bytes read off the selection: whether they
+/// decoded as UTF-8, and the text itself only if it was asked for.
+///
+/// Separated from the read so that the gate can be tested. The bytes are the
+/// desktop's own clipboard, so the default has to be that they do not reach a
+/// report that is printed and written to a file.
+fn read_back(bytes: Vec<u8>, echo: bool) -> (bool, Option<String>) {
+    let decoded = String::from_utf8(bytes).ok();
+    let is_utf8 = decoded.is_some();
+    (is_utf8, if echo { decoded } else { None })
 }
 
 #[derive(Serialize)]
@@ -279,6 +300,10 @@ pub struct Inward {
     pub mime_types_advertised: Vec<String>,
     pub text_mime_advertised: bool,
     pub bytes_read: usize,
+    /// Whether the bytes read decoded as UTF-8, which is all andris's
+    /// `Arc<str>` seam needs to know about them.
+    pub text_is_utf8: bool,
+    /// The selection itself, only when `--echo-text` asked for it.
     pub text: Option<String>,
     pub read_error: Option<String>,
     pub waited_ms: u64,
@@ -308,7 +333,9 @@ impl Notes {
             inward: "SelectionRead needs somebody else to own the selection, which the spike \
                      cannot arrange from inside itself: copy text in another application while it \
                      waits. The portal also announces this session's own selection, so the wait \
-                     is for an announcement that names another owner.",
+                     is for an announcement that names another owner. What arrives is whatever is \
+                     really on the desktop clipboard, so the report carries its length and its \
+                     UTF-8 validity and not the text, unless --echo-text asked for it.",
             mime_types: "Only text/plain;charset=utf-8 is offered and read, because andris's \
                          clipboard seam carries an Arc<str> and nothing else. What the other side \
                          advertises is recorded in mime_types_advertised without being fetched.",
@@ -364,6 +391,22 @@ pub fn summarise(report: &ClipboardReport, out: &mut impl Write) -> Result<()> {
                     " (the owner did not advertise UTF-8 text)"
                 }
             )?;
+            if inward.bytes_read > 0 {
+                writeln!(
+                    out,
+                    "                the bytes read {} valid UTF-8{}",
+                    if inward.text_is_utf8 {
+                        "are"
+                    } else {
+                        "are NOT"
+                    },
+                    if inward.text.is_some() {
+                        "; --echo-text put the selection itself in the report"
+                    } else {
+                        " (the selection itself is not reported; --echo-text reports it)"
+                    }
+                )?;
+            }
             if !inward.mime_types_advertised.is_empty() {
                 writeln!(
                     out,
@@ -377,4 +420,28 @@ pub fn summarise(report: &ClipboardReport, out: &mut impl Write) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_selection_is_reported_only_when_it_was_asked_for() {
+        let text = b"a password, as far as this can tell".to_vec();
+        assert_eq!(read_back(text.clone(), false), (true, None));
+        assert_eq!(
+            read_back(text.clone(), true),
+            (true, Some(String::from_utf8(text).expect("utf-8")))
+        );
+    }
+
+    #[test]
+    fn bytes_that_are_not_utf8_say_so_and_are_still_withheld() {
+        // andris's seam carries an Arc<str>, so whether the bytes decode is
+        // the fact the round trip turns on; the bytes themselves are not it.
+        let bytes = vec![0xff, 0xfe, b'a'];
+        assert_eq!(read_back(bytes.clone(), false), (false, None));
+        assert_eq!(read_back(bytes, true), (false, None));
+    }
 }

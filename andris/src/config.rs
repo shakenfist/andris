@@ -276,13 +276,13 @@ pub struct Args {
     )]
     pub max_clients: u16,
 
-    /// The longest, in seconds, that a client may go without andris
-    /// receiving any message from it on any of its channels, a reply to
-    /// a ping included. A client quiet for longer is dropped and its
-    /// place freed. 0 disables the deadline. Otherwise it must be at
-    /// least two of the intervals between the server's pings, so that a
-    /// client answering every ping it is sent is never dropped for the
-    /// silence between two of them.
+    /// The longest, in seconds, a client may go without andris receiving
+    /// any message from it on any channel, a ping reply included. One quiet
+    /// for longer is dropped and its place freed. 0 disables the deadline,
+    /// and nothing else frees a slot held by a dead connection, so 0 holds
+    /// that slot until andris restarts. Otherwise it must be at least two
+    /// of the server's ping intervals, so a client answering every ping is
+    /// never dropped for the silence between two of them.
     #[arg(
         long,
         value_name = "SECONDS",

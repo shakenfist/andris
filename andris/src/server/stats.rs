@@ -1320,8 +1320,17 @@ mod tests {
     #[test]
     fn a_session_snapshot_carries_the_process_figures() {
         let snapshot = Stats::default().snapshot();
-        assert!(snapshot.process_cpu_us.is_some());
         #[cfg(target_os = "linux")]
-        assert!(snapshot.process_rss_bytes.is_some_and(|rss| rss > 0));
+        {
+            assert!(snapshot.process_cpu_us.is_some());
+            assert!(snapshot.process_rss_bytes.is_some_and(|rss| rss > 0));
+        }
+        // Off Linux there is no `/proc` to read, and `process.rs` promises
+        // both figures are `None` rather than wrong.
+        #[cfg(not(target_os = "linux"))]
+        {
+            assert!(snapshot.process_cpu_us.is_none());
+            assert!(snapshot.process_rss_bytes.is_none());
+        }
     }
 }

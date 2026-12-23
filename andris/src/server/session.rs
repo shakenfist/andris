@@ -524,7 +524,31 @@ pub struct SessionRegistry {
     max_clients: NonZeroUsize,
 }
 
+/// How many clients are connected, read from the [`SessionRegistry`]. A
+/// channel handler is given this and not the registry: one that began or
+/// ended sessions from inside a message would be deciding who is
+/// connected while serving one of them.
+#[derive(Clone, Debug)]
+pub struct ClientCount(Arc<SessionRegistry>);
+
+impl ClientCount {
+    /// How many sessions are live.
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Whether no session is live.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
 impl SessionRegistry {
+    /// A handle that reads how many sessions are live, and nothing else.
+    pub fn client_count(self: &Arc<Self>) -> ClientCount {
+        ClientCount(self.clone())
+    }
+
     /// A registry holding `max_clients` sessions at once.
     pub fn new(max_clients: NonZeroUsize) -> Self {
         Self {

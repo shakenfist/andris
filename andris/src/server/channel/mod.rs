@@ -38,7 +38,7 @@ use tracing::{debug, info, warn};
 
 use super::display::DisplayOptions;
 use super::opcodes::ServerOpcode;
-use super::session::{ClosedFirst, Session, SessionRegistry};
+use super::session::{ClientCount, ClosedFirst, Session};
 use crate::platform::Platform;
 
 pub mod ack;
@@ -149,12 +149,8 @@ pub struct ChannelContext {
     /// How a display channel paces its frames, and whether it may send
     /// JPEG.
     pub display: DisplayOptions,
-    /// Every session the server holds, so that a handler can tell how
-    /// many clients are connected. It is read only through
-    /// [`SessionRegistry::len`]: a handler that began or ended sessions
-    /// from inside a message would be deciding who is connected while
-    /// serving one of them.
-    pub registry: Arc<SessionRegistry>,
+    /// How many clients are connected.
+    pub clients: ClientCount,
 }
 
 /// Run `handler` on `conn` until it returns or the session is

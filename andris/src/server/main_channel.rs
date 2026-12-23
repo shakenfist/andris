@@ -59,7 +59,7 @@ use super::agent::{AGENT_WINDOW, Agent, ClipboardChange};
 use super::channel::{ChannelConn, ChannelContext};
 use super::opcodes::MainOpcode;
 use super::process;
-use super::session::{MouseMode, Session, SessionRegistry};
+use super::session::{ClientCount, MouseMode, Session, SessionRegistry};
 use super::stats::{Reporter, STATS_INTERVAL, StatsSnapshot, micros};
 
 /// How often the main channel pings the client.
@@ -101,8 +101,12 @@ pub fn offered_channels(audio: bool) -> impl Iterator<Item = ChannelType> {
 const SUPPORTED_MOUSE_MODES: u16 = (MOUSE_MODE_SERVER | MOUSE_MODE_CLIENT) as u16;
 
 /// Serve a main channel until the client closes it.
-pub async fn run(ctx: ChannelContext, conn: ChannelConn<MainOpcode>) -> Result<()> {
-    serve_reporting(ctx, conn, PING_INTERVAL, STATS_INTERVAL).await
+pub async fn run(
+    ctx: ChannelContext,
+    conn: ChannelConn<MainOpcode>,
+    registry: Arc<SessionRegistry>,
+) -> Result<()> {
+    serve_reporting(ctx, conn, registry, PING_INTERVAL, STATS_INTERVAL).await
 }
 
 /// Logs the whole session's metrics when dropped: that is, when the main
@@ -111,7 +115,7 @@ pub async fn run(ctx: ChannelContext, conn: ChannelConn<MainOpcode>) -> Result<(
 /// says which channel closed first, and why, even when that was main.
 pub struct SessionSummary {
     session: Arc<Session>,
-    registry: Arc<SessionRegistry>,
+    clients: ClientCount,
     /// The process's CPU time, in microseconds, when the session began:
     /// the line reports what the process used during the session, not
     /// since it started.
@@ -119,14 +123,14 @@ pub struct SessionSummary {
 }
 
 impl SessionSummary {
-    /// A summary of `session`, written when it is dropped. `registry` is
+    /// A summary of `session`, written when it is dropped. `clients` is
     /// where the line's count of live clients is read: the summary is
     /// dropped before the session is ended, so the count includes
     /// `session` itself.
-    pub fn new(session: Arc<Session>, registry: Arc<SessionRegistry>) -> Self {
+    pub fn new(session: Arc<Session>, clients: ClientCount) -> Self {
         Self {
             session,
-            registry,
+            clients,
             cpu_at_start: process::cpu_time().map(micros),
         }
     }
@@ -179,7 +183,7 @@ impl Drop for SessionSummary {
                 reported_quiet_for(&self.session).map(|quiet| quiet.as_millis()),
             "session ends after {:.1} s: {}; {} kB written in all",
             elapsed.as_secs_f64(),
-            session_summary(stats, self.cpu_at_start, elapsed, self.registry.len()),
+            session_summary(stats, self.cpu_at_start, elapsed, self.clients.len()),
             stats.total_bytes() / 1000,
         );
     }
@@ -189,9 +193,10 @@ impl Drop for SessionSummary {
 pub async fn serve(
     ctx: ChannelContext,
     conn: ChannelConn<MainOpcode>,
+    registry: Arc<SessionRegistry>,
     ping_interval: Duration,
 ) -> Result<()> {
-    serve_reporting(ctx, conn, ping_interval, STATS_INTERVAL).await
+    serve_reporting(ctx, conn, registry, ping_interval, STATS_INTERVAL).await
 }
 
 /// Serve a main channel, pinging every `ping_interval` and logging the
@@ -199,11 +204,12 @@ pub async fn serve(
 pub async fn serve_reporting(
     ctx: ChannelContext,
     mut conn: ChannelConn<MainOpcode>,
+    registry: Arc<SessionRegistry>,
     ping_interval: Duration,
     stats_interval: Duration,
 ) -> Result<()> {
     let session = ctx.session.clone();
-    let mut agent = Agent::new(&session, &ctx.platform, ctx.registry.clone());
+    let mut agent = Agent::new(&session, &ctx.platform, registry);
 
     let init = MainInit {
         session_id: session.id(),
@@ -279,7 +285,7 @@ pub async fn serve_reporting(
                 if let Some(line) = reporter.interval_line(
                     session.stats(),
                     now - reported,
-                    ctx.registry.len(),
+                    ctx.clients.len(),
                 ) {
                     info!(session = session.id(), "metrics: {line}");
                 }
@@ -475,11 +481,11 @@ mod tests {
             caps: ClientCaps::default(),
             channel_id: 0,
             display: DisplayOptions::default(),
-            registry,
+            clients: registry.client_count(),
         };
         let (server_end, mut client_end) = tokio::io::duplex(64 * 1024);
         let conn = ChannelConn::<MainOpcode>::new(server_end, session);
-        let task = tokio::spawn(serve(ctx, conn, Duration::from_millis(20)));
+        let task = tokio::spawn(serve(ctx, conn, registry, Duration::from_millis(20)));
 
         let mut wire = WireReader::new(WAIT);
         let mut ping_ids = Vec::new();
@@ -523,11 +529,11 @@ mod tests {
                 caps: ClientCaps::default(),
                 channel_id: 0,
                 display: DisplayOptions::default(),
-                registry,
+                clients: registry.client_count(),
             };
             let (server_end, client) = tokio::io::duplex(capacity);
             let conn = ChannelConn::<MainOpcode>::new(server_end, session.clone());
-            let task = tokio::spawn(serve(ctx, conn, Duration::from_secs(3600)));
+            let task = tokio::spawn(serve(ctx, conn, registry, Duration::from_secs(3600)));
             Self {
                 _platform: platform,
                 session,

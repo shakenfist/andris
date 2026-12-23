@@ -805,7 +805,7 @@ async fn serve_channel(stream: SpiceStream, linked: Linked, shared: &Shared) {
         caps: linked.caps,
         channel_id: linked.channel_id,
         display: shared.display,
-        registry: shared.registry.clone(),
+        clients: shared.registry.client_count(),
     };
     match linked.channel {
         ServedChannel::Main => {
@@ -816,7 +816,8 @@ async fn serve_channel(stream: SpiceStream, linked: Linked, shared: &Shared) {
             // Dropped before `_end`, so the summary precedes "session
             // ends", and after `drive`, so it sees how main closed.
             let _summary =
-                main_channel::SessionSummary::new(session.clone(), shared.registry.clone());
+                main_channel::SessionSummary::new(session.clone(), shared.registry.client_count());
+            let registry = shared.registry.clone();
             let conn = ChannelConn::<MainOpcode>::new(stream, session.clone());
             // A replaced session ends when its main channel has said
             // goodbye, or after FAREWELL_TIMEOUT if it has not.
@@ -825,7 +826,9 @@ async fn serve_channel(stream: SpiceStream, linked: Linked, shared: &Shared) {
                 tokio::time::sleep(main_channel::FAREWELL_TIMEOUT).await;
             };
             tokio::select! {
-                () = drive(ctx, conn, main_channel::run) => {}
+                () = drive(ctx, conn, move |ctx, conn| {
+                    main_channel::run(ctx, conn, registry)
+                }) => {}
                 () = overdue => info!(
                     session = session.id(),
                     "the replaced client did not close in time; ending its session"

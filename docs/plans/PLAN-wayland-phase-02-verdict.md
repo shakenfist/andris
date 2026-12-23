@@ -184,6 +184,14 @@ corrections rather than rediscover the faults.
    answered after every reboot is not something a remote desktop
    can be built on. Mikal is at the machine anyway.
 
+   **Corrected during execution.** This said "one trip to the
+   machine, not two", which is true of Mikal's presence and false of
+   the work. Andris is developed on the host that gate 4 reboots, so
+   the session driving the measurement does not survive it: the
+   sequence is store a token, reboot, then log in again and replay.
+   It remains one trip and two sessions, and `console.sh replay`
+   exists so the second needs no preparation of its own.
+
 4. **The clipboard and cursor gaps become named limitations, not
    phase 2 work.** Neither changes the session-source
    recommendation, which is what this phase is for, and each costs
@@ -276,6 +284,41 @@ Falsifiable items. Each is checkable by someone who was not here.
 - [ ] `pre-commit run --all-files` passes. `make lint` and `make
       test` are not required to change, since no Rust in the cargo
       workspace changed, but they must still pass.
+
+## Execution notes
+
+- **2026-12-24 AEST.** Back brief answered: run step 2a now and hold
+  gates 1 and 4 until Mikal is next at the machine; this session may
+  push the branch and open the pull request. The pull request
+  therefore covers step 2a alone, with the phase unfinished -- the
+  caveat was put to him and he chose it anyway, so the pull request
+  says plainly which steps remain.
+- **Step 2a ran at the plan's model and effort** (sonnet, medium) and
+  needed no new Rust, as the plan predicted: `--source monitor` and
+  every subcommand already existed, so the step was a preflight, a
+  runbook and a build.
+- **Decision 3 was corrected at its source**, above: gate 4 reboots
+  the machine andris is developed on, so step 2c necessarily spans
+  two sessions. `console.sh replay` is the second session's entry
+  point.
+- **One question step 2a could not settle by reading**, and it is a
+  trip-wasting one if it goes wrong: `xdg-desktop-portal` is
+  long-lived and decides at its own start which interfaces to export,
+  and whether it re-probes after a console login could not be
+  established from the source or the unit files. The script checks
+  for both interfaces in preflight and, if either is missing, prints
+  `systemctl --user restart xdg-desktop-portal` as the remedy rather
+  than failing later in every subcommand. It does not restart the
+  service itself, that being a service change and so Mikal's.
+- **`systemd --user` is per user, not per session**, so the console
+  login and the xrdp desktop share one bus and one portal instance
+  (pid 890494 at the time of the check). The spike needs no
+  environment of its own, which is why step 2a added no session mode.
+- **The stimulus differs from the earlier runs.** `gnome-terminal`
+  hands its window to the terminal server already on the user's bus,
+  which belongs to the xrdp desktop, so `console.sh` uses `xterm`.
+  Step 2d records that beside the numbers rather than comparing the
+  two as like for like.
 
 ## Back brief
 

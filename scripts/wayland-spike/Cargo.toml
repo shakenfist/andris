@@ -1,0 +1,28 @@
+# Not a member of the repository's cargo workspace: the empty
+# [workspace] table below is what keeps it out, so the root
+# Cargo.toml's members list stays as it is and nothing here reaches
+# andris's dependency tree, the default build or the published wheel.
+[workspace]
+
+[package]
+name = "wayland-spike"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+license = "Apache-2.0"
+authors = ["Michael Still <mikal@stillhq.com>"]
+publish = false
+
+# libspa is reached through `pipewire::spa`, and the SPA constants through
+# `pipewire::spa::sys`, so neither is a dependency of its own: that way the
+# two cannot resolve to versions that disagree.
+[dependencies]
+anyhow = "1"
+ashpd = { version = "0.14", default-features = false, features = ["clipboard", "remote_desktop", "screencast", "tokio"] }
+clap = { version = "4", features = ["derive"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+pipewire = "0.10"
+reis = { version = "0.7", features = ["tokio"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["net", "rt-multi-thread", "time"] }

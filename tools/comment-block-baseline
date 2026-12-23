@@ -34,6 +34,7 @@
 79 79 scripts/e2e.sh
 24 24 scripts/kerbside-lane/compose.override.yml
 17 17 scripts/kerbside-lane/fetch.sh
+17 17 scripts/wayland-spike/session.sh
 22 22 scripts/wheel-smoke-in-container.sh
 27 27 scripts/wheel-smoke.sh
 73 54 scripts/xrdp-testbed/run.sh

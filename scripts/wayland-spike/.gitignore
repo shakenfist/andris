@@ -1,0 +1,6 @@
+# Cargo's build directory and the crate cache build.sh populates.
+/target/
+/.cargo-cache/
+
+# The binary build.sh drops here.
+/wayland-spike

@@ -509,7 +509,7 @@ async fn recv_handles_common_messages_and_returns_the_rest() {
 
 #[tokio::test]
 async fn disconnecting_closes_the_channel() {
-    let (mut conn, mut client) = pair::<InputsOpcode>();
+    let (mut conn, mut client, _session, shut_down) = pair_recording::<InputsOpcode>();
     client_send_msg(
         &mut client,
         main_client::DISCONNECTING,
@@ -522,6 +522,25 @@ async fn disconnecting_closes_the_channel() {
     client_send(&mut client, 101, &[]).await;
     assert!(conn.recv().await.unwrap().is_none());
     assert!(conn.recv().await.unwrap().is_none(), "stays closed");
+    assert!(
+        shut_down.load(Ordering::SeqCst),
+        "DISCONNECTING ends andris's side of the stream"
+    );
+}
+
+/// The cursor and playback channels notice cancellation only here.
+#[tokio::test]
+async fn recv_and_ignore_ends_the_stream_when_the_session_is_cancelled() {
+    let (mut conn, _client, session, shut_down) = pair_recording::<CursorOpcode>();
+    let waiting = tokio::spawn(async move { conn.recv_and_ignore().await });
+    session.cancel();
+    let more = tokio::time::timeout(WAIT, waiting)
+        .await
+        .expect("the channel did not notice the cancellation")
+        .unwrap()
+        .unwrap();
+    assert!(!more, "the channel reports itself closed");
+    assert!(shut_down.load(Ordering::SeqCst), "the stream was ended");
 }
 
 #[tokio::test]

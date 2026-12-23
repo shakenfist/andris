@@ -157,16 +157,6 @@ pub struct ChannelContext {
     pub registry: Arc<SessionRegistry>,
 }
 
-impl ChannelContext {
-    /// Return once the session has been cancelled. Cancel-safe. A handler
-    /// need not watch for this: [`ChannelConn::recv`] reports the channel
-    /// closed when it happens, and [`drive`] drops a handler that has not
-    /// returned within [`CANCEL_CLOSE_GRACE`] of it.
-    pub async fn cancelled(&self) {
-        self.session.cancelled().await
-    }
-}
-
 /// Run `handler` on `conn` until it returns or the session is
 /// cancelled. A cancelled handler is given [`CANCEL_CLOSE_GRACE`] to
 /// return on its own, and is then dropped, closing the socket. A
@@ -447,14 +437,28 @@ impl<O: ServerOpcode> ChannelConn<O> {
     /// cannot hold the shutdown open. That makes it best-effort: the
     /// socket is dropped next, and one dropped with unread data resets
     /// the connection (see [`ChannelConn::close`]), which can discard the
-    /// close-notify before a slow client has read it.
+    /// close-notify before a slow client has read it. So after the
+    /// shutdown it discards what the client sends until the client closes
+    /// its side, all within [`CLOSE_NOTIFY_TIMEOUT`], to drop the socket
+    /// with an empty receive queue.
     ///
     /// Failing to end the stream is logged and not returned. The session
     /// is over either way, and a client that has already gone is the
     /// usual reason.
     async fn send_close_notify(&mut self) {
         let channel = O::CHANNEL.name();
-        let outcome = tokio::time::timeout(CLOSE_NOTIFY_TIMEOUT, self.stream.shutdown()).await;
+        let stream = &mut self.stream;
+        let outcome = tokio::time::timeout(CLOSE_NOTIFY_TIMEOUT, async {
+            stream.shutdown().await?;
+            let mut discard = [0u8; 4096];
+            while let Ok(n) = stream.read(&mut discard).await {
+                if n == 0 {
+                    break;
+                }
+            }
+            Ok::<(), std::io::Error>(())
+        })
+        .await;
         self.notify_owed = false;
         match outcome {
             Ok(Ok(())) => debug!(

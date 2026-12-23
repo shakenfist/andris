@@ -49,10 +49,11 @@ events on the root window and reports each rectangle to a `DamageHub`
 (`platform/damage.rs`), which rounds it out to 64x64 tiles in every
 subscriber's pending `Region`. The display channel (`server/display.rs`)
 holds one `DamageSubscription`. When damage is pending, the frame
-interval has passed, the ack window (`server/channel/ack.rs`) has room and the byte budget
-has room for a frame of the last one's size, it takes the damage and asks the platform to capture those tiles, on the
-blocking pool. The capture thread (`platform/x11/capture.rs`) reads them
-with MIT-SHM (`platform/x11/shm.rs`) or `GetImage`. The update encoder
+interval has passed, the ack window (`server/channel/ack.rs`) has
+room and the byte budget has room for a frame of the last one's size,
+it takes the damage and asks the platform to capture those tiles, on
+the blocking pool. The capture thread (`platform/x11/capture.rs`)
+reads them with MIT-SHM (`platform/x11/shm.rs`) or `GetImage`. The update encoder
 (`server/updates/`) compares the capture with its shadow of what the
 client already shows, merges the changed tiles into at most 32
 rectangles, cuts a rectangle whose tiles hold different kinds of

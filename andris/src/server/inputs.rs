@@ -566,7 +566,7 @@ mod tests {
             caps: ClientCaps::default(),
             channel_id: 0,
             display: DisplayOptions::default(),
-            registry,
+            clients: registry.client_count(),
         };
         let (server_end, mut client) = tokio::io::duplex(64 * 1024);
         let task = tokio::spawn(run(ctx, ChannelConn::new(server_end, session.clone())));

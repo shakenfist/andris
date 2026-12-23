@@ -112,7 +112,7 @@ fn context(session: Arc<Session>) -> ChannelContext {
         caps: ClientCaps::default(),
         channel_id: 0,
         display: DisplayOptions::default(),
-        registry: Arc::new(SessionRegistry::new(NonZeroUsize::new(1).unwrap())),
+        clients: Arc::new(SessionRegistry::new(NonZeroUsize::new(1).unwrap())).client_count(),
     }
 }
 

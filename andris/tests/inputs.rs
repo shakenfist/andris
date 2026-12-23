@@ -14,16 +14,16 @@ mod support;
 
 use std::time::Duration;
 
-use andris::platform::{Button, EvdevCode, InputEvent, LockState, Size};
+use andris::platform::{Button, InputEvent, LockState, Size};
 use andris::server::inputs::GEOMETRY_MAX_AGE;
 use andris::server::session::MouseMode;
 use shakenfist_spice_protocol::constants::{keyboard_modifiers, mouse_button_id};
 use shakenfist_spice_protocol::messages::{
-    InputsInit, KeyEvent, KeyModifiers, KeyScancode, MouseButton, MouseMotion, MousePosition,
-    WireType,
+    InputsInit, KeyModifiers, KeyScancode, MouseButton, MouseMotion, MousePosition, WireType,
 };
 use shakenfist_spice_protocol::{ChannelType, inputs_client, inputs_server};
 
+use support::input::{button, key, send_button, send_key, wait_for_events};
 use support::{Captured, TestClient, TestServer, WAIT};
 
 /// How long to wait before concluding the server sends nothing.
@@ -36,17 +36,6 @@ fn body<T: WireType>(message: &T) -> Vec<u8> {
     let mut out = Vec::new();
     message.write(&mut out);
     out
-}
-
-fn key(code: u16, pressed: bool) -> InputEvent {
-    InputEvent::Key {
-        code: EvdevCode(code),
-        pressed,
-    }
-}
-
-fn button(button: Button, pressed: bool) -> InputEvent {
-    InputEvent::Button { button, pressed }
 }
 
 /// A server, the main channel that holds its session open, an inputs
@@ -119,10 +108,6 @@ async fn a_living_input_method_is_not_warned_about() {
     );
 }
 
-async fn send_key(client: &mut TestClient, opcode: u16, scancode: u32) {
-    client.send(opcode, &body(&KeyEvent { scancode })).await;
-}
-
 async fn send_position(client: &mut TestClient, x: u32, y: u32, display_id: u8) {
     let position = MousePosition {
         x,
@@ -146,14 +131,6 @@ async fn send_motion(client: &mut TestClient, dx: i32, dy: i32) {
         .await;
 }
 
-async fn send_button(client: &mut TestClient, opcode: u16, id: u8) {
-    let message = MouseButton {
-        button: id,
-        buttons_state: 0,
-    };
-    client.send(opcode, &body(&message)).await;
-}
-
 async fn send_modifiers(client: &mut TestClient, modifiers: u16) {
     client
         .send(
@@ -161,27 +138,6 @@ async fn send_modifiers(client: &mut TestClient, modifiers: u16) {
             &body(&KeyModifiers { modifiers }),
         )
         .await;
-}
-
-/// Wait until the platform has recorded events that satisfy `done`, and
-/// return them all, leaving none recorded.
-async fn wait_for_events(
-    server: &TestServer,
-    done: impl Fn(&[InputEvent]) -> bool,
-) -> Vec<InputEvent> {
-    let mut events = Vec::new();
-    tokio::time::timeout(WAIT, async {
-        loop {
-            events.extend(server.platform.take_input_events().unwrap());
-            if done(&events) {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-    })
-    .await
-    .unwrap_or_else(|_| panic!("the expected events never arrived; got {events:?}"));
-    events
 }
 
 /// Send the sentinel, wait for it, and return what the server injected

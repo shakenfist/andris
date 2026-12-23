@@ -12,6 +12,7 @@
 
 pub mod agent;
 pub mod display;
+pub mod input;
 
 use std::io::Write;
 use std::net::{IpAddr, SocketAddr};
@@ -146,21 +147,7 @@ impl TestServer {
     /// live session, [`ServerHandle::session`] and [`Self::session_id`]
     /// panic: such a test reads [`ServerHandle::sessions`] instead.
     pub async fn start_with_max_clients(max_clients: u16) -> Self {
-        let size = Size {
-            width: 256,
-            height: 192,
-        };
-        Self::start_custom(
-            false,
-            size,
-            display_options(),
-            HandshakeTimeouts::default(),
-            NonZeroUsize::new(usize::from(max_clients))
-                .expect("a server holds at least one client"),
-            NO_DEADLINE,
-            |_| {},
-        )
-        .await
+        Self::start_with_clients_and_deadline(max_clients, NO_DEADLINE).await
     }
 
     /// A server with only a plain listener whose sessions end once
@@ -179,6 +166,34 @@ impl TestServer {
             HandshakeTimeouts::default(),
             ONE_CLIENT,
             Some(timeout),
+            |_| {},
+        )
+        .await
+    }
+
+    /// A server with only a plain listener that holds up to `max_clients`
+    /// sessions at once and ends any of them once `timeout` has passed
+    /// without a message arriving on any of its channels. The two
+    /// constructors that set one of these leave the other at its rig
+    /// default, so a test about a quiet client among live ones has to
+    /// ask for both.
+    pub async fn start_with_max_clients_and_timeout(max_clients: u16, timeout: Duration) -> Self {
+        Self::start_with_clients_and_deadline(max_clients, Some(timeout)).await
+    }
+
+    async fn start_with_clients_and_deadline(max_clients: u16, deadline: Option<Duration>) -> Self {
+        let size = Size {
+            width: 256,
+            height: 192,
+        };
+        Self::start_custom(
+            false,
+            size,
+            display_options(),
+            HandshakeTimeouts::default(),
+            NonZeroUsize::new(usize::from(max_clients))
+                .expect("a server holds at least one client"),
+            deadline,
             |_| {},
         )
         .await

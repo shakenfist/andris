@@ -16,11 +16,14 @@ mod support;
 
 use std::time::{Duration, Instant};
 
-use shakenfist_spice_protocol::messages::{MousePosition, ReceiveBuffer};
-use shakenfist_spice_protocol::{ChannelType, inputs_client, main_server};
+use andris::platform::{Button, InputEvent};
+use shakenfist_spice_protocol::constants::mouse_button_id;
+use shakenfist_spice_protocol::messages::{InputsInit, MousePosition, ReceiveBuffer, WireType};
+use shakenfist_spice_protocol::{ChannelType, inputs_client, inputs_server, main_server};
 use tokio::io::AsyncReadExt;
 
 use support::display::body;
+use support::input::{key, send_button, send_key, wait_for_events};
 use support::{Captured, TestClient, TestServer, WAIT, opening_ping, pong, wait_until};
 
 /// The deadline these tests give a session: an order of magnitude above
@@ -300,13 +303,14 @@ async fn linking_a_channel_counts_as_being_heard_from() {
 /// is the point of the deadline: not that the session goes, but that
 /// somebody else can have the desktop. The deadline rig holds one client,
 /// so the client arriving here is served only if the quiet one really has
-/// let go -- and it is served without evicting anything, which the log
-/// would otherwise say.
+/// let go -- and it takes the slot rather than replacing anyone, which is
+/// read off the two sessions: the old one ended by its deadline and was
+/// never replaced, and the new one has not been.
 #[tokio::test(flavor = "current_thread")]
 async fn the_slot_a_timed_out_session_held_is_free() {
-    let (logs, _guard) = Captured::start(tracing::Level::INFO);
     let server = TestServer::start_with_client_timeout(DEADLINE).await;
-    let (mut quiet, _id) = server.open_main().await;
+    let (mut quiet, quiet_id) = server.open_main().await;
+    let quiet_session = server.live_session(quiet_id);
     opening_ping(&mut quiet).await;
     wait_until("the quiet client's session ends", || {
         server.live_ids().is_empty()
@@ -323,11 +327,135 @@ async fn the_slot_a_timed_out_session_held_is_free() {
         vec![id],
         "the client that arrived after the deadline was not served"
     );
-    assert_eq!(session.timed_out(), None);
-    let text = logs.text();
     assert!(
-        !text.contains("a new client replaces the session"),
-        "the arriving client evicted a session instead of taking a free slot: {text}"
+        quiet_session.timed_out().is_some(),
+        "the quiet session ended without its deadline"
+    );
+    assert!(
+        !quiet_session.is_replaced(),
+        "the arriving client replaced a session instead of taking a free slot"
+    );
+    assert_eq!(session.timed_out(), None);
+    assert!(!session.is_replaced());
+}
+
+/// An inputs channel on `session`, with its `INIT` read.
+async fn open_inputs(server: &TestServer, session: u32) -> TestClient {
+    let mut inputs = server.open(session, ChannelType::Inputs).await;
+    let message = inputs.recv().await;
+    assert_eq!(message.header.message_type, inputs_server::INIT);
+    InputsInit::decode(message.payload()).unwrap();
+    inputs
+}
+
+/// A session that ends because its client went quiet ends by being
+/// cancelled, with nothing to replace it, which is not the path an
+/// eviction takes; the desktop is still owed the key and button the
+/// client was holding when it fell silent. Against [`OPEN_DEADLINE`]
+/// because the client opens a channel after its last pong, and that open
+/// has to fit inside one deadline.
+#[tokio::test]
+async fn a_timed_out_clients_held_keys_and_buttons_are_released() {
+    let server = TestServer::start_with_client_timeout(OPEN_DEADLINE).await;
+    let (mut main, id) = server.open_main().await;
+    let ping = opening_ping(&mut main).await;
+    pong(&mut main, &ping).await;
+    let session = server.live_session(id);
+    let mut inputs = open_inputs(&server, id).await;
+
+    send_key(&mut inputs, inputs_client::KEY_DOWN, 0x4BE0).await;
+    send_button(
+        &mut inputs,
+        inputs_client::MOUSE_PRESS,
+        mouse_button_id::RIGHT,
+    )
+    .await;
+    let held = wait_for_events(&server, |events| events.len() >= 2).await;
+    assert_eq!(
+        held,
+        vec![
+            key(105, true),
+            InputEvent::Button {
+                button: Button::Right,
+                pressed: true
+            }
+        ]
+    );
+
+    wait_until("the silent client's session ends", || {
+        server.live_ids().is_empty()
+    })
+    .await;
+    assert!(
+        session.timed_out().is_some(),
+        "the session was not timed out"
+    );
+    assert!(
+        !session.is_replaced(),
+        "the session was replaced, not timed out"
+    );
+    let released = wait_for_events(&server, |events| events.len() >= 2).await;
+    assert_eq!(
+        released,
+        vec![
+            key(105, false),
+            InputEvent::Button {
+                button: Button::Right,
+                pressed: false
+            }
+        ],
+        "the timed-out client's key and button were left held"
+    );
+}
+
+/// One quiet client times out while another, on the same desktop, goes
+/// on being served: the deadline is each session's own, and ending one
+/// leaves the rest alone. The survivor is shown usable by what it does
+/// after the other has gone -- a key it presses on its inputs channel
+/// reaches the desktop -- not only by still being listed.
+///
+/// The survivor keeps its session by answering its ping, as in
+/// [`a_client_that_keeps_answering_keeps_its_session`], and the
+/// deadline is [`OPEN_DEADLINE`] because it opens a channel too.
+#[tokio::test]
+async fn one_session_timing_out_leaves_another_live_and_usable() {
+    let server = TestServer::start_with_max_clients_and_timeout(2, OPEN_DEADLINE).await;
+    let (mut quiet_main, quiet) = server.open_new_main().await;
+    let (mut live_main, live) = server.open_new_main().await;
+    let quiet_session = server.live_session(quiet);
+    let live_session = server.live_session(live);
+    assert_eq!(
+        server.live_ids(),
+        vec![quiet, live],
+        "the rig did not hold two clients"
+    );
+    opening_ping(&mut quiet_main).await;
+    let ping = opening_ping(&mut live_main).await;
+    pong(&mut live_main, &ping).await;
+    let mut live_inputs = open_inputs(&server, live).await;
+
+    tokio::time::timeout(WAIT, async {
+        while server.live_ids().contains(&quiet) {
+            pong(&mut live_main, &ping).await;
+            tokio::time::sleep(CADENCE).await;
+        }
+    })
+    .await
+    .expect("the quiet client's session did not end");
+
+    assert_eq!(
+        server.live_ids(),
+        vec![live],
+        "the session that kept answering ended with the quiet one"
+    );
+    assert!(quiet_session.timed_out().is_some());
+    assert_eq!(live_session.timed_out(), None);
+    send_key(&mut live_inputs, inputs_client::KEY_DOWN, 0x1E).await;
+    send_key(&mut live_inputs, inputs_client::KEY_UP, 0x1E | 0x80).await;
+    assert_eq!(
+        wait_for_events(&server, |events| events.len() >= 2).await,
+        vec![key(30, true), key(30, false)],
+        "the surviving client could not type"
     );
 }
 

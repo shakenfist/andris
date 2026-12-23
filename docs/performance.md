@@ -14,7 +14,7 @@ to use the figures to choose `--max-clients`.
   number of clients and not which encoder is in use. A desktop that
   repaints 640x480 25 times a second costs 5.6 to 7.6 times the total CPU
   of one repainting 128x96 twice a second (5.6 times at one client,
-  7.6 at three), and each client it adds costs eight to ten times as
+  7.6 at three), and each client it adds costs eight to eleven times as
   much: 13 to 17 points of a core against 1.6.
 * Each client adds roughly 4 to 10 MB of resident memory on a quiet or
   modest desktop, and 12 to 14 MB at 640x480 at 25 frames a second.

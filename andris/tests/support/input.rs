@@ -15,6 +15,8 @@ use shakenfist_spice_protocol::messages::{KeyEvent, MouseButton};
 use super::display::body;
 use super::{TestClient, TestServer, WAIT};
 
+/// The event the platform records for evdev code `code` (105, 30), not a
+/// set-1 scancode: compare [`send_key`].
 pub fn key(code: u16, pressed: bool) -> InputEvent {
     InputEvent::Key {
         code: EvdevCode(code),
@@ -22,14 +24,18 @@ pub fn key(code: u16, pressed: bool) -> InputEvent {
     }
 }
 
+/// The event the platform records for a mouse button.
 pub fn button(button: Button, pressed: bool) -> InputEvent {
     InputEvent::Button { button, pressed }
 }
 
+/// Send a key message on `opcode` carrying a set-1 `scancode` (`0x4BE0`,
+/// `0x1E | 0x80` for a release), not an evdev code: compare [`key`].
 pub async fn send_key(client: &mut TestClient, opcode: u16, scancode: u32) {
     client.send(opcode, &body(&KeyEvent { scancode })).await;
 }
 
+/// Send a mouse button message on `opcode` for button `id`.
 pub async fn send_button(client: &mut TestClient, opcode: u16, id: u8) {
     let message = MouseButton {
         button: id,

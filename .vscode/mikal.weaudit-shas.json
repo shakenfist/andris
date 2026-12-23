@@ -65,10 +65,6 @@
       "sha": "53553e8909be727e308d512c528b82a9ed6295ee",
       "date": "2026-12-17"
     },
-    ".pre-commit-config.yaml": {
-      "sha": "f9cd187162b40e1fa706cd992a8c212b4f4991e9",
-      "date": "2026-12-23"
-    },
     ".skillsaw.yaml": {
       "sha": "c9a69fb5e897c11431a528dd12a317966984ae65",
       "date": "2026-12-17"
@@ -423,10 +419,6 @@
     },
     "docs/development.md": {
       "sha": "6874e39764285e92dca400240c510a16e0b94109",
-      "date": "2026-12-23"
-    },
-    "docs/index.md": {
-      "sha": "f9de4a40a1d1bfa0669a850e2fb4f97232ab5c23",
       "date": "2026-12-23"
     },
     "docs/own-session.md": {

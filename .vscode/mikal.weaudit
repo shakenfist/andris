@@ -577,10 +577,6 @@
       "author": "mikal"
     },
     {
-      "path": "scripts",
-      "author": "mikal"
-    },
-    {
       "path": "Cargo.toml",
       "author": "mikal"
     },
@@ -606,10 +602,6 @@
     },
     {
       "path": "ARCHITECTURE.md",
-      "author": "mikal"
-    },
-    {
-      "path": "docs/index.md",
       "author": "mikal"
     },
     {
@@ -666,10 +658,6 @@
     },
     {
       "path": "andris/tests",
-      "author": "mikal"
-    },
-    {
-      "path": ".pre-commit-config.yaml",
       "author": "mikal"
     },
     {

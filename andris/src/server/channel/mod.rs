@@ -64,11 +64,14 @@ pub const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
 /// cancellation leaves `GONE_GRACE` about half a second for that.
 pub const CANCEL_CLOSE_GRACE: Duration = Duration::from_millis(500);
 
-/// How long ending andris's side of a cancelled channel's stream may
-/// take. Over TLS this write is the close-notify, so a client that gets
-/// it reports an orderly close rather than a truncated stream; a client
-/// that is gone, or whose socket will not drain, is not worth waiting
-/// for. Within [`CANCEL_CLOSE_GRACE`].
+/// How long one attempt at ending andris's side of a cancelled
+/// channel's stream may take. Over TLS this write is the close-notify,
+/// so a client that gets it reports an orderly close rather than a
+/// truncated stream; a client that is gone, or whose socket will not
+/// drain, is not worth waiting for. A handler whose `select!` drops
+/// the call part way through resumes the shutdown with a fresh budget,
+/// so what bounds the total is [`CANCEL_CLOSE_GRACE`], inside which
+/// this fits.
 pub const CLOSE_NOTIFY_TIMEOUT: Duration = Duration::from_millis(300);
 
 /// The most client messages [`ChannelConn::wait_for_room`] holds for the
@@ -272,7 +275,8 @@ enum Event {
     Channel(ReceivedMessage),
     /// A common message, already handled.
     Common,
-    /// The client closed the channel or sent `DISCONNECTING`.
+    /// The channel is closed: the client closed it or sent
+    /// `DISCONNECTING`, or the session was cancelled.
     Closed,
 }
 
@@ -320,6 +324,12 @@ pub struct ChannelConn<O: ServerOpcode> {
     /// out. `next_event` is cancel-safe, so a call dropped inside the
     /// shutdown leaves it set for the next call to finish.
     notify_owed: bool,
+    /// Whether `closed` is andris ending the session rather than the
+    /// client ending the channel. Recorded where the two are told
+    /// apart, because by the time a caller reports a closed channel the
+    /// session is usually cancelled either way: the client's own
+    /// disconnect ends the session through its main channel.
+    closed_by_cancel: bool,
     ignored: HashSet<u16>,
     _opcode: PhantomData<O>,
 }
@@ -338,6 +348,7 @@ impl<O: ServerOpcode> ChannelConn<O> {
             session,
             closed: false,
             notify_owed: false,
+            closed_by_cancel: false,
             ignored: HashSet::new(),
             _opcode: PhantomData,
         }
@@ -379,14 +390,20 @@ impl<O: ServerOpcode> ChannelConn<O> {
         self.send(op, &body).await
     }
 
-    /// The next message for the handler, or `None` once the client has
-    /// closed the channel or sent `DISCONNECTING`.
+    /// The next message for the handler, or `None` once the channel is
+    /// closed: the client has closed it or sent `DISCONNECTING`, or the
+    /// session has been cancelled. Cancellation is how a handler is
+    /// told to return, so `None` is not only the client's doing, and
+    /// for it this call ends andris's side of the stream before
+    /// returning -- up to [`CLOSE_NOTIFY_TIMEOUT`], which is the one
+    /// case where it does not return promptly.
     ///
     /// `PONG`, `ACK_SYNC`, `ACK` and `DISCONNECTING` are handled here and
     /// never returned. Everything else is, including opcodes andris does
     /// not know; pass those to [`ChannelConn::ignore`].
     ///
-    /// Cancel-safe: a message is either returned or left buffered.
+    /// Cancel-safe: a message is either returned or left buffered, and a
+    /// call dropped during that shutdown leaves it for the next.
     pub async fn recv(&mut self) -> Result<Option<ReceivedMessage>> {
         if let Some(message) = self.pending.pop_front() {
             return Ok(Some(message));
@@ -475,7 +492,8 @@ impl<O: ServerOpcode> ChannelConn<O> {
 
     /// Read one message and ignore it, for a channel with nothing to
     /// say back to its client. `false` once the channel has closed, when
-    /// the caller is done.
+    /// the caller is done -- on any of the grounds
+    /// [`ChannelConn::recv`] returns `None` for, cancellation included.
     ///
     /// The cursor and playback channels both sit in a `select!` whose
     /// other arm does the channel's real work, and both treat everything
@@ -564,6 +582,7 @@ impl<O: ServerOpcode> ChannelConn<O> {
             };
             let Some(read) = read else {
                 self.closed = true;
+                self.closed_by_cancel = true;
                 self.notify_owed = true;
                 self.send_close_notify().await;
                 return Ok(Event::Closed);

@@ -8,8 +8,9 @@
 //! channel task of a session races its handler against
 //! [`Session::cancelled`], so cancelling a session has each channel end
 //! its stream, and drops the socket of one that misses
-//! [`CANCEL_CLOSE_GRACE`][super::channel::CANCEL_CLOSE_GRACE]. A session that makes way is not
-//! cancelled straight away, though: spice-server drops the old client
+//! [`CANCEL_CLOSE_GRACE`][super::channel::CANCEL_CLOSE_GRACE].
+//! A session that makes way is not cancelled straight away, though:
+//! spice-server drops the old client
 //! without a word, and an auto-reconnecting client takes that for a
 //! network fault and takes the session straight back. So such a session
 //! is only marked replaced, its main channel tells the client why (see

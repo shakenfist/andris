@@ -772,6 +772,30 @@ async fn wait_for_room_fails_if_the_client_leaves() {
     );
 }
 
+/// Which close a failed wait reports is the channel's own and not the
+/// session's. A client that closes its channels ends the session
+/// through its main channel, so a secondary channel whose wait then
+/// fails is in a cancelled session however the channel closed.
+#[tokio::test]
+async fn a_wait_names_the_client_that_left_though_the_session_is_cancelled_too() {
+    let (mut conn, client) = pair::<DisplayOpcode>();
+    conn.start_acks(0).await.unwrap();
+    send_until_unacked(&mut conn, DisplayOpcode::Mark, MAX_UNACKED_MESSAGES).await;
+
+    // End of file closes the channel while the session is still live;
+    // the session is cancelled only afterwards, as its main channel
+    // closing does.
+    drop(client);
+    assert!(conn.recv().await.unwrap().is_none());
+    conn.session().cancel();
+
+    let error = conn.wait_for_room().await.unwrap_err();
+    assert!(
+        format!("{error:#}").contains("the client closed"),
+        "names the client leaving, not the session ending: {error:#}"
+    );
+}
+
 /// A new generation starts with nothing unacknowledged, so a wait in
 /// progress is over without an `ACK` -- and must not be charged to
 /// the new window by the first `ACK` that happens to arrive under it.

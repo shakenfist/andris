@@ -99,8 +99,11 @@ ryll says `peer closed connection without sending TLS close_notify`.
 This covers shutdown and a session being cancelled. A channel replaced
 by a later link of the same type, and the secondary channels of a
 session that makes way for another client, are still dropped without
-it. A channel waiting on something other than its client cannot take
-the chance either, so a restart under load may still truncate one.
+it, as is a session evicted for going quiet past its client timeout --
+that client has by definition not been heard from, and a deadline that
+passes during the half second cuts it short. A channel waiting on
+something other than its client cannot take the chance either, so a
+restart under load may still truncate one.
 
 Andris attaches to a desktop; it does not own one. If the X server it
 exports goes away (the session logs out, or the server exits or is

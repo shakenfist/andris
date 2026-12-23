@@ -399,7 +399,7 @@ fn stream_caps(caps: &ClientCaps) -> StreamCaps {
 enum Incoming {
     /// A message for the display channel.
     Message(ReceivedMessage),
-    /// The client closed the channel.
+    /// The channel is closed, by the client or by cancellation.
     Closed,
     /// A gate on the next frame may have opened.
     Room,

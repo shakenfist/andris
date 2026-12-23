@@ -438,6 +438,25 @@ fn keep_token(session: &portal::OpenSession, token_path: Option<&std::path::Path
     Ok(())
 }
 
+/// Hold a close failure against the run's own result, reporting it now when the
+/// run has an error of its own to return.
+///
+/// Closing is what writes the restore grant back, so a close that failed is the
+/// one diagnosis a failing run still needs -- and `outcome?` before `closed?`
+/// would discard it unread. The probe's error stays the one that is returned,
+/// because it is what caused the close; `Ok` here means the failure has already
+/// been reported rather than that there was none.
+fn account_for_close<T>(closed: Result<()>, outcome: &Result<T>) -> Result<()> {
+    match closed {
+        Ok(()) => Ok(()),
+        Err(error) if outcome.is_err() => {
+            eprintln!("wayland-spike: {error:#}");
+            Ok(())
+        }
+        Err(error) => Err(error),
+    }
+}
+
 /// A runtime for the portal client. Multi-threaded because the D-Bus
 /// connection has to keep answering while another thread owns the work.
 fn runtime() -> Result<tokio::runtime::Runtime> {
@@ -482,16 +501,18 @@ fn run_input(
     let runtime = runtime()?;
     runtime.block_on(async move {
         let session = portal::open(&session_request).await?;
-        let outcome = async {
+        let outcome: Result<_> = async {
             keep_token(&session, token_path.as_deref())?;
-            input::probe(&session, &input_request).await
+            let report = input::probe(&session, &input_request).await?;
+            emit(&report, json)?;
+            input::summarise(&report, &mut std::io::stderr().lock())
+                .context("writing the summary")?;
+            Ok(report)
         }
         .await;
-        let closed = session.close().await;
+        let closed = account_for_close(session.close().await, &outcome);
         let report = outcome?;
-        emit(&report, json)?;
-        input::summarise(&report, &mut std::io::stderr().lock()).context("writing the summary")?;
-        closed.context("closing the portal session")?;
+        closed?;
         // The injection going nowhere is the finding, not an error, so the
         // exit code distinguishes it without hiding the report.
         if !report.injection.key_injected && !report.injection.pointer_injected {
@@ -510,17 +531,18 @@ fn run_clipboard(
     let runtime = runtime()?;
     runtime.block_on(async move {
         let session = portal::open(&session_request).await?;
-        let outcome = async {
+        let outcome: Result<_> = async {
             keep_token(&session, token_path.as_deref())?;
-            clipboard::probe(&session, &clipboard_request).await
+            let report = clipboard::probe(&session, &clipboard_request).await?;
+            emit(&report, json)?;
+            clipboard::summarise(&report, &mut std::io::stderr().lock())
+                .context("writing the summary")?;
+            Ok(report)
         }
         .await;
-        let closed = session.close().await;
+        let closed = account_for_close(session.close().await, &outcome);
         let report = outcome?;
-        emit(&report, json)?;
-        clipboard::summarise(&report, &mut std::io::stderr().lock())
-            .context("writing the summary")?;
-        closed.context("closing the portal session")?;
+        closed?;
         if !report.portal.clipboard_enabled {
             return Ok(ExitCode::from(3));
         }
@@ -571,7 +593,7 @@ fn run_cursor(
         cursor::summarise(&report, &mut std::io::stderr().lock()).context("writing the summary")?;
         Ok((outcome, report))
     })();
-    let closed = runtime.block_on(session.close());
+    let closed = account_for_close(runtime.block_on(session.close()), &measured);
     let (outcome, report) = measured?;
     closed?;
 
@@ -653,7 +675,7 @@ fn run_persist(
             .context("writing the summary")?;
         Ok(report)
     })();
-    let closed = runtime.block_on(session.close());
+    let closed = account_for_close(runtime.block_on(session.close()), &measured);
     let report = measured?;
     closed?;
 
@@ -716,7 +738,7 @@ fn run_capture(
         report::summarise(&report, &mut std::io::stderr().lock()).context("writing the summary")?;
         Ok(outcome)
     })();
-    let closed = runtime.block_on(session.close());
+    let closed = account_for_close(runtime.block_on(session.close()), &measured);
     let outcome = measured?;
     closed?;
 

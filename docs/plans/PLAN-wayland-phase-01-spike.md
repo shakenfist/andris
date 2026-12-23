@@ -633,18 +633,26 @@ push audit deletes it if the verdict is to decline.
 - [x] For each of the master plan's open questions 1 to 6, that
       page contains an answer naming the program that was run,
       the package versions it ran against, and the date -- or
-      states the question was not answered and names the gate
-      that was not opened. Two are of the second kind: the reboot
-      half of the token question (gate 4, tracked outside the
-      repository) and the clipboard round trip (blocked by
-      `Invalid state`).
+      states the question was not answered and names what stopped
+      it, which is a gate where one was not opened and otherwise
+      the reason there was. Two are of the second kind: the reboot
+      half of the token question, stopped by gate 4 and tracked
+      outside the repository, and the clipboard round trip, which
+      no gate blocks -- `RequestClipboard` is refused with
+      `Invalid state`, and the one guard a source reading leaves
+      standing needs a consent to test.
 - [x] For every session source that was tried, the page reports
       all three numbers from decision 3: arrival (buffers with
       metadata, out of N), coarseness (damage area over screen
       area for a single-window change), and soundness (count of
       changed 64x64 tiles outside all reported damage).
 - [x] For every session source that was **not** tried, the page
-      has a row naming which gate was not opened and why.
+      has a row naming what stopped it and why: the gate where one
+      was not opened, and otherwise the reason there was. The
+      physical monitor is stopped by a gate; `--source window` is
+      stopped by the consent each pick from the portal's own
+      picker costs, against a source reading that predicts the
+      monitor row's answer.
 - [x] The page states, separately and in a way a reader can
       compare, what Mutter's 48.7 source predicts and what the
       spike measured.

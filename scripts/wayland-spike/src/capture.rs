@@ -43,6 +43,12 @@ pub const DAMAGE_SLOTS: u32 = 32;
 /// the figure is matched rather than guessed at.
 pub const CURSOR_BITMAP_SIDE: u32 = 384;
 
+/// How many painted buffers a cursor run will hold records for before it gives
+/// up on an image. Three minutes of a 60 Hz desktop, so `--timeout-seconds`
+/// ends every run before this does at any value a person would pass; it bounds
+/// the memory the records take and answers nothing.
+const PAINTED_CEILING: u64 = 10_000;
+
 /// What to measure.
 #[derive(Clone, Copy, Debug)]
 pub struct CaptureRequest {
@@ -219,14 +225,57 @@ impl Measure {
     }
 
     fn done(&self) -> bool {
-        self.failure.is_some()
-            || self.stream_error.is_some()
-            || self.tally.buffers_measured as usize >= self.request.frames
-            // A cursor update rides on a buffer with no pixels of its own, so
-            // a run asking about the cursor must be allowed to finish on
-            // cursor images rather than on measured frames.
-            || (self.request.cursor_meta
-                && self.tally.cursor_bitmaps as usize >= self.request.frames)
+        if self.failure.is_some() || self.stream_error.is_some() {
+            return true;
+        }
+        if self.request.cursor_meta {
+            // A cursor image arrives only when the shape changes, which needs a
+            // pointer that moves, which repaints: counting painted buffers here
+            // would end the run before the question can be answered. Cursor
+            // images are the only count that completes it, and the deadline is
+            // what ends a run that gets none. PAINTED_CEILING is a bound on the
+            // records held in memory, not an answer.
+            return self.tally.cursor_bitmaps as usize >= self.request.frames
+                || self.tally.buffers_measured >= PAINTED_CEILING;
+        }
+        self.tally.buffers_measured as usize >= self.request.frames
+    }
+
+    /// Count a cursor update and keep it, returning where it was kept.
+    ///
+    /// Every counted arrival is in `cursors`, which is what lets the report's
+    /// per-update rows be read as the whole of what arrived; `on_process` calls
+    /// this before it looks at the pixels so that no path which gives up on them
+    /// can count an arrival it then drops, and `check_cursor_records` holds the
+    /// run to that.
+    fn record_cursor(&mut self, mut update: CursorRecord) -> usize {
+        self.tally.buffers_with_cursor_metadata += 1;
+        update.dequeued_index = self.tally.buffers_dequeued.saturating_sub(1);
+        if update.id != 0 {
+            self.tally.cursor_updates += 1;
+        }
+        if update.bitmap.is_some() {
+            self.tally.cursor_bitmaps += 1;
+        }
+        self.cursors.push(update);
+        self.cursors.len() - 1
+    }
+
+    /// Fail a run whose cursor arrivals and cursor records disagree.
+    ///
+    /// An arrival counted but not kept is a number with no row behind it, and
+    /// the cursor findings are read off the rows. Every path that gives up on a
+    /// buffer's pixels runs after `record_cursor`, so this cannot fail without
+    /// one of them having been moved in front of it -- a wrong number being
+    /// worth a failed run rather than a quiet publication.
+    fn check_cursor_records(&self) -> Result<()> {
+        ensure!(
+            self.tally.buffers_with_cursor_metadata as usize == self.cursors.len(),
+            "{} cursor updates were counted on arrival but {} kept",
+            self.tally.buffers_with_cursor_metadata,
+            self.cursors.len()
+        );
+        Ok(())
     }
 
     /// Count a buffer that carried nothing to measure, and clear the
@@ -362,6 +411,7 @@ pub fn capture(pipewire_fd: OwnedFd, request: CaptureRequest) -> Result<CaptureO
     if let Some(failure) = state.failure.take() {
         return Err(failure);
     }
+    state.check_cursor_records()?;
     Ok(CaptureOutcome {
         negotiated: state.negotiated,
         tally: std::mem::take(&mut state.tally),
@@ -837,22 +887,28 @@ fn on_process(stream: &pipewire::stream::Stream, measure: &Rc<RefCell<Measure>>)
         None => false,
     };
 
-    // Read while the buffer is only borrowed, as the damage array was. The
-    // chunk decides whether this frame carried pixels, so the record is
-    // completed below and pushed before any early return: a cursor-only frame
-    // is precisely where a cursor update arrives.
-    let mut cursor_update = if state.request.cursor_meta {
-        let update = buffer.find_meta::<MetaCursor>().map(read_cursor);
-        if update.is_some() {
-            state.tally.buffers_with_cursor_metadata += 1;
-        }
-        update
+    // Read and recorded while the buffer is only borrowed, as the damage array
+    // was, and before anything below can return: a cursor update rides on a
+    // buffer with no pixels of its own, so the paths that give up on the pixels
+    // are where an update is most likely to be. Everything but
+    // `cursor_only_frame` is known here; that one needs the chunk, so the stored
+    // record is amended once the verdict is in.
+    let cursor_index = if state.request.cursor_meta {
+        buffer
+            .find_meta::<MetaCursor>()
+            .map(read_cursor)
+            .map(|update| state.record_cursor(update))
     } else {
         None
     };
 
     let datas = buffer.datas_mut();
     let Some(data) = datas.first_mut() else {
+        // No data block is no pixels, which is what a zero-size chunk reports
+        // further down.
+        if let Some(index) = cursor_index {
+            state.cursors[index].cursor_only_frame = true;
+        }
         state.skip(Skipped::WithoutData);
         return Ok(());
     };
@@ -879,18 +935,8 @@ fn on_process(stream: &pipewire::stream::Stream, measure: &Rc<RefCell<Measure>>)
     };
     let verdict = usable(Some(facts), negotiated.frame());
 
-    // A cursor update rides on a buffer with no pixels of its own, so the
-    // record is completed here and pushed before any early return.
-    if let Some(mut update) = cursor_update.take() {
-        update.dequeued_index = state.tally.buffers_dequeued.saturating_sub(1);
-        update.cursor_only_frame = verdict == Usable::No(Skipped::CursorOnly);
-        if update.id != 0 {
-            state.tally.cursor_updates += 1;
-        }
-        if update.bitmap.is_some() {
-            state.tally.cursor_bitmaps += 1;
-        }
-        state.cursors.push(update);
+    if let Some(index) = cursor_index {
+        state.cursors[index].cursor_only_frame = verdict == Usable::No(Skipped::CursorOnly);
     }
 
     let stride = match verdict {
@@ -1099,6 +1145,127 @@ mod tests {
             );
             assert_eq!(tally.buffers_measured, 0, "{reason:?} measured a buffer");
         }
+    }
+
+    fn request(frames: usize, cursor_meta: bool) -> CaptureRequest {
+        CaptureRequest {
+            node_id: 0,
+            frames,
+            damage_slots: 1,
+            buffers: None,
+            timeout: Duration::from_secs(1),
+            cursor_meta,
+        }
+    }
+
+    fn update(id: u32, bitmap: bool) -> CursorRecord {
+        CursorRecord {
+            dequeued_index: 0,
+            id,
+            flags: 0,
+            position: (0, 0),
+            hotspot: (0, 0),
+            bitmap_offset: 0,
+            cursor_only_frame: false,
+            bitmap: bitmap.then(|| CursorBitmap {
+                format: "Bgra".to_string(),
+                width: 1,
+                height: 1,
+                stride: 4,
+                row_bytes: 4,
+                data_len: 4,
+                alpha_byte: Some(3),
+                transparent_pixels: 0,
+                translucent_pixels: 0,
+                opaque_pixels: 1,
+            }),
+        }
+    }
+
+    #[test]
+    fn a_counted_cursor_arrival_is_a_kept_cursor_arrival() {
+        let mut state = Measure::new(request(3, true));
+        // What the no-data-block path does: the buffer is skipped for having no
+        // pixels after the update on it has been recorded, which is the one
+        // ordering the arrival count and the rows agree under.
+        state.tally.buffers_dequeued = 1;
+        let index = state.record_cursor(update(7, true));
+        state.skip(Skipped::WithoutData);
+        state.cursors[index].cursor_only_frame = true;
+
+        assert_eq!(state.tally.buffers_with_cursor_metadata, 1);
+        assert_eq!(state.tally.cursor_updates, 1);
+        assert_eq!(state.tally.cursor_bitmaps, 1);
+        assert_eq!(
+            state.tally.buffers_with_cursor_metadata as usize,
+            state.cursors.len(),
+            "an arrival was counted with no row behind it"
+        );
+        assert_eq!(state.cursors[index].dequeued_index, 0);
+        assert!(state.cursors[index].cursor_only_frame);
+        state
+            .check_cursor_records()
+            .expect("a recorded arrival to account for itself");
+    }
+
+    #[test]
+    fn an_arrival_counted_without_a_record_fails_the_run() {
+        let mut state = Measure::new(request(3, true));
+        // What moving `record_cursor` behind an early return would leave: a
+        // tally with no row behind it, which the report would publish as an
+        // arrival nobody can look at.
+        state.tally.buffers_with_cursor_metadata = 1;
+        let error = state
+            .check_cursor_records()
+            .expect_err("a counted arrival with no record to be refused");
+        assert!(
+            error.to_string().contains("1 cursor updates were counted"),
+            "the failure did not name the disagreement: {error}"
+        );
+    }
+
+    #[test]
+    fn an_empty_cursor_update_is_kept_without_being_counted_as_one() {
+        let mut state = Measure::new(request(3, true));
+        state.record_cursor(update(0, false));
+        // Id zero is SPA's "no new cursor data", so it is an arrival and not an
+        // update, and it still has to have a row.
+        assert_eq!(state.tally.buffers_with_cursor_metadata, 1);
+        assert_eq!(state.tally.cursor_updates, 0);
+        assert_eq!(state.tally.cursor_bitmaps, 0);
+        assert_eq!(state.cursors.len(), 1);
+    }
+
+    #[test]
+    fn a_damage_run_finishes_on_measured_frames() {
+        let mut state = Measure::new(request(3, false));
+        state.tally.buffers_measured = 2;
+        assert!(!state.done());
+        state.tally.buffers_measured = 3;
+        assert!(state.done());
+    }
+
+    #[test]
+    fn a_cursor_run_finishes_on_images_and_not_on_painted_frames() {
+        let mut state = Measure::new(request(3, true));
+        // The condition the cursor question needs: a desktop repainting,
+        // because that is what moving the pointer does. Painted frames past
+        // `frames` must not end the run.
+        state.tally.buffers_measured = 300;
+        assert!(!state.done(), "painted frames ended a cursor run");
+        state.tally.cursor_bitmaps = 2;
+        assert!(!state.done(), "too few images ended a cursor run");
+        state.tally.cursor_bitmaps = 3;
+        assert!(state.done(), "three images did not end a cursor run");
+    }
+
+    #[test]
+    fn a_cursor_run_stops_holding_records_at_the_ceiling() {
+        let mut state = Measure::new(request(3, true));
+        state.tally.buffers_measured = PAINTED_CEILING - 1;
+        assert!(!state.done());
+        state.tally.buffers_measured = PAINTED_CEILING;
+        assert!(state.done(), "the record ceiling did not end the run");
     }
 
     #[test]

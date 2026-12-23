@@ -424,10 +424,10 @@ Both measured rows had the same stimulus on screen: `gnome-terminal`
 running `watch -n 0.2 date`, and nothing else. They differ in the
 session and the source:
 
-| Row | Session | Subcommand |
-|---|---|---|
-| `--source monitor` | `session.sh wayland-spike 1920x1080` | `wayland-spike capture --source monitor` |
-| `--source virtual` | `session.sh wayland-spike none` | `wayland-spike capture --source virtual` |
+| Row | Session | Subcommand | Stream size |
+|---|---|---|---|
+| `--source monitor` | `session.sh wayland-spike 1920x1080` | `wayland-spike capture --source monitor` | 1920x1080 |
+| `--source virtual` | `session.sh wayland-spike none` | `wayland-spike capture --source virtual` | 1280x720 |
 
 Those subcommands are what was run, `--frames` aside: that flag was not
 noted at the time, and the figures below are the only evidence of what
@@ -623,7 +623,7 @@ modifiers event would carry nothing about it. The keymap binds
 which is worth knowing because the conventional bits are what a
 backend would otherwise guess.
 
-### Clipboard: refused, and not explained
+### Clipboard: refused, and narrowed to one guard
 
 `wayland-spike clipboard` failed at the first call:
 
@@ -635,29 +635,63 @@ Clipboard.RequestClipboard before Start
 The frontend raises that from `handle_request_clipboard`
 (`src/clipboard.c:92-97`) when
 `remote_desktop_session_can_request_clipboard` says no, which it
-does if the clipboard has already been requested, if the session is
-past `INIT`, or if the backend's `org.freedesktop.impl.portal.
-RemoteDesktop` version is below 2
-(`src/remote-desktop.c:148-166`). None of those obviously held: it
-was the session's first such call, only `CreateSession` and
-`SelectDevices` had run, and the backend reports impl version 2.
+does on exactly three conditions
+(`src/remote-desktop.c:148-166`): the clipboard has already been
+requested, the session is not in `INIT`, or the frontend's `version`
+for the backend's `org.freedesktop.impl.portal.RemoteDesktop` reads
+below 2.
 
-The first suspicion was a stale property cache on the frontend's
-proxy for a backend restarted under it, which fitted the timing.
-**That is now refuted**: the call was retried against a backend and
-a frontend both freshly started, with the same refusal, word for
-word. It reproduces, so it is not an artefact of restart ordering.
+**Reading 1.20.3's source eliminates the first two.** It was the
+session's first such call. And the frontend's session state is an
+enum of three (`src/remote-desktop.c:65-70`) with no step between
+`INIT` and `STARTED`: it is assigned `STARTED` only where `Start`'s
+response arrives (`:696`) and `CLOSED` only on close (`:1642`).
+`SelectDevices` therefore leaves the session in `INIT`, which is why
+`remote_desktop_session_can_select_devices` (`:130-146`) tests for
+`INIT` too, and restoring from a token is something the backend does
+inside that same call rather than a state the frontend tracks. So
+neither the spike's call order -- `RequestClipboard` after
+`SelectDevices` and before `Start`, both admitted by the guard --
+nor the restore token can be what refused these runs. **Two earlier
+hypotheses on this page are retired by that reading**: a stale
+property cache for a backend restarted under the frontend, already
+refuted by reproducing the refusal against a freshly started pair,
+and the restored session being past `INIT`, which the enum says it
+cannot be.
 
-What the two failures do have in common is the one thing never
-varied: both ran on a session **restored from a token**, because
-that is how the spike avoids asking for another consent. If
-restoring a session advances it past `INIT` -- which is exactly what
-the second guard tests -- then a restored session can never request
-the clipboard, and the fix for a backend is to request it on a fresh
-session or not at all. That is a sharper hypothesis than the one it
-replaces and it is **untested**: it needs one run with no token, and
-so one more consent. The UTF-8 round trip in both directions remains
-**not answered**.
+That leaves the version guard, and it is a guard on what the
+*frontend* believes rather than on what the backend exports. The
+backend sets its impl version to 2
+(`xdg-desktop-portal-gnome` 48.0, `src/remotedesktop.c:1188`), but
+the frontend reads that from a proxy built once, at startup
+(`src/remote-desktop.c:1618`), and nothing re-reads the property or
+emits `PropertiesChanged` for it. A frontend holding `0` there
+refuses the clipboard for every session it ever serves, for its whole
+life.
+
+What would have to be true for that is narrower than it sounds, and
+is the weak point of this hypothesis rather than a detail: the proxy
+is built with `G_DBUS_PROXY_FLAGS_NONE`, which both activates the
+name and loads its properties, and
+`org.freedesktop.impl.portal.desktop.gnome.service` makes the backend
+activatable. So the read fails only if the backend could not answer
+at that moment -- which a headless session built by hand can produce,
+the backend being a GTK program that needs a display the shell may
+not have been serving yet. What it does explain, and the retired
+hypotheses did not, is why restarting both daemons changed nothing:
+what was never varied is the order they came up in.
+
+That hypothesis is **untested**, and it is not testable from
+outside: the cached value is private to the frontend, and the
+`org.freedesktop.portal.Clipboard` interface is exported regardless
+of it (`src/clipboard.c:533-563`), so its presence says nothing. The
+test is to start the backend first, restart the frontend against it,
+and re-run `clipboard` -- one run, and so one more consent. The
+UTF-8 round trip in both directions remains **not answered**.
+
+Everything in the three paragraphs above is a source reading of the
+installed packages, not a measurement. What was measured is the
+refusal itself, twice.
 
 ### Cursor metadata
 
@@ -700,14 +734,15 @@ both interfaces, so asking on the wrong one compiles.
 | `apt install mutter` | Not opened, and now redundant: the installed `gnome-shell` 48.7 offers `--headless --virtual-monitor`, so a headless virtual-monitor session needs no package. |
 | Enable `gnome-remote-desktop-headless.service` | Deliberately skipped. It is a consumer of Mutter's private screen-cast API, not a session source. |
 | Reboot the host | Not taken in this work; tracked outside this repository, to ride along with a kernel security update. |
-| Run `gnome-remote-desktop` as a viewer | **Opened, then undone.** Stored RDP credentials (`grdctl rdp set-credentials`), a self-signed certificate and `/usr/libexec/gnome-remote-desktop-daemon` run by hand in the session, authorised by Michael so that he could answer the consent dialog. See [Answering the dialog on a headless session](#answering-the-dialog-on-a-headless-session) for the exposure and the undo steps. |
-| A fresh portal consent for a screen cast | **Opened.** Michael answered the dialog twice, through an RDP view onto the headless session, which is what unblocked every number above. |
+| Run `gnome-remote-desktop` as a viewer | **Opened, then undone.** Stored RDP credentials (`grdctl rdp set-credentials`), a self-signed certificate and `/usr/libexec/gnome-remote-desktop-daemon` run by hand in the session, authorised by the operator so that they could answer the consent dialog. See [Answering the dialog on a headless session](#answering-the-dialog-on-a-headless-session) for the exposure and the undo steps. |
+| A fresh portal consent for a screen cast | **Opened.** The operator answered the dialog twice, through an RDP view onto the headless session, which is what unblocked every number above. |
 
 ### Still unverified
 
-- The clipboard round trip, and whether `Invalid state` is caused by
-  the session having been restored. `wayland-spike clipboard
-  --no-token` settles it, at the cost of one consent.
+- The clipboard round trip, and whether `Invalid state` is the
+  frontend holding a stale impl version for the backend. Starting the
+  backend first and restarting the frontend against it, then re-running
+  `clipboard`, settles it at the cost of one consent.
 - Whether a cursor bitmap and hot spot arrive. The metadata is
   negotiated and present on every buffer; what is missing is a
   pointer that moves onto a surface asking for a different shape.
@@ -819,8 +854,9 @@ taken; the gate on a reboot of the host was not opened, and it is tracked outsid
 clipboard` never reached a round trip: `RequestClipboard` was
 refused with `org.freedesktop.DBus.Error.Failed: Invalid state`, and
 it reproduces against a freshly started frontend and backend. No gate
-blocks it. What blocks it is one consent on a session that is not
-restored, which is the untested hypothesis recorded above.
+blocks it: what blocks it is one consent spent on the daemon-ordering
+test recorded above, which is the only one of the three guards that
+reading 1.20.3's source leaves standing.
 
 **6. Does libei inject everything andris needs? Mostly, with one
 real gap.** `wayland-spike input` resumed three libei devices through

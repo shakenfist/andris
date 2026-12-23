@@ -283,7 +283,9 @@ carry a position with no image: the image comes when the shape changes, so
 **move the pointer over a window with a different cursor** to force one. And a
 cursor update rides on a buffer with no pixels, which the damage measurement
 skips as corrupted; this subcommand counts those buffers, which is why it has
-its own frame count.
+its own frame count. `--frames` here counts images and nothing else: moving the
+pointer repaints the screen, so a run that ended on painted frames would end
+before it could answer. What ends a run that gets no image is `--timeout-seconds`.
 
 This does not change `capture`, which still hides the cursor by default and
 should stay that way: an embedded cursor puts pixels on the screen that the
@@ -377,8 +379,8 @@ once anything is skipped and cannot be matched row for row.
 `Coverage` rasterises the reported damage into a bitset of one bit a pixel and
 walks a changed tile pixel by pixel. That is sized for being obviously right
 over tens of frames, not for throughput: a backend doing this per frame at 30 Hz
-would allocate and clear 260 KB of bitset in the capture path. Phase 3 should
-inherit the containment reasoning rather than the allocation.
+would allocate and clear 260 KB of bitset in the capture path. A backend taking
+this on should inherit the containment reasoning rather than the allocation.
 
 The arithmetic in `src/geometry.rs` is the part worth reviewing: a bug there
 reports zero changed tiles outside the reported damage, which reads as

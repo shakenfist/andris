@@ -323,7 +323,12 @@ pub async fn open(request: &SessionRequest) -> Result<OpenSession> {
     let (streams, selected, clipboard_version, start_elapsed, pipewire_fd) = match started {
         Ok(started) => started,
         Err(error) => {
-            let _ = session.close().await;
+            // The handshake's own error is what is returned, so a close that
+            // failed on top of it is reported here or not at all -- and closing
+            // is what writes the restore grant back.
+            if let Err(close_error) = session.close().await {
+                eprintln!("wayland-spike: closing the portal session also failed: {close_error:#}");
+            }
             return Err(error);
         }
     };

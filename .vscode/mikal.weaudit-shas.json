@@ -21,10 +21,6 @@
       "sha": "20a913f46d54194e5a82730575c9996972501f89",
       "date": "2026-12-17"
     },
-    ".devcontainer/wheel/requirements.txt": {
-      "sha": "87a68636e2baae8fb2a8cde91f604ff1c08335c0",
-      "date": "2026-12-17"
-    },
     ".github/actionlint.yaml": {
       "sha": "2f2d75124eabff3f7b89176a688457368bcbf7bf",
       "date": "2026-12-17"

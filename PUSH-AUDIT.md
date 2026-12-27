@@ -104,9 +104,10 @@ before spending on wave 2.
 Then the file-size measurement. It lists each touched source file
 over 800 lines before or after the change, with both lengths,
 because `source-file-size` in 2a rules on change rather than
-length: 800 lines is where it asks the question, past 1,500 a file
-may not grow without a stated reason, and a long file that shrank
-may have lost its rationale comments. It writes the list to
+length: 800 lines is where it asks the question, a file over 1,500
+may not grow more than 5% past its baseline entry without a stated
+reason, and a long file that shrank may have lost its rationale
+comments. It writes the list to
 `/tmp/size-list`, which the 2a brief reads, and writes "no touched
 file over 800 lines" there rather than nothing, so that an empty
 result cannot be mistaken for one that was never produced. A
@@ -231,8 +232,9 @@ and `.expect()` calls. Then add the judgment-level review:
   with both lengths, to `/tmp/size-list`. Read that file, then
   read each source file it names whole, not only its hunks, and
   judge it against `source-file-size` below: past 1,500 lines, it
-  is the growth that needs a reason, and a long file that shrank
-  is checked for lost rationale.
+  is growth beyond the baseline entry's headroom that needs a
+  reason, and a long file that shrank is checked for lost
+  rationale.
 
 <!-- shared-block: comment-proportion v2 -->
 Comment proportion (shared block; do not edit -- the canonical
@@ -348,9 +350,10 @@ copy lives in shakenfist/development at
     wave 1's `pre-commit run --all-files` already applies the
     ratchet: the auditor does not re-derive it by hand from the
     touched-file list. The same hook runs in CI's `lint` job,
-    which the `Can enqueue` gate requires, so growth past an entry
-    and a new file crossing 1,500 lines each fail the pull request
-    that does it. What is left for the auditor is the judgement
+    which the `Can enqueue` gate requires, so growth more than 5%
+    past an entry and a new file crossing 1,500 lines each fail the
+    pull request that does it; growth inside that headroom is only
+    noted. What is left for the auditor is the judgement
     the hook cannot make. A raised baseline entry is reviewed as
     the decision it is, with its reason in the pull request
     description -- the entry records that a decision was made, not
@@ -360,7 +363,7 @@ copy lives in shakenfist/development at
     produces still carries the 800-line question, which is below
     anything the ratchet sees. Lines are counted whole, an inline
     `#[cfg(test)]` module included, as the ratchet's own count is;
-    growth that is only new tests still needs its reason, though
+    a raise made only for new tests still needs its reason, though
     one line usually gives it. As a master plan's closing phase,
     whose phase pull requests have already merged, the reason goes
     in the master plan instead, beside the audit's other declined

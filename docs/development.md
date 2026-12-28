@@ -801,8 +801,15 @@ gate for good; do not relax this setting. Approving a fork's workflow
 run is running its code on the fleet, so read the diff, including
 `.github/`, first.
 [`.github/fork-posture.json`](https://github.com/shakenfist/andris/blob/develop/.github/fork-posture.json)
-records the posture (`approval+guards`) for [the fork-guards
-audit](https://github.com/shakenfist/development/blob/main/docs/audits/fork-guards.md).
+records the posture as `both`, which is [the fork-guards
+audit](https://github.com/shakenfist/development/blob/main/docs/audits/fork-guards.md)'s
+word for approval and guards together. Beside it,
+[`.github/fork-exposure.json`](https://github.com/shakenfist/andris/blob/develop/.github/fork-exposure.json)
+says, for each of the ten self-hosted jobs a fork pull request reaches,
+what that job does with the checkout and why. Read it before approving
+an external run: the approval screen names none of those jobs. An entry
+is a sentence somebody wrote, not a verdict anything checks, so a job
+added to a fork-reachable workflow needs its entry written with it.
 
 `pr-retest.yml` and `pr-re-review.yml` are a third lane: they fire on
 `issue_comment`, which anyone can produce on their own pull request.

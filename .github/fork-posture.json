@@ -1,4 +1,4 @@
 {
-  "posture": "approval+guards",
+  "posture": "both",
   "documented": "docs/development.md#fork-pull-requests"
 }

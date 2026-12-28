@@ -353,10 +353,6 @@
       "author": "mikal"
     },
     {
-      "path": "tools/source-size-ratchet.py",
-      "author": "mikal"
-    },
-    {
       "path": "tools/tag-release.sh",
       "author": "mikal"
     },
@@ -445,15 +441,7 @@
       "author": "mikal"
     },
     {
-      "path": "AGENTS.md",
-      "author": "mikal"
-    },
-    {
       "path": "PLAN-TEMPLATE.md",
-      "author": "mikal"
-    },
-    {
-      "path": "PUSH-AUDIT.md",
       "author": "mikal"
     },
     {
@@ -570,10 +558,6 @@
     },
     {
       "path": "andris/tests/x11.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "docs/development.md",
       "author": "mikal"
     },
     {

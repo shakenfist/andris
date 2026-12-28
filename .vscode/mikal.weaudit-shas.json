@@ -65,10 +65,6 @@
       "sha": "c9a69fb5e897c11431a528dd12a317966984ae65",
       "date": "2026-12-17"
     },
-    "AGENTS.md": {
-      "sha": "4d4131f0a3a4c5e48a346b73603c99c62cb82aed",
-      "date": "2026-12-17"
-    },
     "Cargo.toml": {
       "sha": "79499d9ee2ecc38c1d84303a336b4ed817c7f568",
       "date": "2026-12-22"
@@ -79,10 +75,6 @@
     },
     "PLAN-TEMPLATE.md": {
       "sha": "b712dc192d529e83125142138bb18417ac53d915",
-      "date": "2026-12-17"
-    },
-    "PUSH-AUDIT.md": {
-      "sha": "e46dcba726b12e6e0e65550e7237f57c64ac5651",
       "date": "2026-12-17"
     },
     "README.md": {
@@ -361,10 +353,6 @@
       "sha": "fab972fd46ebb1fb34eb195e163ca9a4be628226",
       "date": "2026-12-17"
     },
-    "docs/development.md": {
-      "sha": "6874e39764285e92dca400240c510a16e0b94109",
-      "date": "2026-12-23"
-    },
     "docs/own-session.md": {
       "sha": "3225d0a7d91cefd4fdf8c00bca6158a5243cae4a",
       "date": "2026-12-16"
@@ -531,10 +519,6 @@
     },
     "tools/source-size-exclude": {
       "sha": "1d4ced3604b63224d07b7023bcc9731c8b5cd487",
-      "date": "2026-12-17"
-    },
-    "tools/source-size-ratchet.py": {
-      "sha": "9418050c80fcc4f70fb90bf3fb696818a2bba178",
       "date": "2026-12-17"
     },
     "tools/tag-release.sh": {

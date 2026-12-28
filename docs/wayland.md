@@ -23,8 +23,8 @@ Debian applies seven patches to Mutter 48.7. None touches
 `src/backends/`: the only one whose name mentions screencast,
 `debian/tests-Do-not-run-screencast-tests.patch`, edits
 `src/tests/meson.build` alone. So the code below is upstream 48.7 as
-shipped, and every citation here links the upstream 48.7 tag, whose
-`src/backends/` is byte-identical to the package that was read.
+shipped, and every Mutter citation below links the commit the upstream 48.7 tag
+names, whose `src/backends/` is byte-identical to the package that was read.
 
 ### Damage is written in one place, from one field
 

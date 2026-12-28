@@ -13,7 +13,7 @@
   },
   "ci.yml:cargo-audit": {
     "exposure": "READS_PR_CODE",
-    "reason": "cargo-audit is `cargo install --locked`ed from crates.io rather than taken from the branch, and `cargo audit` parses Cargo.lock and .cargo/audit.toml without resolving, compiling or running a build script. The branch still decides what is reported, because the ignore list in .cargo/audit.toml is read from the working tree and nothing restores it from the base branch. The job's condition is false for a head repository that is not this one, with the approval gate behind it."
+    "reason": "`cargo audit` itself parses Cargo.lock and .cargo/audit.toml without resolving, compiling or running a build script, but the step before it, `cargo install --locked cargo-audit`, runs inside the checkout, and cargo reads .cargo/config.toml from the working directory upward. A branch that adds one can set build.rustc-wrapper, a linker or runner, or source replacement, and those reach the compile of cargo-audit's whole dependency tree, build scripts included, although no source of the branch's is compiled. This repository has no `.cargo/config.toml` today, so a branch adding one is adding it. The branch also decides what is reported, because the ignore list in .cargo/audit.toml is read from the working tree and nothing restores it from the base branch. The job's condition is false for a head repository that is not this one, with the approval gate behind it."
   },
   "ci.yml:cargo-deny": {
     "exposure": "READS_PR_CODE",
@@ -38,5 +38,9 @@
   "secret-scan.yml:gitleaks": {
     "exposure": "READS_PR_CODE",
     "reason": "The one fork-reachable job that checks the head out and has no head-repository condition. It fetches the full history with persist-credentials: false and runs a gitleaks binary apt-installed on the runner, so nothing out of the tree executes and the run's token is not in the tree being scanned. The branch still decides what is reported: gitleaks honours a .gitleaks.toml, a .gitleaksignore and inline allow comments taken from the working tree, and this repository carries none of those, so a branch adding one is adding it."
+  },
+  "ci.yml:automated_reviewer": {
+    "exposure": "NO_CHECKOUT",
+    "reason": "Calls the shared pr-auto-review reusable workflow and has no checkout of its own. Its four needs: (lint, build-test, cargo-audit, cargo-deny) all skip for a fork, which skips this job, so for an external run it does nothing."
   }
 }

@@ -1,0 +1,6 @@
+# build.sh mounts this crate's directory alone at /work, so clippy never
+# sees the repository root's clippy.toml and this crate needs its own
+# copy of the test exemption. unwrap() in a test asserts that the test's
+# own fixture is what the test wrote; a panic there is the failure
+# report, not an outage.
+allow-unwrap-in-tests = true

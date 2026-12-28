@@ -13,6 +13,14 @@ license = "Apache-2.0"
 authors = ["Michael Still <mikal@stillhq.com>"]
 publish = false
 
+# The empty [workspace] above makes this crate its own workspace root, so
+# `[lints] workspace = true` would inherit from a [workspace.lints] that
+# does not exist: the repository's unwrap_used lint is restated here
+# instead. build.sh is the only thing that lints the crate, and it runs
+# clippy with -D warnings, so this is enforced rather than advisory.
+[lints.clippy]
+unwrap_used = "warn"
+
 # libspa is reached through `pipewire::spa`, and the SPA constants through
 # `pipewire::spa::sys`, so neither is a dependency of its own: that way the
 # two cannot resolve to versions that disagree.

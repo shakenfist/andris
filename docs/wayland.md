@@ -639,8 +639,7 @@ The frontend raises that from
 [`handle_request_clipboard()`][xdp-clipboard-guard] when
 [`remote_desktop_session_can_request_clipboard()`][xdp-can-request-clipboard]
 says no, which it does on exactly three conditions: the clipboard has
-already been
-requested, the session is not in `INIT`, or the frontend's `version`
+already been requested, the session is not in `INIT`, or the frontend's `version`
 for the backend's `org.freedesktop.impl.portal.RemoteDesktop` reads
 below 2.
 
@@ -669,10 +668,9 @@ That leaves the version guard, and it is a guard on what the
 backend [sets its impl version to 2][xdpg-impl-version]
 (`xdg-desktop-portal-gnome` 48.0), but the frontend reads that from [a
 proxy built once, at startup][xdp-proxy-built], and nothing re-reads
-the property or
-emits `PropertiesChanged` for it. A frontend holding `0` there
-refuses the clipboard for every session it ever serves, for its whole
-life.
+the property or emits `PropertiesChanged` for it. A frontend holding
+`0` there refuses the clipboard for every session it ever serves, for
+its whole life.
 
 What would have to be true for that is narrower than it sounds, and
 is the weak point of this hypothesis rather than a detail: the proxy
@@ -1095,7 +1093,7 @@ This is an assessment, not a decision.
      rather than the tag if a citation is ever moved to a new
      release. -->
 [mutter-record-methods]: https://gitlab.gnome.org/GNOME/mutter/-/blob/f4abb824fe7c5026a109f3c5432ae2434a994f19/src/backends/meta-screen-cast-session.c#L803-806
-[mutter-damage-meta]: https://gitlab.gnome.org/GNOME/mutter/-/blob/f4abb824fe7c5026a109f3c5432ae2434a994f19/src/backends/meta-screen-cast-stream-src.c#L850
+[mutter-damage-meta]: https://gitlab.gnome.org/GNOME/mutter/-/blob/f4abb824fe7c5026a109f3c5432ae2434a994f19/src/backends/meta-screen-cast-stream-src.c#L849-850
 [mutter-clip-union]: https://gitlab.gnome.org/GNOME/mutter/-/blob/f4abb824fe7c5026a109f3c5432ae2434a994f19/src/backends/meta-screen-cast-stream-src.c#L1074-1079
 [mutter-clip-cleared]: https://gitlab.gnome.org/GNOME/mutter/-/blob/f4abb824fe7c5026a109f3c5432ae2434a994f19/src/backends/meta-screen-cast-stream-src.c#L916
 [mutter-damage-negotiated]: https://gitlab.gnome.org/GNOME/mutter/-/blob/f4abb824fe7c5026a109f3c5432ae2434a994f19/src/backends/meta-screen-cast-stream-src.c#L857-860

@@ -775,7 +775,8 @@ both interfaces, so asking on the wrong one compiles.
   decides whether a restore token is worth anything to a backend
   exporting a real screen. A token for the physical monitor is now
   stored, so this costs a reboot and one `console.sh replay` rather
-  than a measurement trip. It is the last gate phase 2 has open.
+  than a measurement trip. It is the last gate the verdict in
+  [`PLAN-wayland.md`](plans/PLAN-wayland.md) is still waiting on.
 - Soundness at scale. 1998 changed tiles over 17 comparisons found
   no omission; an omission that depends on a race would not
   necessarily appear in a sample that size.
@@ -837,10 +838,11 @@ and one JSON file per subcommand.
 One stamp is weaker than it should be. The report's `spike commit`
 field reads `unknown`, with `spike dirty: 0 changed paths`, so the
 build is identified by the binary's hash rather than by a revision.
-The binary was built from the phase 2 branch and nothing in the
-spike changed between the build and the run, but a reader cannot
-check that from the report alone, which is the provenance gap phase
-1 was bitten by in the other direction.
+The binary was built from the branch this console run was made from
+and nothing in the spike changed between the build and the run, but a
+reader cannot check that from the report alone, which is the
+provenance gap the headless runs were bitten by in the other
+direction.
 
 ### The session the measurement ran against
 
@@ -857,11 +859,11 @@ in, and a separate account is what let both run at once.
 | Compositor | `gnome-shell` 48.7-0+deb13u2, owning `org.gnome.Mutter.ScreenCast` |
 | Other screen-cast clients | None. `gnome-remote-desktop` was inactive and its RDP listener disabled for the whole run, so the spike was the only client of the monitor source. |
 
-Two things about the arrangement contradict what phase 1's notes
-predicted, and both matter to anyone repeating it.
+Two things about the arrangement contradict what the headless runs'
+notes predicted, and both matter to anyone repeating it.
 
-**A second user means a second `systemd --user`.** Phase 1 recorded
-that `systemd --user` is per user rather than per session, and
+**A second user means a second `systemd --user`.** The headless runs
+recorded that `systemd --user` is per user rather than per session, and
 concluded that a console login and the RDP desktop would share one
 bus and one portal instance, so the spike would need no environment
 of its own. That holds only while both sessions belong to the *same*
@@ -985,7 +987,7 @@ is that the answer depends on the source -- a virtual session's
 stream is stored as a type tag and comes back every time, a monitor
 session's is stored by monitor identity and was watched degrading to
 input-only once the compositor restarted. The reboot half was not
-taken, and it is the last thing phase 2 is waiting on. It is now
+taken, and it is the last thing the verdict is waiting on. It is now
 cheap to take: the console run stored a token for the physical
 monitor, so the test is a reboot of any cause, a console login and
 `console.sh replay`, which reports whether the file survived and

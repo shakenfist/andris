@@ -20,19 +20,45 @@ confirms the push.
 
 ## Two ways this runbook is invoked
 
+<!-- shared-block: audit-range-rule v1 -->
+Audit range (shared block; do not edit -- the canonical copy lives
+in shakenfist/development at
+`templates/shared-blocks/audit-range-rule.md`):
+
+- Fetch first. The default range runs from the remote-tracking
+  default branch to `HEAD`, with three dots. Never diff against a
+  local branch: a stale one silently adds other people's work to the
+  audit.
+- Write each command's range as
+  `"${AUDIT_RANGE:-origin/<default-branch>...HEAD}"`, with this
+  repository's default branch spelled out. A bare `$AUDIT_RANGE`
+  that is unset leaves `git diff` comparing the working tree with
+  the index, which is empty on a clean checkout, so every check
+  passes over nothing.
+- Work that has already landed is outside the default range. Audit
+  it from its recorded landings: `<sha>^1..<sha>` for a merge
+  commit, `<first>^..<last>` for commits that landed directly. Read
+  several landings one at a time and pool the findings, or read the
+  union of their diffs. Never use one span from the first landing to
+  the last: it also holds unrelated work.
+- A sub-agent's shell inherits nothing. Give every reviewer the
+  resolved range, or a patch file made from it, including when
+  another document sends a reviewer to a brief in this file.
+- Every review reports the insertions and deletions it read. An
+  empty diff, or totals that do not match the range, means the work
+  was not audited, not that it passed.
+<!-- shared-block-end -->
+
 **As a pre-push gate.** The classic use: an unpushed branch, about
-to become a pull request. The range audited is `develop...HEAD`,
-which is what the briefs below use by default, and findings are
-fixed on the branch before the push.
+to become a pull request. The range audited is the default range
+above, and findings are fixed on the branch before the push.
 
 **As a master plan's closing phase.** Every master plan ends with a
-push-audit phase. That plan's phases each landed separately, so by
-the time the audit runs, `develop...HEAD` on the audit branch holds
-nothing but the audit's own edits. Auditing that reports "no
-findings" for the wrong reason, which is the failure the phase
-exists to prevent.
+push-audit phase. That plan's phases each landed separately, so
+the audit reads their recorded landings instead of the default
+range.
 
-What is wanted is the plan's accumulated diff, and it has to be
+What is wanted is what every phase landed, and it has to be
 *recorded*: unrelated work lands on `develop` between phases, so
 "everything since the plan file appeared" is far too wide, and the
 phase branches are gone by then. As each phase of a master plan
@@ -62,8 +88,8 @@ For a phase recorded as a `first..last` range, append
 root commit it has no parent, so `first^` is not a revision, and
 the diff is taken against the empty tree instead:
 `git diff "$(git hash-object -t tree /dev/null)" last`.
-In the briefs below, `git diff develop...HEAD` means "the audit
-range", which in this mode is that patch. Wave 1 runs against the
+In this mode the management session gives each reviewer that
+patch in place of the `git diff` in its brief. Wave 1 runs against the
 tip of `develop`, which holds every phase.
 
 If the phase table records no commits, reconstruct what you can
@@ -131,7 +157,7 @@ git diff --name-only -z --diff-filter=d "$base" HEAD \
     -- '*.rs' '*.py' '*.sh' > /tmp/size-paths
 ```
 
-As a master plan's closing phase, `develop...HEAD` holds only the
+As a master plan's closing phase, the default range holds only the
 audit's own edits, so take the paths from the phase commits that
 built the combined patch, and the earlier lengths from just before
 the plan's first phase landed. A phase recorded as a range
@@ -180,7 +206,8 @@ cat /tmp/size-list
 
 **Brief for sub-agent (only if wave 1 passes):**
 
-Check `git diff develop...HEAD` for adherence to the conventions
+Check `git diff "${AUDIT_RANGE:-origin/develop...HEAD}"`
+(the management session replaces this with the resolved range) for adherence to the conventions
 and invariants in `AGENTS.md`:
 
 - Every SPICE message type andris sends is named in ryll's
@@ -214,7 +241,9 @@ below; they can run in parallel.
 
 **Brief for sub-agent:**
 
-Review the diff (`git diff develop...HEAD`). Start with a
+Review the diff (`git diff "${AUDIT_RANGE:-origin/develop...HEAD}"`,
+which the management session replaces with the resolved range).
+Start with a
 mechanical scan of the added lines for TODO, FIXME, HACK and XXX,
 new `#[allow(dead_code)]`, new `unsafe` blocks, and new `.unwrap()`
 and `.expect()` calls. Then add the judgment-level review:
@@ -460,7 +489,9 @@ line, and whether it's blocking (must fix before push) or advisory
 
 **Brief for sub-agent:**
 
-Review the diff (`git diff develop...HEAD`) for test coverage:
+Review the diff (`git diff "${AUDIT_RANGE:-origin/develop...HEAD}"`,
+which the management session replaces with the resolved range)
+for test coverage:
 
 - Does every new public function or significant code path have
   test coverage?
@@ -564,7 +595,9 @@ Report findings as a bullet list grouped by file.
 **Brief for sub-agent:**
 
 Check that documentation matches the current code state. Read the
-diff (`git diff develop...HEAD`) and verify:
+diff (`git diff "${AUDIT_RANGE:-origin/develop...HEAD}"`,
+which the management session replaces with the resolved range)
+and verify:
 
 <!-- shared-block: readme-discipline v2 -->
 README discipline (shared block; do not edit -- the canonical
@@ -759,7 +792,8 @@ valid answer.
 
 **Brief for sub-agent:**
 
-Security review of the diff (`git diff develop...HEAD`). This
+Security review of the diff (`git diff "${AUDIT_RANGE:-origin/develop...HEAD}"`,
+which the management session replaces with the resolved range). This
 requires careful judgment -- read the actual code, not just the
 diff summary. Andris is a network server: every byte a client sends
 is untrusted.

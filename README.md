@@ -67,6 +67,7 @@ built, is set out in the
 - [Running andris alongside xrdp](https://github.com/shakenfist/andris/blob/develop/docs/xrdp.md) - The systemd user unit, and how RDP and SPICE share a desktop
 - [Running andris on a desktop of its own](https://github.com/shakenfist/andris/blob/develop/docs/own-session.md) - Starting an X server and a desktop session for andris to export
 - [Development](https://github.com/shakenfist/andris/blob/develop/docs/development.md) - Building, testing and the CI pipeline
+- [Reading andris](https://github.com/shakenfist/andris/blob/develop/docs/reading-guide.md) - An order to read the code in, and what to look at in each file
 - [Releasing andris](https://github.com/shakenfist/andris/blob/develop/docs/releasing.md) - Publishing the wheels to PyPI
 
 Project reference files:

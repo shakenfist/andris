@@ -1,0 +1,50 @@
+{
+  "ci.yml:check_paths": {
+    "exposure": "NO_CHECKOUT",
+    "reason": "Its checkout step is conditioned on the merge_group event, so on a pull request the only step that runs is a pinned dorny/paths-filter reading the changed-file list through the pull request API. No branch content reaches the long-lived static runner it holds, and the job needs only pull-requests: read."
+  },
+  "ci.yml:lint": {
+    "exposure": "RUNS_PR_CODE",
+    "reason": "Checks out the branch and runs `pre-commit run --all-files`: the hook repositories, their revisions and the repo: local hooks all come from the branch's .pre-commit-config.yaml, so the branch chooses what executes on the ephemeral docker VM the job holds. The job's condition is false when the head repository is not this one, but that condition lives in the branch's own copy of the workflow, so what holds an external run is the all_external_contributors approval gate rather than the guard."
+  },
+  "ci.yml:build-test": {
+    "exposure": "RUNS_PR_CODE",
+    "reason": "Checks out the branch and runs `make build test`, `scripts/wheel-smoke.sh --binary` and `make test FEATURES=qemu`, so the Makefile, the test suite and the smoke script are all the pull request's, on an ephemeral docker VM. The job's condition is false when the head repository is not this one, but a fork controls that condition in its own copy of the workflow, so the approval gate is what holds an external run."
+  },
+  "ci.yml:cargo-audit": {
+    "exposure": "READS_PR_CODE",
+    "reason": "The label describes `cargo audit` itself, which parses Cargo.lock and .cargo/audit.toml without resolving, compiling or running a build script; the RUNS_PR_CODE-shaped part is the step before it, `cargo install --locked cargo-audit`, which runs inside the checkout, and cargo reads .cargo/config.toml from the working directory upward. A branch that adds one can set build.rustc-wrapper, a linker or runner, or source replacement, and those reach the compile of cargo-audit's whole dependency tree, build scripts included, although no source of the branch's is compiled. This repository has no `.cargo/config.toml` today, so a branch adding one is adding it. The branch also decides what is reported, because the ignore list in .cargo/audit.toml is read from the working tree and nothing restores it from the base branch. The job's condition is false for a head repository that is not this one, with the approval gate behind it."
+  },
+  "ci.yml:cargo-deny": {
+    "exposure": "READS_PR_CODE",
+    "reason": "Runs the pinned EmbarkStudios/cargo-deny-action over the checkout, which fetches its own cargo-deny binary; `cargo deny check --all-features` reads the manifests through cargo metadata and compiles nothing, so no build script of the branch's runs. The branch supplies deny.toml, so it decides which advisories, licences and sources are allowed. The job's condition is false for a head repository that is not this one, with the approval gate behind it."
+  },
+  "ci.yml:can_see_status": {
+    "exposure": "NO_CHECKOUT",
+    "reason": "A single `run: true` step whose only purpose is to report a status that proves the pull request can see this workflow at all. It has no checkout and no condition, so it is the one job that runs unchanged for a fork, and it reads nothing from the branch."
+  },
+  "ci.yml:can_enqueue": {
+    "exposure": "NO_CHECKOUT",
+    "reason": "Reads toJSON(needs) into the environment and runs jq over the needed jobs' outcomes; there is no checkout, so no branch content reaches the static runner. Its jq counts a skipped dependency as success, which is how the gate reports green for a fork whose lint, build-test, cargo-audit and cargo-deny all skipped."
+  },
+  "codeql-analysis.yml:check_paths": {
+    "exposure": "NO_CHECKOUT",
+    "reason": "Its only step is a pinned dorny/paths-filter reading the pull request's changed files from the API, so there is no checkout and no branch content reaches the long-lived static runner. On push and on the weekly schedule the step is skipped and the output falls back to code_changed=true."
+  },
+  "codeql-analysis.yml:analyze": {
+    "exposure": "RUNS_PR_CODE",
+    "reason": "Checks out the branch and runs CodeQL's pinned init, autobuild and analyze actions on the static pool, and autobuild builds the branch's Cargo workspace, so the pull request's build executes there. The workflow's own comment gives that as the reason the job carries a head-repository condition; a fork's change is scanned by the push after it merges instead."
+  },
+  "secret-scan.yml:gitleaks": {
+    "exposure": "READS_PR_CODE",
+    "reason": "The one fork-reachable job that checks the head out and has no head-repository condition. It fetches the full history with persist-credentials: false and runs a gitleaks binary apt-installed on the runner, so nothing out of the tree executes and the run's token is not in the tree being scanned. The branch still decides what is reported: gitleaks honours a .gitleaks.toml, a .gitleaksignore and inline allow comments taken from the working tree, and this repository carries none of those, so a branch adding one is adding it."
+  },
+  "ci.yml:can_merge": {
+    "exposure": "NO_CHECKOUT",
+    "reason": "Gates the merge tier and has no checkout. Its condition requires the merge_group event, so on a pull request, fork or not, it is skipped and no branch content reaches a runner."
+  },
+  "ci.yml:automated_reviewer": {
+    "exposure": "NO_CHECKOUT",
+    "reason": "Calls the shared pr-auto-review reusable workflow and has no checkout of its own. Its four needs: (lint, build-test, cargo-audit, cargo-deny) all skip for a fork, which skips this job, so for an external run it does nothing."
+  }
+}

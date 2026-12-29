@@ -29,10 +29,6 @@
       "sha": "55c965c127be1f6fb342d431401c90f799ae0ddc",
       "date": "2026-12-17"
     },
-    ".github/fork-posture.json": {
-      "sha": "b9e05d9faa1c40a30f79e6933914724a617d7134",
-      "date": "2026-12-23"
-    },
     ".github/workflows/ci.yml": {
       "sha": "7bad75048d2f884178d7d8808319de2b5ec6149a",
       "date": "2026-12-23"
@@ -43,10 +39,6 @@
     },
     ".github/workflows/pr-re-review.yml": {
       "sha": "c7fe14603b162294f32435b14eb7b18de5e05b91",
-      "date": "2026-12-17"
-    },
-    ".github/workflows/release.yml": {
-      "sha": "1be2707543a709c5241926b8e9605bbf43a82346",
       "date": "2026-12-17"
     },
     ".github/workflows/secret-scan.yml": {
@@ -72,14 +64,6 @@
     "Makefile": {
       "sha": "3663ac4b0d5549f2d4282dd68f20a94296df85f4",
       "date": "2026-12-18"
-    },
-    "PLAN-TEMPLATE.md": {
-      "sha": "b712dc192d529e83125142138bb18417ac53d915",
-      "date": "2026-12-17"
-    },
-    "README.md": {
-      "sha": "2d3fffdd35b8b2a5a2f8dc8b473fdbf2fd57ae05",
-      "date": "2026-12-23"
     },
     "SECURITY.md": {
       "sha": "a3a7f9487eb15c52a2efa7be175868e6637bdf79",

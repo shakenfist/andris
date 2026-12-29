@@ -441,10 +441,6 @@
       "author": "mikal"
     },
     {
-      "path": "PLAN-TEMPLATE.md",
-      "author": "mikal"
-    },
-    {
       "path": "SECURITY.md",
       "author": "mikal"
     },
@@ -462,10 +458,6 @@
     },
     {
       "path": ".github/workflows/pr-re-review.yml",
-      "author": "mikal"
-    },
-    {
-      "path": ".github/workflows/release.yml",
       "author": "mikal"
     },
     {
@@ -529,10 +521,6 @@
       "author": "mikal"
     },
     {
-      "path": "README.md",
-      "author": "mikal"
-    },
-    {
       "path": "docs/xrdp.md",
       "author": "mikal"
     },
@@ -578,10 +566,6 @@
     },
     {
       "path": ".github/workflows/secret-scan.yml",
-      "author": "mikal"
-    },
-    {
-      "path": ".github/fork-posture.json",
       "author": "mikal"
     }
   ],

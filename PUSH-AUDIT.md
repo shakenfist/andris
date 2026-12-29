@@ -18,21 +18,64 @@ can be spawned in parallel.
 The management session reviews all findings, fixes any issues, and
 confirms the push.
 
+## The audit range
+
+<!-- shared-block: audit-range-rule v1 -->
+Audit range (shared block; do not edit -- the canonical copy lives
+in shakenfist/development at
+`templates/shared-blocks/audit-range-rule.md`):
+
+- Fetch first. The default range runs from the remote-tracking
+  default branch to `HEAD`, with three dots. Never diff against a
+  local branch: a stale one silently adds other people's work to the
+  audit.
+- Write each command's range as
+  `"${AUDIT_RANGE:-origin/<default-branch>...HEAD}"`, with this
+  repository's default branch spelled out. A bare `$AUDIT_RANGE`
+  that is unset leaves `git diff` comparing the working tree with
+  the index, which is empty on a clean checkout, so every check
+  passes over nothing.
+- Work that has already landed is outside the default range. Audit
+  it from its recorded landings: `<sha>^1..<sha>` for a merge
+  commit, `<first>^..<last>` for commits that landed directly. Read
+  several landings one at a time and pool the findings, or read the
+  union of their diffs. Never use one span from the first landing to
+  the last: it also holds unrelated work.
+- A sub-agent's shell inherits nothing. Give every reviewer the
+  resolved range, or a patch file made from it, including when
+  another document sends a reviewer to a brief in this file.
+- Every review reports the insertions and deletions it read. An
+  empty diff, or totals that do not match the range, means the work
+  was not audited, not that it passed.
+<!-- shared-block-end -->
+
+`AUDIT_RANGE` is a revision range, never a patch path: `git diff
+<path>` is a valid command that diffs the working tree and prints
+nothing on a clean checkout. The management session resolves the
+range (or builds the patch file) and substitutes it into each
+brief before handing the brief out; the `${AUDIT_RANGE:-...}` form
+is only the fallback for a reviewer who runs the command itself.
+
+When the management session resolves the range, it records the
+insertions and deletions the range holds (`git diff --shortstat`,
+or `git apply --numstat <patch>` summed) at the head of the audit
+report. That figure is what each reviewer's reported totals are
+checked against. When the diff is split across agents, the report
+also records each slice's boundaries and totals, and the slices sum
+to the recorded figure.
+
 ## Two ways this runbook is invoked
 
 **As a pre-push gate.** The classic use: an unpushed branch, about
-to become a pull request. The range audited is `develop...HEAD`,
-which is what the briefs below use by default, and findings are
-fixed on the branch before the push.
+to become a pull request. The range audited is the default range
+above, and findings are fixed on the branch before the push.
 
 **As a master plan's closing phase.** Every master plan ends with a
-push-audit phase. That plan's phases each landed separately, so by
-the time the audit runs, `develop...HEAD` on the audit branch holds
-nothing but the audit's own edits. Auditing that reports "no
-findings" for the wrong reason, which is the failure the phase
-exists to prevent.
+push-audit phase. That plan's phases each landed separately, so
+the audit reads their recorded landings instead of the default
+range.
 
-What is wanted is the plan's accumulated diff, and it has to be
+What is wanted is what every phase landed, and it has to be
 *recorded*: unrelated work lands on `develop` between phases, so
 "everything since the plan file appeared" is far too wide, and the
 phase branches are gone by then. As each phase of a master plan
@@ -57,14 +100,20 @@ for m in <the phase merge commits>; do
 done > /tmp/plan-audit.patch
 ```
 
+This concatenation is the "one pass per landing" reading: a file
+touched by two landings appears twice in it, on purpose, and the
+recorded totals are the concatenation's, not a deduplicated
+union's.
+
 For a phase recorded as a `first..last` range, append
 `git diff first^ last` instead. Where `first` is the repository's
 root commit it has no parent, so `first^` is not a revision, and
 the diff is taken against the empty tree instead:
 `git diff "$(git hash-object -t tree /dev/null)" last`.
-In the briefs below, `git diff develop...HEAD` means "the audit
-range", which in this mode is that patch. Wave 1 runs against the
-tip of `develop`, which holds every phase.
+In this mode the management session gives each reviewer that
+patch in place of the `git diff` in its brief. Wave 1's build, lint
+and tests run on a branch off a freshly fetched `origin/develop`,
+which holds every phase.
 
 If the phase table records no commits, reconstruct what you can
 from `gh pr list --state merged`, `git rev-list --first-parent` and
@@ -131,7 +180,10 @@ git diff --name-only -z --diff-filter=d "$base" HEAD \
     -- '*.rs' '*.py' '*.sh' > /tmp/size-paths
 ```
 
-As a master plan's closing phase, `develop...HEAD` holds only the
+This measurement needs a single base commit rather than a range, so
+it does not read `AUDIT_RANGE`; the two agree for the default range.
+
+As a master plan's closing phase, the default range holds only the
 audit's own edits, so take the paths from the phase commits that
 built the combined patch, and the earlier lengths from just before
 the plan's first phase landed. A phase recorded as a range
@@ -180,8 +232,8 @@ cat /tmp/size-list
 
 **Brief for sub-agent (only if wave 1 passes):**
 
-Check `git diff develop...HEAD` for adherence to the conventions
-and invariants in `AGENTS.md`:
+Check `git diff "${AUDIT_RANGE:-origin/develop...HEAD}"` for
+adherence to the conventions and invariants in `AGENTS.md`:
 
 - Every SPICE message type andris sends is named in ryll's
   `logging::message_names` tables (in `shakenfist-spice-protocol`).
@@ -196,6 +248,13 @@ and invariants in `AGENTS.md`:
 - Field rename and unit-change discipline: did any field silently
   change units (seconds to milliseconds, say) without a rename or
   a doc comment?
+
+Begin by reporting the insertions and deletions the diff contains
+(`git diff --shortstat
+"${AUDIT_RANGE:-origin/develop...HEAD}"`, or for a patch file
+`git apply --numstat <patch>`, summing the first two columns and
+counting binary files, which print `-`, separately). If it is
+empty, stop and say so rather than reporting a pass.
 
 Report a short list of any violations found. If none, say "Style
 checks passed."
@@ -214,10 +273,11 @@ below; they can run in parallel.
 
 **Brief for sub-agent:**
 
-Review the diff (`git diff develop...HEAD`). Start with a
-mechanical scan of the added lines for TODO, FIXME, HACK and XXX,
-new `#[allow(dead_code)]`, new `unsafe` blocks, and new `.unwrap()`
-and `.expect()` calls. Then add the judgment-level review:
+Review the diff (`git diff "${AUDIT_RANGE:-origin/develop...HEAD}"`).
+Start with a mechanical scan of the added lines for TODO, FIXME,
+HACK and XXX, new `#[allow(dead_code)]`, new `unsafe` blocks, and
+new `.unwrap()` and `.expect()` calls. Then add the judgment-level
+review:
 
 - **Duplicated code:** are there significant blocks of duplicated
   logic? Look for copy-paste across channel handlers, and for wire
@@ -447,6 +507,13 @@ canonical copy lives in shakenfist/development at
   `constraints.python` in `renovate.json` all move together.
 <!-- shared-block-end -->
 
+Begin by reporting the insertions and deletions the diff contains
+(`git diff --shortstat
+"${AUDIT_RANGE:-origin/develop...HEAD}"`, or for a patch file
+`git apply --numstat <patch>`, summing the first two columns and
+counting binary files, which print `-`, separately). If it is
+empty, stop and say so rather than reporting a pass.
+
 Report findings as a bullet list. For each finding, state the file,
 line, and whether it's blocking (must fix before push) or advisory
 (can address later).
@@ -460,7 +527,8 @@ line, and whether it's blocking (must fix before push) or advisory
 
 **Brief for sub-agent:**
 
-Review the diff (`git diff develop...HEAD`) for test coverage:
+Review the diff (`git diff "${AUDIT_RANGE:-origin/develop...HEAD}"`)
+for test coverage:
 
 - Does every new public function or significant code path have
   test coverage?
@@ -552,6 +620,13 @@ the change under review and to the findings you report about it:
   in shakenfist/development.
 <!-- shared-block-end -->
 
+Begin by reporting the insertions and deletions the diff contains
+(`git diff --shortstat
+"${AUDIT_RANGE:-origin/develop...HEAD}"`, or for a patch file
+`git apply --numstat <patch>`, summing the first two columns and
+counting binary files, which print `-`, separately). If it is
+empty, stop and say so rather than reporting a pass.
+
 Report findings as a bullet list grouped by file.
 
 ### 2c. Documentation review
@@ -564,7 +639,8 @@ Report findings as a bullet list grouped by file.
 **Brief for sub-agent:**
 
 Check that documentation matches the current code state. Read the
-diff (`git diff develop...HEAD`) and verify:
+diff (`git diff "${AUDIT_RANGE:-origin/develop...HEAD}"`) and
+verify:
 
 <!-- shared-block: readme-discipline v2 -->
 README discipline (shared block; do not edit -- the canonical
@@ -747,6 +823,13 @@ canonical copy lives in shakenfist/development at
 - If the way andris speaks SPICE changed, note whether ryll's or
   kerbside's documentation needs review.
 
+Begin by reporting the insertions and deletions the diff contains
+(`git diff --shortstat
+"${AUDIT_RANGE:-origin/develop...HEAD}"`, or for a patch file
+`git apply --numstat <patch>`, summing the first two columns and
+counting binary files, which print `-`, separately). If it is
+empty, stop and say so rather than reporting a pass.
+
 Report findings as a bullet list. "No documentation gaps found" is a
 valid answer.
 
@@ -759,10 +842,11 @@ valid answer.
 
 **Brief for sub-agent:**
 
-Security review of the diff (`git diff develop...HEAD`). This
-requires careful judgment -- read the actual code, not just the
-diff summary. Andris is a network server: every byte a client sends
-is untrusted.
+Security review of the diff
+(`git diff "${AUDIT_RANGE:-origin/develop...HEAD}"`). This
+requires careful judgment -- read the actual code, not just the diff
+summary. Andris is a network server: every byte a client sends is
+untrusted.
 
 Check for:
 
@@ -814,6 +898,13 @@ the canonical copy lives in shakenfist/development at
   reader to re-derive it.
 <!-- shared-block-end -->
 
+Begin by reporting the insertions and deletions the diff contains
+(`git diff --shortstat
+"${AUDIT_RANGE:-origin/develop...HEAD}"`, or for a patch file
+`git apply --numstat <patch>`, summing the first two columns and
+counting binary files, which print `-`, separately). If it is
+empty, stop and say so rather than reporting a pass.
+
 Report findings with severity (critical / high / medium / low /
 informational). For each finding, state the file, line, the
 vulnerability class, and a recommended fix.
@@ -823,6 +914,12 @@ vulnerability class, and a recommended fix.
 After all agents complete, the management session should:
 
 - [ ] Wave 1 passed (build, lint, tests).
+- [ ] Every judgment report (style conformance and wave 2) opened with
+      the totals its diff holds (`--shortstat` omits the deletions
+      clause when there are none), for a non-empty diff, matching the
+      range or patch totals recorded in the audit report or, where the
+      diff was split across agents, the slice that agent was given,
+      with the slices summing to the recorded total.
 - [ ] Wave 2 findings reviewed.
 - [ ] Any blocking findings from 2a/2b/2c have been fixed and
       re-verified.

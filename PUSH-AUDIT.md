@@ -18,7 +18,7 @@ can be spawned in parallel.
 The management session reviews all findings, fixes any issues, and
 confirms the push.
 
-## Two ways this runbook is invoked
+## The audit range
 
 <!-- shared-block: audit-range-rule v1 -->
 Audit range (shared block; do not edit -- the canonical copy lives
@@ -60,7 +60,11 @@ When the management session resolves the range, it records the
 insertions and deletions the range holds (`git diff --shortstat`,
 or `git apply --numstat <patch>` summed) at the head of the audit
 report. That figure is what each reviewer's reported totals are
-checked against.
+checked against. When the diff is split across agents, the report
+also records each slice's boundaries and totals, and the slices sum
+to the recorded figure.
+
+## Two ways this runbook is invoked
 
 **As a pre-push gate.** The classic use: an unpushed branch, about
 to become a pull request. The range audited is the default range
@@ -95,6 +99,11 @@ for m in <the phase merge commits>; do
     git diff "$m^1" "$m"
 done > /tmp/plan-audit.patch
 ```
+
+This concatenation is the "one pass per landing" reading: a file
+touched by two landings appears twice in it, on purpose, and the
+recorded totals are the concatenation's, not a deduplicated
+union's.
 
 For a phase recorded as a `first..last` range, append
 `git diff first^ last` instead. Where `first` is the repository's
@@ -243,8 +252,9 @@ adherence to the conventions and invariants in `AGENTS.md`:
 Begin by reporting the insertions and deletions the diff contains
 (`git diff --shortstat
 "${AUDIT_RANGE:-origin/develop...HEAD}"`, or for a patch file
-`git apply --numstat <patch>`, summing the first two columns). If
-it is empty, stop and say so rather than reporting a pass.
+`git apply --numstat <patch>`, summing the first two columns and
+counting binary files, which print `-`, separately). If it is
+empty, stop and say so rather than reporting a pass.
 
 Report a short list of any violations found. If none, say "Style
 checks passed."
@@ -500,8 +510,9 @@ canonical copy lives in shakenfist/development at
 Begin by reporting the insertions and deletions the diff contains
 (`git diff --shortstat
 "${AUDIT_RANGE:-origin/develop...HEAD}"`, or for a patch file
-`git apply --numstat <patch>`, summing the first two columns). If
-it is empty, stop and say so rather than reporting a pass.
+`git apply --numstat <patch>`, summing the first two columns and
+counting binary files, which print `-`, separately). If it is
+empty, stop and say so rather than reporting a pass.
 
 Report findings as a bullet list. For each finding, state the file,
 line, and whether it's blocking (must fix before push) or advisory
@@ -612,8 +623,9 @@ the change under review and to the findings you report about it:
 Begin by reporting the insertions and deletions the diff contains
 (`git diff --shortstat
 "${AUDIT_RANGE:-origin/develop...HEAD}"`, or for a patch file
-`git apply --numstat <patch>`, summing the first two columns). If
-it is empty, stop and say so rather than reporting a pass.
+`git apply --numstat <patch>`, summing the first two columns and
+counting binary files, which print `-`, separately). If it is
+empty, stop and say so rather than reporting a pass.
 
 Report findings as a bullet list grouped by file.
 
@@ -814,8 +826,9 @@ canonical copy lives in shakenfist/development at
 Begin by reporting the insertions and deletions the diff contains
 (`git diff --shortstat
 "${AUDIT_RANGE:-origin/develop...HEAD}"`, or for a patch file
-`git apply --numstat <patch>`, summing the first two columns). If
-it is empty, stop and say so rather than reporting a pass.
+`git apply --numstat <patch>`, summing the first two columns and
+counting binary files, which print `-`, separately). If it is
+empty, stop and say so rather than reporting a pass.
 
 Report findings as a bullet list. "No documentation gaps found" is a
 valid answer.
@@ -888,8 +901,9 @@ the canonical copy lives in shakenfist/development at
 Begin by reporting the insertions and deletions the diff contains
 (`git diff --shortstat
 "${AUDIT_RANGE:-origin/develop...HEAD}"`, or for a patch file
-`git apply --numstat <patch>`, summing the first two columns). If
-it is empty, stop and say so rather than reporting a pass.
+`git apply --numstat <patch>`, summing the first two columns and
+counting binary files, which print `-`, separately). If it is
+empty, stop and say so rather than reporting a pass.
 
 Report findings with severity (critical / high / medium / low /
 informational). For each finding, state the file, line, the
@@ -900,9 +914,12 @@ vulnerability class, and a recommended fix.
 After all agents complete, the management session should:
 
 - [ ] Wave 1 passed (build, lint, tests).
-- [ ] Every judgment report (style conformance and Wave 2) opened with
-      insertion and deletion totals for a non-empty diff, matching the
-      range or patch totals recorded in the audit report.
+- [ ] Every judgment report (style conformance and wave 2) opened with
+      the totals its diff holds (`--shortstat` omits the deletions
+      clause when there are none), for a non-empty diff, matching the
+      range or patch totals recorded in the audit report or, where the
+      diff was split across agents, the slice that agent was given,
+      with the slices summing to the recorded total.
 - [ ] Wave 2 findings reviewed.
 - [ ] Any blocking findings from 2a/2b/2c have been fixed and
       re-verified.

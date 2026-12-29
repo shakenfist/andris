@@ -567,6 +567,18 @@
     {
       "path": ".github/workflows/secret-scan.yml",
       "author": "mikal"
+    },
+    {
+      "path": "README.md",
+      "author": "mikal"
+    },
+    {
+      "path": "ARCHITECTURE.md",
+      "author": "mikal"
+    },
+    {
+      "path": "docs/index.md",
+      "author": "mikal"
     }
   ],
   "partiallyAuditedFiles": [],

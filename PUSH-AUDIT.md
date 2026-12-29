@@ -49,6 +49,13 @@ in shakenfist/development at
   was not audited, not that it passed.
 <!-- shared-block-end -->
 
+`AUDIT_RANGE` is a revision range, never a patch path: `git diff
+<path>` is a valid command that diffs the working tree and prints
+nothing on a clean checkout. The management session resolves the
+range (or builds the patch file) and substitutes it into each
+brief before handing the brief out; the `${AUDIT_RANGE:-...}` form
+is only the fallback for a reviewer who runs the command itself.
+
 **As a pre-push gate.** The classic use: an unpushed branch, about
 to become a pull request. The range audited is the default range
 above, and findings are fixed on the branch before the push.
@@ -225,6 +232,11 @@ adherence to the conventions and invariants in `AGENTS.md`:
 - Field rename and unit-change discipline: did any field silently
   change units (seconds to milliseconds, say) without a rename or
   a doc comment?
+
+Begin by reporting the insertions and deletions the diff contains
+(`git diff --shortstat "${AUDIT_RANGE:-origin/develop...HEAD}"`, or the patch
+file you were given). If it is empty, stop and say so rather than
+reporting a pass.
 
 Report a short list of any violations found. If none, say "Style
 checks passed."
@@ -477,6 +489,11 @@ canonical copy lives in shakenfist/development at
   `constraints.python` in `renovate.json` all move together.
 <!-- shared-block-end -->
 
+Begin by reporting the insertions and deletions the diff contains
+(`git diff --shortstat "${AUDIT_RANGE:-origin/develop...HEAD}"`, or the patch
+file you were given). If it is empty, stop and say so rather than
+reporting a pass.
+
 Report findings as a bullet list. For each finding, state the file,
 line, and whether it's blocking (must fix before push) or advisory
 (can address later).
@@ -582,6 +599,11 @@ the change under review and to the findings you report about it:
 - Coordinating with other agents or sessions follows `docs/swarm.md`
   in shakenfist/development.
 <!-- shared-block-end -->
+
+Begin by reporting the insertions and deletions the diff contains
+(`git diff --shortstat "${AUDIT_RANGE:-origin/develop...HEAD}"`, or the patch
+file you were given). If it is empty, stop and say so rather than
+reporting a pass.
 
 Report findings as a bullet list grouped by file.
 
@@ -779,6 +801,11 @@ canonical copy lives in shakenfist/development at
 - If the way andris speaks SPICE changed, note whether ryll's or
   kerbside's documentation needs review.
 
+Begin by reporting the insertions and deletions the diff contains
+(`git diff --shortstat "${AUDIT_RANGE:-origin/develop...HEAD}"`, or the patch
+file you were given). If it is empty, stop and say so rather than
+reporting a pass.
+
 Report findings as a bullet list. "No documentation gaps found" is a
 valid answer.
 
@@ -847,6 +874,11 @@ the canonical copy lives in shakenfist/development at
   reader to re-derive it.
 <!-- shared-block-end -->
 
+Begin by reporting the insertions and deletions the diff contains
+(`git diff --shortstat "${AUDIT_RANGE:-origin/develop...HEAD}"`, or the patch
+file you were given). If it is empty, stop and say so rather than
+reporting a pass.
+
 Report findings with severity (critical / high / medium / low /
 informational). For each finding, state the file, line, the
 vulnerability class, and a recommended fix.
@@ -856,6 +888,8 @@ vulnerability class, and a recommended fix.
 After all agents complete, the management session should:
 
 - [ ] Wave 1 passed (build, lint, tests).
+- [ ] Every Wave 2 report opened with non-empty insertion and deletion
+      totals matching the audited range or patch.
 - [ ] Wave 2 findings reviewed.
 - [ ] Any blocking findings from 2a/2b/2c have been fixed and
       re-verified.

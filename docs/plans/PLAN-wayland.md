@@ -635,8 +635,8 @@ success criterion that cannot be faked.
 
 `PUSH-AUDIT.md` over what every phase landed, taken together and
 read from the recorded landings, per the `plan-push-audit-phase`
-block in `PLAN-TEMPLATE.md`. Each phase records its merge commit in the
-`Merged` column above as it lands.
+block in `PLAN-TEMPLATE.md`. Each phase records its merge commit
+in the `Merged` column above as it lands.
 
 <!-- shared-block: plan-push-audit-phase v6 -->
 Push audit phase (shared block; do not edit -- the canonical

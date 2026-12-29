@@ -447,8 +447,8 @@ the conditions that would reverse it.
 
 `PUSH-AUDIT.md` over what every phase landed, taken together and
 read from the recorded landings, per the `plan-push-audit-phase`
-block in `PLAN-TEMPLATE.md`. Each phase records its merge commit in the
-`Merged` column above as it lands.
+block in `PLAN-TEMPLATE.md`. Each phase records its merge commit
+in the `Merged` column above as it lands.
 
 ## Agent guidance
 

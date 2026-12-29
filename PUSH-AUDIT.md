@@ -888,8 +888,9 @@ vulnerability class, and a recommended fix.
 After all agents complete, the management session should:
 
 - [ ] Wave 1 passed (build, lint, tests).
-- [ ] Every Wave 2 report opened with non-empty insertion and deletion
-      totals matching the audited range or patch.
+- [ ] Every judgment report (style conformance and Wave 2) opened with
+      insertion and deletion totals for a non-empty diff, matching the
+      audited range or patch.
 - [ ] Wave 2 findings reviewed.
 - [ ] Any blocking findings from 2a/2b/2c have been fixed and
       re-verified.

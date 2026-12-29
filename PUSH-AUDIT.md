@@ -89,8 +89,8 @@ root commit it has no parent, so `first^` is not a revision, and
 the diff is taken against the empty tree instead:
 `git diff "$(git hash-object -t tree /dev/null)" last`.
 In this mode the management session gives each reviewer that
-patch in place of the `git diff` in its brief. Wave 1 runs against the
-tip of `develop`, which holds every phase.
+patch in place of the `git diff` in its brief. Wave 1 runs against a
+freshly fetched `origin/develop`, which holds every phase.
 
 If the phase table records no commits, reconstruct what you can
 from `gh pr list --state merged`, `git rev-list --first-parent` and
@@ -157,6 +157,9 @@ git diff --name-only -z --diff-filter=d "$base" HEAD \
     -- '*.rs' '*.py' '*.sh' > /tmp/size-paths
 ```
 
+This measurement needs a single base commit rather than a range, so
+it does not read `AUDIT_RANGE`; the two agree for the default range.
+
 As a master plan's closing phase, the default range holds only the
 audit's own edits, so take the paths from the phase commits that
 built the combined patch, and the earlier lengths from just before
@@ -206,9 +209,8 @@ cat /tmp/size-list
 
 **Brief for sub-agent (only if wave 1 passes):**
 
-Check `git diff "${AUDIT_RANGE:-origin/develop...HEAD}"`
-(the management session replaces this with the resolved range) for adherence to the conventions
-and invariants in `AGENTS.md`:
+Check `git diff "${AUDIT_RANGE:-origin/develop...HEAD}"` for
+adherence to the conventions and invariants in `AGENTS.md`:
 
 - Every SPICE message type andris sends is named in ryll's
   `logging::message_names` tables (in `shakenfist-spice-protocol`).
@@ -241,12 +243,11 @@ below; they can run in parallel.
 
 **Brief for sub-agent:**
 
-Review the diff (`git diff "${AUDIT_RANGE:-origin/develop...HEAD}"`,
-which the management session replaces with the resolved range).
-Start with a
-mechanical scan of the added lines for TODO, FIXME, HACK and XXX,
-new `#[allow(dead_code)]`, new `unsafe` blocks, and new `.unwrap()`
-and `.expect()` calls. Then add the judgment-level review:
+Review the diff (`git diff "${AUDIT_RANGE:-origin/develop...HEAD}"`).
+Start with a mechanical scan of the added lines for TODO, FIXME,
+HACK and XXX, new `#[allow(dead_code)]`, new `unsafe` blocks, and
+new `.unwrap()` and `.expect()` calls. Then add the judgment-level
+review:
 
 - **Duplicated code:** are there significant blocks of duplicated
   logic? Look for copy-paste across channel handlers, and for wire
@@ -489,8 +490,7 @@ line, and whether it's blocking (must fix before push) or advisory
 
 **Brief for sub-agent:**
 
-Review the diff (`git diff "${AUDIT_RANGE:-origin/develop...HEAD}"`,
-which the management session replaces with the resolved range)
+Review the diff (`git diff "${AUDIT_RANGE:-origin/develop...HEAD}"`)
 for test coverage:
 
 - Does every new public function or significant code path have
@@ -595,9 +595,8 @@ Report findings as a bullet list grouped by file.
 **Brief for sub-agent:**
 
 Check that documentation matches the current code state. Read the
-diff (`git diff "${AUDIT_RANGE:-origin/develop...HEAD}"`,
-which the management session replaces with the resolved range)
-and verify:
+diff (`git diff "${AUDIT_RANGE:-origin/develop...HEAD}"`) and
+verify:
 
 <!-- shared-block: readme-discipline v2 -->
 README discipline (shared block; do not edit -- the canonical
@@ -792,11 +791,11 @@ valid answer.
 
 **Brief for sub-agent:**
 
-Security review of the diff (`git diff "${AUDIT_RANGE:-origin/develop...HEAD}"`,
-which the management session replaces with the resolved range). This
-requires careful judgment -- read the actual code, not just the
-diff summary. Andris is a network server: every byte a client sends
-is untrusted.
+Security review of the diff
+(`git diff "${AUDIT_RANGE:-origin/develop...HEAD}"`). This
+requires careful judgment -- read the actual code, not just the diff
+summary. Andris is a network server: every byte a client sends is
+untrusted.
 
 Check for:
 

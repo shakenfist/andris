@@ -21,6 +21,10 @@
       "sha": "20a913f46d54194e5a82730575c9996972501f89",
       "date": "2026-12-17"
     },
+    ".devcontainer/wheel/requirements.txt": {
+      "sha": "4a07cb41950139d568da0e84adb989aeab46c6b4",
+      "date": "2026-12-31"
+    },
     ".github/actionlint.yaml": {
       "sha": "2f2d75124eabff3f7b89176a688457368bcbf7bf",
       "date": "2026-12-17"
@@ -28,6 +32,14 @@
     ".github/actions/cargo-cache/action.yml": {
       "sha": "55c965c127be1f6fb342d431401c90f799ae0ddc",
       "date": "2026-12-17"
+    },
+    ".github/fork-exposure.json": {
+      "sha": "d912689ff4dd23aabdad73a595ab912671434ee1",
+      "date": "2026-12-31"
+    },
+    ".github/fork-posture.json": {
+      "sha": "38b25d77de21c68dec0421fe6efac8933ec575ea",
+      "date": "2026-12-31"
     },
     ".github/workflows/ci.yml": {
       "sha": "7bad75048d2f884178d7d8808319de2b5ec6149a",
@@ -41,6 +53,10 @@
       "sha": "c7fe14603b162294f32435b14eb7b18de5e05b91",
       "date": "2026-12-17"
     },
+    ".github/workflows/release.yml": {
+      "sha": "0716becfab62f73c93c1a4dedccc1020157de62b",
+      "date": "2026-12-31"
+    },
     ".github/workflows/secret-scan.yml": {
       "sha": "1ee52758398b8dd0a427d8c78d0503c485be0c74",
       "date": "2026-12-23"
@@ -53,9 +69,17 @@
       "sha": "53553e8909be727e308d512c528b82a9ed6295ee",
       "date": "2026-12-17"
     },
+    ".pre-commit-config.yaml": {
+      "sha": "b029da53342142da51f11f6b931a932c23533173",
+      "date": "2026-12-31"
+    },
     ".skillsaw.yaml": {
       "sha": "c9a69fb5e897c11431a528dd12a317966984ae65",
       "date": "2026-12-17"
+    },
+    "AGENTS.md": {
+      "sha": "be901d9354e57caf36d3f8c36c27c1183f1aed5c",
+      "date": "2026-12-31"
     },
     "ARCHITECTURE.md": {
       "sha": "1a46f7291298415aee7113060137409dd0982b11",
@@ -68,6 +92,14 @@
     "Makefile": {
       "sha": "3663ac4b0d5549f2d4282dd68f20a94296df85f4",
       "date": "2026-12-18"
+    },
+    "PLAN-TEMPLATE.md": {
+      "sha": "47a7cc0573b7ae686dd25d73a9a07eae387f0589",
+      "date": "2026-12-31"
+    },
+    "PUSH-AUDIT.md": {
+      "sha": "dc80bf4baad259a6ac69bff59bf34243d092dc43",
+      "date": "2026-12-31"
     },
     "README.md": {
       "sha": "dfc7768c7ba110d83d8e05632334c335b4699c6f",
@@ -84,6 +116,10 @@
     "andris/pyproject.toml": {
       "sha": "1b5f06fa0ba85ee61bbdaf20b0beabdbfdbdd481",
       "date": "2026-12-22"
+    },
+    "andris/src/config.rs": {
+      "sha": "5dcc5ff79cf198564459ceb5dcba51e939592d43",
+      "date": "2026-12-31"
     },
     "andris/src/install.rs": {
       "sha": "7ff58c44d550fc0533459c005392f8f56ee2eb08",
@@ -213,9 +249,29 @@
       "sha": "b0dda685f23109985e133c0229d887642b077343",
       "date": "2026-12-15"
     },
+    "andris/src/server/channel/ack.rs": {
+      "sha": "1f058b7561ce568b322e570731a00fbfc7af5a89",
+      "date": "2026-12-31"
+    },
+    "andris/src/server/channel/mod.rs": {
+      "sha": "b213c5b02583fe87433b511f5b2914b041e472b4",
+      "date": "2026-12-31"
+    },
+    "andris/src/server/channel/tests.rs": {
+      "sha": "64cfc6ac67f1077deb834307d1e6cb48ccee4824",
+      "date": "2026-12-31"
+    },
     "andris/src/server/cursor.rs": {
       "sha": "efb653b9fde0450c32e0028a5ac512a8be298f9a",
       "date": "2026-12-15"
+    },
+    "andris/src/server/display.rs": {
+      "sha": "23fe9ab7aae08082b937dba09ab01b40017b7e47",
+      "date": "2026-12-31"
+    },
+    "andris/src/server/inputs.rs": {
+      "sha": "d9aa3a6fae6183d0b0d80168e3061dd7e7675f88",
+      "date": "2026-12-31"
     },
     "andris/src/server/keymap.rs": {
       "sha": "2d20ceb1ff43ca1a5a5d0774429231edc7dde275",
@@ -225,9 +281,17 @@
       "sha": "1b1664e9c669378046e79d887c49495abe666e37",
       "date": "2026-12-15"
     },
+    "andris/src/server/main_channel.rs": {
+      "sha": "bb997a1ab1ea49a93b2758965fa3cdfa0dd7e425",
+      "date": "2026-12-31"
+    },
     "andris/src/server/metrics.rs": {
       "sha": "c4c6c0208242d5f96321dd4ce87182e5351a16fb",
       "date": "2026-12-17"
+    },
+    "andris/src/server/mod.rs": {
+      "sha": "80c72f245227bce97fead8bcc4eb77bbf865d0f5",
+      "date": "2026-12-31"
     },
     "andris/src/server/opcodes.rs": {
       "sha": "3a3c07d5f4f410e8a86b5e5eeac0be54abd9034d",
@@ -240,6 +304,14 @@
     "andris/src/server/process.rs": {
       "sha": "0331586731e034cf32d53e6b92433512fd69bb06",
       "date": "2026-12-15"
+    },
+    "andris/src/server/session.rs": {
+      "sha": "2f995417a139cb04cb57bac3a2cc6abd8804369c",
+      "date": "2026-12-31"
+    },
+    "andris/src/server/stats.rs": {
+      "sha": "ea6e7aa5e832f3970ea1abcacbf0406c85cceeb4",
+      "date": "2026-12-31"
     },
     "andris/src/server/tls.rs": {
       "sha": "a3fdf647fed94de97d72c274de18d40fb963a748",
@@ -297,6 +369,10 @@
       "sha": "41bc1bf0d00379d256dacf1f3c7df832353128b1",
       "date": "2026-12-18"
     },
+    "andris/tests/inputs.rs": {
+      "sha": "2e9f802197e721456b5d933bfe5f12dcd6a03a9a",
+      "date": "2026-12-31"
+    },
     "andris/tests/jpeg_corpus.rs": {
       "sha": "71eb74f665e39b695d23d9bd3936a0cf1a1eccfb",
       "date": "2026-12-16"
@@ -309,9 +385,17 @@
       "sha": "432627e1500e8ae70580829174a21b4e07805e94",
       "date": "2026-12-17"
     },
+    "andris/tests/liveness.rs": {
+      "sha": "c70d88f003467eed5f4e5fae3deecd15ff924eaf",
+      "date": "2026-12-31"
+    },
     "andris/tests/main_channel.rs": {
       "sha": "0c86a5d384493dabf5d8803ccc934a2806937fac",
       "date": "2026-12-16"
+    },
+    "andris/tests/multi_client.rs": {
+      "sha": "4dcce9b05df0d0c2480a2780500e0e1adc60c22c",
+      "date": "2026-12-31"
     },
     "andris/tests/playback.rs": {
       "sha": "2757cc2b6e07a0850218c8a30fc098d8224f897b",
@@ -333,6 +417,14 @@
       "sha": "ca7694c949d5e75f48c4f9a67ab65689f526b969",
       "date": "2026-12-18"
     },
+    "andris/tests/support/input.rs": {
+      "sha": "8f9637d540052489c736bcceb283367779ff28ea",
+      "date": "2026-12-31"
+    },
+    "andris/tests/support/mod.rs": {
+      "sha": "36b262159530d5803ed90c4cf89992321865af93",
+      "date": "2026-12-31"
+    },
     "andris/tests/x11.rs": {
       "sha": "9fbf5f4bb9ad470b77c3fd23533164388982f275",
       "date": "2026-12-23"
@@ -345,6 +437,10 @@
       "sha": "fab972fd46ebb1fb34eb195e163ca9a4be628226",
       "date": "2026-12-17"
     },
+    "docs/development.md": {
+      "sha": "085ece2654642b5e47edddb63a591643d690d9e1",
+      "date": "2026-12-31"
+    },
     "docs/index.md": {
       "sha": "e93cb49a2d1beb417a1d1e158e8ff97a44e71658",
       "date": "2026-12-30"
@@ -353,13 +449,33 @@
       "sha": "3225d0a7d91cefd4fdf8c00bca6158a5243cae4a",
       "date": "2026-12-16"
     },
+    "docs/performance.md": {
+      "sha": "506b8d80a872c8f0572ae72c4c1871621c7c5703",
+      "date": "2026-12-31"
+    },
     "docs/performance/flow-control-baseline.md": {
       "sha": "96684a06765e433f421144bc6c31edc16141ddd1",
       "date": "2026-12-23"
     },
+    "docs/reading-guide.md": {
+      "sha": "f778a3543d0b2c6b22e38210a1fa8bd6dd46be73",
+      "date": "2026-12-31"
+    },
     "docs/releasing.md": {
       "sha": "1ed356e41ce60869416cc706c620a18816444af9",
       "date": "2026-12-16"
+    },
+    "docs/running.md": {
+      "sha": "a67551248c4b33353e95e6661a78a862ebbb187e",
+      "date": "2026-12-31"
+    },
+    "docs/several-clients.md": {
+      "sha": "ebb1c5852063215c2a4cc54242d816c60cff707b",
+      "date": "2026-12-31"
+    },
+    "docs/wayland.md": {
+      "sha": "98d96e81da21f9311a3bc23aa4c19a3b9096909f",
+      "date": "2026-12-31"
     },
     "docs/xrdp.md": {
       "sha": "f10b7839707a3d076d3ad2210cb63341eee56ff0",
@@ -464,6 +580,74 @@
     "scripts/test-docker-build-retry.sh": {
       "sha": "f437c5f67d980668491615224827eabdb8217b0c",
       "date": "2026-12-16"
+    },
+    "scripts/wayland-spike/.gitignore": {
+      "sha": "2349d0ba4b5f3ff3b47ec68c117d0b3e2ee17828",
+      "date": "2026-12-31"
+    },
+    "scripts/wayland-spike/Cargo.toml": {
+      "sha": "5f1f93183da2ef1e7ea2756a0b48179fdb605eab",
+      "date": "2026-12-31"
+    },
+    "scripts/wayland-spike/Dockerfile": {
+      "sha": "8dc1bc695cd32d11d5fe1a32585afec243d533f2",
+      "date": "2026-12-31"
+    },
+    "scripts/wayland-spike/README.md": {
+      "sha": "42347173690b5e6b5f66c24d46e6fe11adcddf2c",
+      "date": "2026-12-31"
+    },
+    "scripts/wayland-spike/build.sh": {
+      "sha": "14ed666cd3f3d58a5a07cde91f3bf6f1de5af247",
+      "date": "2026-12-31"
+    },
+    "scripts/wayland-spike/clippy.toml": {
+      "sha": "ef939234e7d6981372ac592de3233e74eac6871d",
+      "date": "2026-12-31"
+    },
+    "scripts/wayland-spike/console.sh": {
+      "sha": "65defd44cdebba2565cfec4f4e1308e06393a4e2",
+      "date": "2026-12-31"
+    },
+    "scripts/wayland-spike/session.sh": {
+      "sha": "675b3b14e4986d6cdbffec03bb1b66e5669d65be",
+      "date": "2026-12-31"
+    },
+    "scripts/wayland-spike/src/capture.rs": {
+      "sha": "556da8a1712f5bffd59a88a776d78db2f20e3933",
+      "date": "2026-12-31"
+    },
+    "scripts/wayland-spike/src/clipboard.rs": {
+      "sha": "5750d0c067de81b0497c177b0403f1f09f2ebcde",
+      "date": "2026-12-31"
+    },
+    "scripts/wayland-spike/src/cursor.rs": {
+      "sha": "6beab132cbecb7e7a388b829e3572f2b72b21009",
+      "date": "2026-12-31"
+    },
+    "scripts/wayland-spike/src/geometry.rs": {
+      "sha": "d9b8eb0296c11a8639a623cf8af3b40e93ef5e1c",
+      "date": "2026-12-31"
+    },
+    "scripts/wayland-spike/src/input.rs": {
+      "sha": "fb2ebf5f8db6a83d74433d258f828c6778e5f14f",
+      "date": "2026-12-31"
+    },
+    "scripts/wayland-spike/src/main.rs": {
+      "sha": "02086175d38402a61d033ebb65c7f604936397c4",
+      "date": "2026-12-31"
+    },
+    "scripts/wayland-spike/src/persist.rs": {
+      "sha": "d692e1d3ae93f0526ee910c2f8ab81885ae05f80",
+      "date": "2026-12-31"
+    },
+    "scripts/wayland-spike/src/portal.rs": {
+      "sha": "53d23923ab951e584b8994e40a028a326009aaa7",
+      "date": "2026-12-31"
+    },
+    "scripts/wayland-spike/src/report.rs": {
+      "sha": "b62a8e0aa2558c195c2acb11d5f2f5e87b1785d3",
+      "date": "2026-12-31"
     },
     "scripts/wheel-smoke-in-container.sh": {
       "sha": "70036c3a3474e516d90708e300cd0ee2795d7a9e",

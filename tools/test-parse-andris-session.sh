@@ -135,8 +135,8 @@ fi
 
 # The TSV has a header and one row per directory, in argument order.
 TSV="$(python3 -I "${SCRIPT}" --tsv "${WORK}/one" "${WORK}/silent")"
-if [ "$(wc -l <<< "${TSV}")" -ne 3 ] || ! sed -n 1p <<< "${TSV}" | grep -q '^case	status	sessions	' \
-    || ! sed -n 2p <<< "${TSV}" | grep -q '^one	ok	1	3.0	5	'; then
+if [ "$(wc -l <<< "${TSV}")" -ne 3 ] || ! grep -q '^case	status	sessions	' <<< "$(sed -n 1p <<< "${TSV}")" \
+    || ! grep -q '^one	ok	1	3.0	5	' <<< "$(sed -n 2p <<< "${TSV}")"; then
     echo "FAIL: the TSV is not a header and two rows:" >&2
     echo "${TSV}" >&2
     FAILURES=$((FAILURES + 1))

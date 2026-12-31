@@ -23,17 +23,6 @@
         "verified": true
       }
     },
-    ".github/workflows/prune-reviews.yml": {
-      "sha": "e26503ce741b47a1e1fa6edceae8ab710619ac54",
-      "date": "2026-11-25",
-      "imported": {
-        "repo": "shakenfist/development",
-        "reviewer": "mikal",
-        "path": ".github/workflows/prune-reviews.yml",
-        "commit": "ba5b12a0ff28ee446c284c591e01dffa60746df7",
-        "verified": true
-      }
-    },
     "tools/source-size-ratchet.py": {
       "sha": "815fb268f3f20db5e8430d9436fb91906861e3d9",
       "date": "2026-12-29",

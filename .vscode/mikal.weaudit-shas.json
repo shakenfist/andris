@@ -41,14 +41,6 @@
       "sha": "38b25d77de21c68dec0421fe6efac8933ec575ea",
       "date": "2026-12-31"
     },
-    ".github/workflows/ci.yml": {
-      "sha": "7bad75048d2f884178d7d8808319de2b5ec6149a",
-      "date": "2026-12-23"
-    },
-    ".github/workflows/codeql-analysis.yml": {
-      "sha": "a33a5737dbf07dbf29369b0b99720c32428f6136",
-      "date": "2026-12-23"
-    },
     ".github/workflows/pr-re-review.yml": {
       "sha": "c7fe14603b162294f32435b14eb7b18de5e05b91",
       "date": "2026-12-17"
@@ -61,17 +53,9 @@
       "sha": "1ee52758398b8dd0a427d8c78d0503c485be0c74",
       "date": "2026-12-23"
     },
-    ".github/workflows/supply-chain.yml": {
-      "sha": "1b6be78509fd3bde4549ad09aa6009ed6c858373",
-      "date": "2026-12-17"
-    },
     ".gitignore": {
       "sha": "53553e8909be727e308d512c528b82a9ed6295ee",
       "date": "2026-12-17"
-    },
-    ".pre-commit-config.yaml": {
-      "sha": "b029da53342142da51f11f6b931a932c23533173",
-      "date": "2026-12-31"
     },
     ".skillsaw.yaml": {
       "sha": "c9a69fb5e897c11431a528dd12a317966984ae65",
@@ -569,10 +553,6 @@
       "sha": "46e028dc9ca668c362a05a1497c521cae948177a",
       "date": "2026-12-16"
     },
-    "scripts/kerbside-lane/fetch.sh": {
-      "sha": "d3f4c7a83a036fde3fa4b52ade5331b361abb8a5",
-      "date": "2026-12-16"
-    },
     "scripts/release-checksums.sh": {
       "sha": "d6003404947852426a82cfa3b42b16fd64050dba",
       "date": "2026-12-16"
@@ -703,10 +683,6 @@
     },
     "tools/tag-release.sh": {
       "sha": "16a49ce3cf6bfa3420093406c981401eaab19c90",
-      "date": "2026-12-17"
-    },
-    "tools/test-parse-andris-session.sh": {
-      "sha": "8a19798bbce11623ebdc05394e39674b2e0df212",
       "date": "2026-12-17"
     },
     "tools/test-release-version.sh": {

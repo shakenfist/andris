@@ -213,14 +213,6 @@
       "author": "mikal"
     },
     {
-      "path": "scripts/kerbside-lane/fetch.sh",
-      "author": "mikal"
-    },
-    {
-      "path": "scripts/kerbside-lane",
-      "author": "mikal"
-    },
-    {
       "path": "scripts/xrdp-testbed/Dockerfile",
       "author": "mikal"
     },
@@ -357,10 +349,6 @@
       "author": "mikal"
     },
     {
-      "path": "tools/test-parse-andris-session.sh",
-      "author": "mikal"
-    },
-    {
       "path": "tools/test-release-version.sh",
       "author": "mikal"
     },
@@ -461,10 +449,6 @@
       "author": "mikal"
     },
     {
-      "path": ".github/workflows/supply-chain.yml",
-      "author": "mikal"
-    },
-    {
       "path": ".github/actionlint.yaml",
       "author": "mikal"
     },
@@ -554,14 +538,6 @@
     },
     {
       "path": "docs/performance",
-      "author": "mikal"
-    },
-    {
-      "path": ".github/workflows/ci.yml",
-      "author": "mikal"
-    },
-    {
-      "path": ".github/workflows/codeql-analysis.yml",
       "author": "mikal"
     },
     {
@@ -662,10 +638,6 @@
     },
     {
       "path": "andris/tests",
-      "author": "mikal"
-    },
-    {
-      "path": ".pre-commit-config.yaml",
       "author": "mikal"
     },
     {

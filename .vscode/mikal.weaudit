@@ -579,6 +579,218 @@
     {
       "path": "docs/index.md",
       "author": "mikal"
+    },
+    {
+      "path": "docs/running.md",
+      "author": "mikal"
+    },
+    {
+      "path": "docs/reading-guide.md",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/src/config.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/src/server/channel/ack.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/src/server/channel/mod.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/src/server/channel/tests.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/src/server/channel",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/src/server/display.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/src/server/inputs.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/src/server/main_channel.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/src/server/mod.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/src/server/session.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/src/server/stats.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/src/server",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/tests/inputs.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/tests/liveness.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/tests/multi_client.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/tests/support/input.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/tests/support/mod.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/tests/support",
+      "author": "mikal"
+    },
+    {
+      "path": "andris/tests",
+      "author": "mikal"
+    },
+    {
+      "path": ".pre-commit-config.yaml",
+      "author": "mikal"
+    },
+    {
+      "path": ".devcontainer/wheel/requirements.txt",
+      "author": "mikal"
+    },
+    {
+      "path": ".devcontainer/wheel",
+      "author": "mikal"
+    },
+    {
+      "path": ".devcontainer",
+      "author": "mikal"
+    },
+    {
+      "path": "scripts/wayland-spike/src/capture.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "scripts/wayland-spike/src/clipboard.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "scripts/wayland-spike/src/cursor.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "scripts/wayland-spike/src/geometry.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "scripts/wayland-spike/src/input.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "scripts/wayland-spike/src/main.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "scripts/wayland-spike/src/persist.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "scripts/wayland-spike/src/portal.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "scripts/wayland-spike/src/report.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "scripts/wayland-spike/src",
+      "author": "mikal"
+    },
+    {
+      "path": "scripts/wayland-spike/build.sh",
+      "author": "mikal"
+    },
+    {
+      "path": "scripts/wayland-spike/console.sh",
+      "author": "mikal"
+    },
+    {
+      "path": "scripts/wayland-spike/session.sh",
+      "author": "mikal"
+    },
+    {
+      "path": "AGENTS.md",
+      "author": "mikal"
+    },
+    {
+      "path": "PLAN-TEMPLATE.md",
+      "author": "mikal"
+    },
+    {
+      "path": "PUSH-AUDIT.md",
+      "author": "mikal"
+    },
+    {
+      "path": "docs/development.md",
+      "author": "mikal"
+    },
+    {
+      "path": "docs/performance.md",
+      "author": "mikal"
+    },
+    {
+      "path": "docs/several-clients.md",
+      "author": "mikal"
+    },
+    {
+      "path": "docs/wayland.md",
+      "author": "mikal"
+    },
+    {
+      "path": "scripts/wayland-spike/README.md",
+      "author": "mikal"
+    },
+    {
+      "path": ".github/workflows/release.yml",
+      "author": "mikal"
+    },
+    {
+      "path": "scripts/wayland-spike/Cargo.toml",
+      "author": "mikal"
+    },
+    {
+      "path": "scripts/wayland-spike/clippy.toml",
+      "author": "mikal"
+    },
+    {
+      "path": ".github/fork-exposure.json",
+      "author": "mikal"
+    },
+    {
+      "path": ".github/fork-posture.json",
+      "author": "mikal"
+    },
+    {
+      "path": "scripts/wayland-spike/.gitignore",
+      "author": "mikal"
+    },
+    {
+      "path": "scripts/wayland-spike/Dockerfile",
+      "author": "mikal"
     }
   ],
   "partiallyAuditedFiles": [],

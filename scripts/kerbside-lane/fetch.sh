@@ -29,7 +29,7 @@ rev=$1
 version=$2
 dir=$3
 
-if ! echo "$rev" | grep -Eqx '[0-9a-f]{40}'; then
+if ! grep -Eqx '[0-9a-f]{40}' <<< "$rev"; then
     echo "[kerbside-fetch] REV must be a full 40-character commit, not '$rev'" >&2
     exit 1
 fi

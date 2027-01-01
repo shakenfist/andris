@@ -633,14 +633,6 @@
       "author": "mikal"
     },
     {
-      "path": ".devcontainer/wheel/requirements.txt",
-      "author": "mikal"
-    },
-    {
-      "path": ".devcontainer/wheel",
-      "author": "mikal"
-    },
-    {
       "path": "scripts/wayland-spike/src/capture.rs",
       "author": "mikal"
     },

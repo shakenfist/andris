@@ -30,6 +30,7 @@ for how this works, including how to verify the attestations.
 | .github/workflows/export-repo-config.yml | mikal | 2026-09-27 | b9b3936053b8 | development@149c6f72446e |
 | .github/workflows/pr-re-review.yml | mikal | 2026-12-17 | c7fe14603b16 | - |
 | .github/workflows/pr-retest.yml | mikal | 2026-10-02 | dab99349ea18 | development@334333685dd9 |
+| .github/workflows/prune-reviews.yml | mikal | 2027-01-01 | 3b39f6a432bc | development@2c645310c444 |
 | .github/workflows/release.yml | mikal | 2026-12-31 | 0716becfab62 | - |
 | .github/workflows/secret-scan.yml | mikal | 2026-12-23 | 1ee52758398b | - |
 | .gitignore | mikal | 2026-12-17 | 53553e8909be | - |
@@ -39,7 +40,6 @@ for how this works, including how to verify the attestations.
 | Cargo.toml | mikal | 2026-12-22 | 79499d9ee2ec | - |
 | Makefile | mikal | 2026-12-18 | 3663ac4b0d55 | - |
 | PLAN-TEMPLATE.md | mikal | 2026-12-31 | 47a7cc0573b7 | - |
-| PUSH-AUDIT.md | mikal | 2026-12-31 | dc80bf4baad2 | - |
 | README.md | mikal | 2026-12-30 | dfc7768c7ba1 | - |
 | SECURITY.md | mikal | 2026-12-17 | a3a7f9487eb1 | - |
 | andris/Cargo.toml | mikal | 2026-12-18 | 5452d617c06d | - |

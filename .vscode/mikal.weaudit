@@ -425,10 +425,6 @@
       "author": "mikal"
     },
     {
-      "path": ".devcontainer/wheel/Dockerfile",
-      "author": "mikal"
-    },
-    {
       "path": "SECURITY.md",
       "author": "mikal"
     },
